@@ -1,0 +1,1195 @@
+package com.entropic.ui
+
+import android.app.Dialog
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Rect
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.text.TextUtils
+import android.util.LruCache
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.ViewOutlineProvider
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.max
+
+sealed class BackdropSelection {
+    object ThemeSurface : BackdropSelection()
+    object Transparent : BackdropSelection()
+    data class SolidColor(val hex: String) : BackdropSelection()
+    data class Gradient(val startHex: String, val endHex: String) : BackdropSelection()
+    data class ImageFile(val fileName: String) : BackdropSelection()
+}
+
+data class WallhavenItem(
+    val id: String,
+    val thumbUrl: String,
+    val fullUrl: String,
+    val resolution: String
+)
+
+data class GradientPreset(
+    val name: String,
+    val startHex: String,
+    val endHex: String
+)
+
+object BackdropPresets {
+    val gradients: List<GradientPreset> = listOf(
+        GradientPreset("Obsidian Cyan", "#0E1C2A", "#102C3D"),
+        GradientPreset("Steam Deep", "#111E2E", "#1E3A5F"),
+        GradientPreset("Debian Crimson", "#2E0E18", "#6B1B30"),
+        GradientPreset("Ubuntu Aubergine", "#2D0F24", "#5E2142"),
+        GradientPreset("Arch Cobalt", "#0D2238", "#17517E"),
+        GradientPreset("Nord Aurora", "#26303F", "#384E64"),
+        GradientPreset("Emerald Slate", "#0E2923", "#1A5243"),
+        GradientPreset("Sunset Ember", "#2F1912", "#6E351B"),
+        GradientPreset("Midnight Violet", "#181533", "#362B66"),
+        GradientPreset("Graphite Steel", "#171C23", "#2A323D"),
+        GradientPreset("Warm Sand", "#DDD4C3", "#C5B9A3"),
+        GradientPreset("Arctic Mist", "#DCE4EC", "#C2CFD9")
+    )
+
+    val solids: List<Pair<String, String>> = listOf(
+        "Metro Cobalt" to "#15437A",
+        "Metro Teal" to "#0E5A5C",
+        "Metro Emerald" to "#155734",
+        "Metro Crimson" to "#7A1C2B",
+        "Metro Amber" to "#8A510A",
+        "Metro Indigo" to "#32266B",
+        "Charcoal" to "#1C222B",
+        "Warm Paper" to "#EFECE3"
+    )
+}
+
+/**
+ * Deterministic vector preview view that bypasses ImageView intrinsic-size quirks
+ * and supports horizontal mirroring for axis-aware Search Capsule icons.
+ */
+class SvgCanvasView(
+    context: Context,
+    private var parsedSvg: ParsedSvg? = null,
+    private var tintColor: Int? = null,
+    private var mirrorHorizontal: Boolean = false
+) : View(context) {
+
+    private var drawable: MiniSvgDrawable? = parsedSvg?.let { MiniSvgDrawable(it, tintColor, mirrorHorizontal) }
+
+    fun setSvg(svg: ParsedSvg?, tint: Int?, mirror: Boolean = mirrorHorizontal) {
+        parsedSvg = svg
+        tintColor = tint
+        mirrorHorizontal = mirror
+        drawable = svg?.let { MiniSvgDrawable(it, tint, mirror) }
+        invalidate()
+    }
+
+    fun setMirrored(mirror: Boolean) {
+        if (mirrorHorizontal == mirror) return
+        mirrorHorizontal = mirror
+        drawable?.mirrorHorizontal = mirror
+        invalidate()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val d = drawable ?: return
+        d.bounds = Rect(paddingLeft, paddingTop, width - paddingRight, height - paddingBottom)
+        d.draw(canvas)
+    }
+}
+
+object AssetRepository {
+    private val ioPool = Executors.newFixedThreadPool(4)
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    private val svgMemCache = LruCache<String, ParsedSvg>(180)
+    private val bitmapMemCache = object : LruCache<String, Bitmap>(24 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap): Int = max(1, value.byteCount / 1024)
+    }
+
+    private fun iconsDir(context: Context): File =
+        File(context.filesDir, "icons").apply { if (!exists()) mkdirs() }
+
+    private fun backdropsDir(context: Context): File =
+        File(context.filesDir, "backdrops").apply { if (!exists()) mkdirs() }
+
+    private fun iconFileName(iconKey: String): String =
+        iconKey.replace(":", "__").replace("/", "_") + ".svg"
+
+    fun getCachedSvg(context: Context, iconKey: String): ParsedSvg? {
+        if (iconKey.isBlank()) return null
+        svgMemCache.get(iconKey)?.let { return it }
+        val file = File(iconsDir(context), iconFileName(iconKey))
+        if (file.exists()) {
+            val parsed = MiniSvgParser.parse(runCatching { file.readText() }.getOrDefault(""))
+            if (parsed != null) {
+                svgMemCache.put(iconKey, parsed)
+                return parsed
+            }
+        }
+        return null
+    }
+
+    fun loadIconSvg(context: Context, iconKey: String, onLoaded: (ParsedSvg?) -> Unit) {
+        if (iconKey.isBlank()) {
+            onLoaded(null)
+            return
+        }
+        getCachedSvg(context, iconKey)?.let {
+            onLoaded(it)
+            return
+        }
+        val appCtx = context.applicationContext
+        ioPool.execute {
+            val file = File(iconsDir(appCtx), iconFileName(iconKey))
+            var svgXml: String? = if (file.exists()) runCatching { file.readText() }.getOrNull() else null
+            if (svgXml.isNullOrBlank()) {
+                val parts = iconKey.split(":")
+                if (parts.size == 2) {
+                    val url = "https://api.iconify.design/${parts[0]}/${parts[1]}.svg"
+                    svgXml = httpGetString(url)
+                    if (!svgXml.isNullOrBlank() && svgXml.contains("<svg")) {
+                        runCatching { file.writeText(svgXml) }
+                    }
+                }
+            }
+            val parsed = svgXml?.let { MiniSvgParser.parse(it) }
+            if (parsed != null) svgMemCache.put(iconKey, parsed)
+            mainHandler.post { onLoaded(parsed) }
+        }
+    }
+
+    fun saveIconSvgToCache(context: Context, iconKey: String, svgXml: String, parsed: ParsedSvg) {
+        svgMemCache.put(iconKey, parsed)
+        val appCtx = context.applicationContext
+        ioPool.execute {
+            runCatching { File(iconsDir(appCtx), iconFileName(iconKey)).writeText(svgXml) }
+        }
+    }
+
+    fun getCachedBitmap(fileName: String): Bitmap? {
+        if (fileName.isBlank()) return null
+        return bitmapMemCache.get(fileName)
+    }
+
+    fun loadBackdropBitmap(
+        context: Context,
+        fileName: String,
+        maxWidthPx: Int = 1440,
+        onLoaded: (Bitmap?) -> Unit
+    ) {
+        if (fileName.isBlank()) {
+            onLoaded(null)
+            return
+        }
+        bitmapMemCache.get(fileName)?.let {
+            onLoaded(it)
+            return
+        }
+        val appCtx = context.applicationContext
+        ioPool.execute {
+            val file = File(backdropsDir(appCtx), fileName)
+            val bmp = if (file.exists()) decodeSampledFile(file, maxWidthPx) else null
+            if (bmp != null) bitmapMemCache.put(fileName, bmp)
+            mainHandler.post { onLoaded(bmp) }
+        }
+    }
+
+    fun listSavedBackdrops(context: Context): List<File> =
+        backdropsDir(context).listFiles()
+            ?.filter { it.isFile && it.length() > 0L }
+            ?.sortedByDescending { it.lastModified() }
+            ?: emptyList()
+
+    fun importLocalImage(context: Context, uri: Uri, onDone: (String?) -> Unit) {
+        val appCtx = context.applicationContext
+        ioPool.execute {
+            val storedName = runCatching {
+                val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                appCtx.contentResolver.openInputStream(uri)?.use {
+                    BitmapFactory.decodeStream(it, null, boundsOpts)
+                }
+                val decodeOpts = BitmapFactory.Options().apply {
+                    inSampleSize = calculateSampleSize(boundsOpts.outWidth, boundsOpts.outHeight, 1920)
+                }
+                val bmp = appCtx.contentResolver.openInputStream(uri)?.use {
+                    BitmapFactory.decodeStream(it, null, decodeOpts)
+                } ?: return@runCatching null
+
+                val fileName = "local_${System.currentTimeMillis()}.jpg"
+                val outFile = File(backdropsDir(appCtx), fileName)
+                FileOutputStream(outFile).use { fos ->
+                    bmp.compress(Bitmap.CompressFormat.JPEG, 90, fos)
+                }
+                bitmapMemCache.put(fileName, bmp)
+                fileName
+            }.getOrNull()
+            mainHandler.post { onDone(storedName) }
+        }
+    }
+
+    fun searchIconify(
+        query: String,
+        limit: Int = 36,
+        onResult: (Result<List<String>>) -> Unit
+    ) {
+        ioPool.execute {
+            val res = runCatching {
+                val enc = URLEncoder.encode(query.trim().ifBlank { "linux" }, "UTF-8")
+                val raw = httpGetString("https://api.iconify.design/search?query=$enc&limit=$limit")
+                    ?: error("Network unreachable")
+                val json = JSONObject(raw)
+                val arr = json.optJSONArray("icons") ?: return@runCatching emptyList<String>()
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val key = arr.optString(i, "")
+                        if (key.contains(":")) add(key)
+                    }
+                }
+            }
+            mainHandler.post { onResult(res) }
+        }
+    }
+
+    fun fetchIconifyBatch(
+        iconKeys: List<String>,
+        onBatchChunk: (Map<String, Pair<String, ParsedSvg>>) -> Unit
+    ) {
+        val grouped = LinkedHashMap<String, MutableList<String>>()
+        iconKeys.forEach { key ->
+            val parts = key.split(":")
+            if (parts.size == 2) {
+                grouped.getOrPut(parts[0]) { mutableListOf() }.add(parts[1])
+            }
+        }
+        grouped.forEach { (prefix, names) ->
+            ioPool.execute {
+                val chunk = HashMap<String, Pair<String, ParsedSvg>>()
+                val joined = names.joinToString(",")
+                val raw = httpGetString("https://api.iconify.design/$prefix.json?icons=$joined")
+                if (!raw.isNullOrBlank()) {
+                    runCatching {
+                        val root = JSONObject(raw)
+                        val defaultW = root.optDouble("width", 24.0).toFloat()
+                        val defaultH = root.optDouble("height", 24.0).toFloat()
+                        val iconsObj = root.optJSONObject("icons") ?: return@runCatching
+                        names.forEach { name ->
+                            val iconObj = iconsObj.optJSONObject(name) ?: return@forEach
+                            val body = iconObj.optString("body", "")
+                            if (body.isBlank()) return@forEach
+                            val left = iconObj.optDouble("left", 0.0).toFloat()
+                            val top = iconObj.optDouble("top", 0.0).toFloat()
+                            val w = iconObj.optDouble("width", defaultW.toDouble()).toFloat()
+                            val h = iconObj.optDouble("height", defaultH.toDouble()).toFloat()
+                            val xml = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="$left $top $w $h">$body</svg>"""
+                            val parsed = MiniSvgParser.parse(xml)
+                            if (parsed != null) {
+                                chunk["$prefix:$name"] = xml to parsed
+                            }
+                        }
+                    }
+                }
+                if (chunk.isNotEmpty()) {
+                    mainHandler.post { onBatchChunk(chunk) }
+                }
+            }
+        }
+    }
+
+    fun searchWallhaven(query: String, onResult: (Result<List<WallhavenItem>>) -> Unit) {
+        ioPool.execute {
+            val res = runCatching {
+                val trimmed = query.trim()
+                val url = if (trimmed.isEmpty()) {
+                    "https://wallhaven.cc/api/v1/search?purity=100&atleast=1280x720&ratios=16x9,16x10&sorting=toplist&topRange=1M"
+                } else {
+                    val enc = URLEncoder.encode(trimmed, "UTF-8")
+                    "https://wallhaven.cc/api/v1/search?q=$enc&purity=100&atleast=1280x720&ratios=16x9,16x10&sorting=relevance"
+                }
+                val raw = httpGetString(url) ?: error("Wallhaven unreachable")
+                val json = JSONObject(raw)
+                val data = json.optJSONArray("data") ?: return@runCatching emptyList<WallhavenItem>()
+                buildList {
+                    for (i in 0 until data.length()) {
+                        val item = data.optJSONObject(i) ?: continue
+                        val id = item.optString("id", "")
+                        val path = item.optString("path", "")
+                        val thumbs = item.optJSONObject("thumbs")
+                        val thumb = thumbs?.optString("large", "")
+                            ?.ifBlank { thumbs.optString("small", "") } ?: ""
+                        val resLabel = item.optString("resolution", "")
+                        if (id.isNotBlank() && path.isNotBlank() && thumb.isNotBlank()) {
+                            add(WallhavenItem(id, thumb, path, resLabel))
+                        }
+                    }
+                }
+            }
+            mainHandler.post { onResult(res) }
+        }
+    }
+
+    fun fetchThumbnailBitmap(url: String, onLoaded: (Bitmap?) -> Unit) {
+        bitmapMemCache.get(url)?.let {
+            onLoaded(it)
+            return
+        }
+        ioPool.execute {
+            val bmp = httpGetBitmap(url, maxWidthPx = 480)
+            if (bmp != null) bitmapMemCache.put(url, bmp)
+            mainHandler.post { onLoaded(bmp) }
+        }
+    }
+
+    fun downloadWallhavenBackdrop(context: Context, item: WallhavenItem, onDone: (String?) -> Unit) {
+        val fileName = "wh_${item.id}.jpg"
+        val appCtx = context.applicationContext
+        val destFile = File(backdropsDir(appCtx), fileName)
+        if (destFile.exists() && destFile.length() > 0L) {
+            onDone(fileName)
+            return
+        }
+        ioPool.execute {
+            val saved = runCatching {
+                val bmp = httpGetBitmap(item.fullUrl, maxWidthPx = 1920) ?: return@runCatching null
+                FileOutputStream(destFile).use { fos ->
+                    bmp.compress(Bitmap.CompressFormat.JPEG, 90, fos)
+                }
+                bitmapMemCache.put(fileName, bmp)
+                fileName
+            }.getOrNull()
+            mainHandler.post { onDone(saved) }
+        }
+    }
+
+    fun cacheSizeLabel(context: Context): String {
+        val iconBytes = iconsDir(context).listFiles()?.sumOf { it.length() } ?: 0L
+        val bgBytes = backdropsDir(context).listFiles()?.sumOf { it.length() } ?: 0L
+        val totalKb = (iconBytes + bgBytes) / 1024L
+        return if (totalKb >= 1024L) String.format("%.1f MB", totalKb / 1024f) else "$totalKb KB"
+    }
+
+    fun clearAllCaches(context: Context) {
+        svgMemCache.evictAll()
+        bitmapMemCache.evictAll()
+        iconsDir(context).listFiles()?.forEach { runCatching { it.delete() } }
+        backdropsDir(context).listFiles()?.forEach { runCatching { it.delete() } }
+    }
+
+    private fun httpGetString(urlStr: String): String? = runCatching {
+        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 9000
+            readTimeout = 12000
+            setRequestProperty("User-Agent", "EntropicUI/1.0 (Android)")
+            setRequestProperty("Accept", "application/json,image/svg+xml,*/*")
+        }
+        try {
+            if (conn.responseCode in 200..299) {
+                conn.inputStream.bufferedReader().use { it.readText() }
+            } else null
+        } finally {
+            conn.disconnect()
+        }
+    }.getOrNull()
+
+    private fun httpGetBitmap(urlStr: String, maxWidthPx: Int): Bitmap? = runCatching {
+        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 10000
+            readTimeout = 16000
+            setRequestProperty("User-Agent", "EntropicUI/1.0 (Android)")
+        }
+        try {
+            if (conn.responseCode !in 200..299) return@runCatching null
+            val bytes = conn.inputStream.use { it.readBytes() }
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = calculateSampleSize(bounds.outWidth, bounds.outHeight, maxWidthPx)
+            }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+        } finally {
+            conn.disconnect()
+        }
+    }.getOrNull()
+
+    private fun decodeSampledFile(file: File, maxWidthPx: Int): Bitmap? = runCatching {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = calculateSampleSize(bounds.outWidth, bounds.outHeight, maxWidthPx)
+        }
+        BitmapFactory.decodeFile(file.absolutePath, opts)
+    }.getOrNull()
+
+    private fun calculateSampleSize(rawW: Int, rawH: Int, maxW: Int): Int {
+        if (rawW <= 0 || rawH <= 0) return 1
+        var sample = 1
+        while ((rawW / (sample * 2)) >= maxW) {
+            sample *= 2
+        }
+        return sample
+    }
+}
+
+// ============================================================================
+// KEYLESS ICONIFY VECTOR ICON BROWSER MODAL
+// ============================================================================
+
+object IconifyBrowserModal {
+    private val quickQueries = listOf(
+        "steam", "debian", "ubuntu", "arch", "linux", "brave", "edge", "terminal", "gamepad", "folder", "settings"
+    )
+
+    fun show(
+        context: Context,
+        theme: ThemeState,
+        titleText: String = "Vector Icons",
+        allowClear: Boolean = true,
+        onSelected: (String) -> Unit,
+        onClear: (() -> Unit)? = null
+    ) {
+        val dialog = Dialog(context, R.style.Theme_Entropic_Modal)
+        val searchGen = AtomicInteger(0)
+
+        val root = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            val pad = context.dp(16)
+            setPadding(pad, pad, pad, pad)
+            background = GradientDrawable().apply {
+                setColor(withAlpha(safeColor(theme.surfaceBg), 248))
+                cornerRadius = context.dpF(18f)
+                setStroke(context.dp(1), safeColor(theme.border))
+            }
+        }
+
+        val header = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        header.addView(TextView(context).apply {
+            text = titleText
+            textSize = 18f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setTextColor(safeColor(theme.textPrimary))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        if (allowClear && onClear != null) {
+            header.addView(makeModalActionBtn(context, theme, "Use Default", accent = false) {
+                dialog.dismiss()
+                onClear()
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = context.dp(8) }
+            })
+        }
+        val closeBtn = GlyphButtonView(
+            context, theme,
+            GlyphDrawable(TrayGlyph.CLOSE, safeColor(theme.textPrimary), safeColor(theme.accent)),
+            iconSizeDp = 16, padDp = 6
+        ).apply { setOnClickListener { dialog.dismiss() } }
+        header.addView(closeBtn)
+        root.addView(header)
+
+        val searchRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = context.dp(12) }
+        }
+        val searchInput = EditText(context).apply {
+            hint = "Search Iconify (steam, debian, ubuntu, edge...)"
+            textSize = 14f
+            setSingleLine(true)
+            imeOptions = EditorInfo.IME_ACTION_SEARCH
+            setTextColor(safeColor(theme.textPrimary))
+            setHintTextColor(safeColor(theme.textMuted))
+            setPadding(context.dp(14), context.dp(10), context.dp(14), context.dp(10))
+            background = GradientDrawable().apply {
+                setColor(withAlpha(safeColor(theme.canvasBg), 210))
+                cornerRadius = context.dpF(12f)
+                setStroke(context.dp(1), safeColor(theme.border))
+            }
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val goBtn = makeModalActionBtn(context, theme, "Search", accent = true) {}
+        searchRow.addView(searchInput)
+        searchRow.addView(goBtn, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { marginStart = context.dp(8) })
+        root.addView(searchRow)
+
+        val chipRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+        val chipScroll = HorizontalScrollView(context).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(chipRow)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = context.dp(10) }
+        }
+        root.addView(chipScroll)
+
+        val statusTv = TextView(context).apply {
+            text = "Loading icons..."
+            textSize = 12f
+            setTextColor(safeColor(theme.textMuted))
+            setPadding(context.dp(2), context.dp(8), 0, context.dp(6))
+        }
+        root.addView(statusTv)
+
+        val gridContainer = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        val resultsScroll = ScrollView(context).apply {
+            addView(gridContainer)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+        }
+        root.addView(resultsScroll)
+
+        val cellMap = HashMap<String, Pair<SvgCanvasView, Pair<String, ParsedSvg>?>>()
+        val cachedXmlMap = HashMap<String, Pair<String, ParsedSvg>>()
+
+        fun runSearch(query: String) {
+            val gen = searchGen.incrementAndGet()
+            statusTv.text = "Searching \"$query\"..."
+            gridContainer.removeAllViews()
+            cellMap.clear()
+            cachedXmlMap.clear()
+
+            AssetRepository.searchIconify(query, limit = 36) { result ->
+                if (gen != searchGen.get() || !dialog.isShowing) return@searchIconify
+                result.onFailure {
+                    statusTv.text = "Offline or Iconify unreachable. Check Wi-Fi and retry."
+                }.onSuccess { icons ->
+                    if (icons.isEmpty()) {
+                        statusTv.text = "No vectors matched \"$query\"."
+                        return@onSuccess
+                    }
+                    statusTv.text = "${icons.size} vectors — click any icon to apply"
+                    val cols = 6
+                    val gap = context.dp(8)
+                    val tint = safeColor(theme.textPrimary)
+
+                    icons.chunked(cols).forEach { rowIcons ->
+                        val row = LinearLayout(context).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            layoutParams = LinearLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                            ).apply { bottomMargin = gap }
+                        }
+                        for (i in 0 until cols) {
+                            val key = rowIcons.getOrNull(i)
+                            if (key == null) {
+                                row.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f).apply {
+                                    if (i > 0) marginStart = gap
+                                })
+                                continue
+                            }
+                            val card = LinearLayout(context).apply {
+                                orientation = LinearLayout.VERTICAL
+                                gravity = Gravity.CENTER
+                                setPadding(context.dp(8), context.dp(10), context.dp(8), context.dp(8))
+                                val idleBg = GradientDrawable().apply {
+                                    setColor(withAlpha(safeColor(theme.canvasBg), 175))
+                                    cornerRadius = context.dpF(12f)
+                                    setStroke(context.dp(1), safeColor(theme.border))
+                                }
+                                val hoverBg = GradientDrawable().apply {
+                                    setColor(withAlpha(safeColor(theme.accent), 32))
+                                    cornerRadius = context.dpF(12f)
+                                    setStroke(context.dp(1), safeColor(theme.accent))
+                                }
+                                background = idleBg
+                                setOnHoverListener { _, e ->
+                                    when (e.actionMasked) {
+                                        MotionEvent.ACTION_HOVER_ENTER -> background = hoverBg
+                                        MotionEvent.ACTION_HOVER_EXIT -> background = idleBg
+                                    }
+                                    false
+                                }
+                                setOnClickListener {
+                                    val ready = cachedXmlMap[key]
+                                    if (ready != null) {
+                                        AssetRepository.saveIconSvgToCache(context, key, ready.first, ready.second)
+                                    }
+                                    dialog.dismiss()
+                                    onSelected(key)
+                                }
+                            }
+                            val svgView = SvgCanvasView(context).apply {
+                                layoutParams = LinearLayout.LayoutParams(context.dp(34), context.dp(34))
+                            }
+                            val shortName = key.substringAfter(":")
+                            val nameTv = TextView(context).apply {
+                                text = shortName
+                                textSize = 10.5f
+                                maxLines = 1
+                                ellipsize = TextUtils.TruncateAt.END
+                                gravity = Gravity.CENTER
+                                setTextColor(safeColor(theme.textMuted))
+                                layoutParams = LinearLayout.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                                ).apply { topMargin = context.dp(6) }
+                            }
+                            card.addView(svgView)
+                            card.addView(nameTv)
+                            cellMap[key] = svgView to null
+                            row.addView(card, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                                if (i > 0) marginStart = gap
+                            })
+                        }
+                        gridContainer.addView(row)
+                    }
+
+                    AssetRepository.fetchIconifyBatch(icons) { chunk ->
+                        if (gen != searchGen.get() || !dialog.isShowing) return@fetchIconifyBatch
+                        chunk.forEach { (k, pair) ->
+                            cachedXmlMap[k] = pair
+                            cellMap[k]?.first?.setSvg(pair.second, tint)
+                        }
+                    }
+                }
+            }
+        }
+
+        quickQueries.forEach { chip ->
+            val chipBtn = makeModalActionBtn(context, theme, chip, accent = false) {
+                searchInput.setText(chip)
+                runSearch(chip)
+            }
+            chipRow.addView(chipBtn, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = context.dp(6) })
+        }
+
+        goBtn.setOnClickListener { runSearch(searchInput.text.toString().ifBlank { "linux" }) }
+        searchInput.setOnEditorActionListener { _, actionId, event ->
+            if (actionId == EditorInfo.IME_ACTION_SEARCH ||
+                (event != null && event.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)
+            ) {
+                runSearch(searchInput.text.toString().ifBlank { "linux" })
+                true
+            } else false
+        }
+
+        dialog.setContentView(root)
+        val dm = context.resources.displayMetrics
+        dialog.window?.setLayout((dm.widthPixels * 0.86f).toInt(), (dm.heightPixels * 0.86f).toInt())
+        dialog.show()
+        runSearch("linux")
+    }
+}
+
+// ============================================================================
+// WALLHAVEN + GRADIENT + LOCAL FILES + TRANSPARENT BACKDROP BROWSER MODAL
+// ============================================================================
+
+object BackdropBrowserModal {
+    private val quickTopics = listOf(
+        "minimal dark", "abstract", "landscape", "amoled", "nord", "cyberpunk", "space", "geometry"
+    )
+
+    fun show(
+        context: Context,
+        theme: ThemeState,
+        titleText: String = "Hero Backdrop",
+        allowTransparent: Boolean = true,
+        onPickLocalFile: (() -> Unit)? = null,
+        onSelected: (BackdropSelection) -> Unit
+    ) {
+        val dialog = Dialog(context, R.style.Theme_Entropic_Modal)
+        val searchGen = AtomicInteger(0)
+        var activeTab = 0 // 0 = Wallhaven, 1 = Gradients & Colors, 2 = Local Files
+
+        val root = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            val pad = context.dp(16)
+            setPadding(pad, pad, pad, pad)
+            background = GradientDrawable().apply {
+                setColor(withAlpha(safeColor(theme.surfaceBg), 248))
+                cornerRadius = context.dpF(18f)
+                setStroke(context.dp(1), safeColor(theme.border))
+            }
+        }
+
+        val header = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        header.addView(TextView(context).apply {
+            text = titleText
+            textSize = 18f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setTextColor(safeColor(theme.textPrimary))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        if (allowTransparent) {
+            header.addView(makeModalActionBtn(context, theme, "Transparent", accent = false) {
+                dialog.dismiss()
+                onSelected(BackdropSelection.Transparent)
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = context.dp(8) }
+            })
+        }
+        header.addView(makeModalActionBtn(context, theme, "Theme Surface", accent = false) {
+            dialog.dismiss()
+            onSelected(BackdropSelection.ThemeSurface)
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = context.dp(8) }
+        })
+        header.addView(GlyphButtonView(
+            context, theme,
+            GlyphDrawable(TrayGlyph.CLOSE, safeColor(theme.textPrimary), safeColor(theme.accent)),
+            iconSizeDp = 16, padDp = 6
+        ).apply { setOnClickListener { dialog.dismiss() } })
+        root.addView(header)
+
+        val tabBar = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = context.dp(12) }
+        }
+        root.addView(tabBar)
+
+        val contentFrame = FrameLayout(context).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply {
+                topMargin = context.dp(12)
+            }
+        }
+        root.addView(contentFrame)
+
+        fun renderWallhavenTab() {
+            contentFrame.removeAllViews()
+            val pane = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+
+            val searchRow = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val input = EditText(context).apply {
+                hint = "Search Wallhaven SFW (minimal dark, abstract, space...)"
+                textSize = 14f
+                setSingleLine(true)
+                imeOptions = EditorInfo.IME_ACTION_SEARCH
+                setTextColor(safeColor(theme.textPrimary))
+                setHintTextColor(safeColor(theme.textMuted))
+                setPadding(context.dp(14), context.dp(10), context.dp(14), context.dp(10))
+                background = GradientDrawable().apply {
+                    setColor(withAlpha(safeColor(theme.canvasBg), 210))
+                    cornerRadius = context.dpF(12f)
+                    setStroke(context.dp(1), safeColor(theme.border))
+                }
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val searchBtn = makeModalActionBtn(context, theme, "Search", accent = true) {}
+            searchRow.addView(input)
+            searchRow.addView(searchBtn, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginStart = context.dp(8) })
+            pane.addView(searchRow)
+
+            val chipRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+            val chipScroll = HorizontalScrollView(context).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(chipRow)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = context.dp(8) }
+            }
+            pane.addView(chipScroll)
+
+            val statusTv = TextView(context).apply {
+                text = "Loading landscape backdrops..."
+                textSize = 12f
+                setTextColor(safeColor(theme.textMuted))
+                setPadding(context.dp(2), context.dp(8), 0, context.dp(6))
+            }
+            pane.addView(statusTv)
+
+            val grid = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+            val scroll = ScrollView(context).apply {
+                addView(grid)
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+            }
+            pane.addView(scroll)
+            contentFrame.addView(pane)
+
+            fun runWallSearch(q: String) {
+                val gen = searchGen.incrementAndGet()
+                statusTv.text = if (q.isBlank()) "Loading top landscape backdrops..." else "Searching \"$q\"..."
+                grid.removeAllViews()
+
+                AssetRepository.searchWallhaven(q) { res ->
+                    if (gen != searchGen.get() || !dialog.isShowing) return@searchWallhaven
+                    res.onFailure {
+                        statusTv.text = "Wallhaven unreachable — switch to Gradients or Local Files."
+                    }.onSuccess { items ->
+                        if (items.isEmpty()) {
+                            statusTv.text = "No results for \"$q\"."
+                            return@onSuccess
+                        }
+                        statusTv.text = "${items.size} backdrops — click to download & apply"
+                        val cols = 3
+                        val gap = context.dp(10)
+                        items.chunked(cols).forEach { rowItems ->
+                            val row = LinearLayout(context).apply {
+                                orientation = LinearLayout.HORIZONTAL
+                                layoutParams = LinearLayout.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                                ).apply { bottomMargin = gap }
+                            }
+                            for (i in 0 until cols) {
+                                val item = rowItems.getOrNull(i)
+                                if (item == null) {
+                                    row.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f).apply {
+                                        if (i > 0) marginStart = gap
+                                    })
+                                    continue
+                                }
+                                val tileFrame = FrameLayout(context).apply {
+                                    val idleBg = GradientDrawable().apply {
+                                        setColor(withAlpha(safeColor(theme.canvasBg), 210))
+                                        cornerRadius = context.dpF(12f)
+                                        setStroke(context.dp(1), safeColor(theme.border))
+                                    }
+                                    background = idleBg
+                                    outlineProvider = ViewOutlineProvider.BACKGROUND
+                                    clipToOutline = true
+                                    setOnHoverListener { v, e ->
+                                        when (e.actionMasked) {
+                                            MotionEvent.ACTION_HOVER_ENTER ->
+                                                v.animate().scaleX(1.02f).scaleY(1.02f).setDuration(90).start()
+                                            MotionEvent.ACTION_HOVER_EXIT ->
+                                                v.animate().scaleX(1f).scaleY(1f).setDuration(90).start()
+                                        }
+                                        false
+                                    }
+                                    setOnClickListener {
+                                        statusTv.text = "Downloading ${item.resolution}..."
+                                        AssetRepository.downloadWallhavenBackdrop(context, item) { fileName ->
+                                            if (fileName != null) {
+                                                dialog.dismiss()
+                                                onSelected(BackdropSelection.ImageFile(fileName))
+                                            } else {
+                                                Toast.makeText(context, "Download failed", Toast.LENGTH_SHORT).show()
+                                                statusTv.text = "Download failed — try another image."
+                                            }
+                                        }
+                                    }
+                                }
+                                val iv = ImageView(context).apply {
+                                    scaleType = ImageView.ScaleType.CENTER_CROP
+                                }
+                                val resBadge = TextView(context).apply {
+                                    text = item.resolution
+                                    textSize = 10f
+                                    setTextColor(Color.WHITE)
+                                    setPadding(context.dp(6), context.dp(2), context.dp(6), context.dp(2))
+                                    background = GradientDrawable().apply {
+                                        setColor(Color.argb(150, 0, 0, 0))
+                                        cornerRadius = context.dpF(6f)
+                                    }
+                                }
+                                tileFrame.addView(iv, FrameLayout.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT, context.dp(106)
+                                ))
+                                tileFrame.addView(resBadge, FrameLayout.LayoutParams(
+                                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                                    Gravity.BOTTOM or Gravity.END
+                                ).apply { setMargins(0, 0, context.dp(6), context.dp(6)) })
+
+                                AssetRepository.fetchThumbnailBitmap(item.thumbUrl) { bmp ->
+                                    if (gen == searchGen.get() && bmp != null) iv.setImageBitmap(bmp)
+                                }
+
+                                row.addView(tileFrame, LinearLayout.LayoutParams(0, context.dp(106), 1f).apply {
+                                    if (i > 0) marginStart = gap
+                                })
+                            }
+                            grid.addView(row)
+                        }
+                    }
+                }
+            }
+
+            quickTopics.forEach { topic ->
+                chipRow.addView(makeModalActionBtn(context, theme, topic, accent = false) {
+                    input.setText(topic)
+                    runWallSearch(topic)
+                }, LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = context.dp(6) })
+            }
+            searchBtn.setOnClickListener { runWallSearch(input.text.toString()) }
+            input.setOnEditorActionListener { _, actionId, event ->
+                if (actionId == EditorInfo.IME_ACTION_SEARCH ||
+                    (event != null && event.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)
+                ) {
+                    runWallSearch(input.text.toString())
+                    true
+                } else false
+            }
+            runWallSearch("")
+        }
+
+        fun renderGradientTab() {
+            contentFrame.removeAllViews()
+            val inner = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+            val scroll = ScrollView(context).apply { addView(inner) }
+
+            inner.addView(TextView(context).apply {
+                text = "SPLASH GRADIENTS"
+                textSize = 11f
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                setTextColor(safeColor(theme.accent))
+                setPadding(0, context.dp(4), 0, context.dp(8))
+            })
+
+            val gap = context.dp(8)
+            BackdropPresets.gradients.chunked(4).forEach { rowPresets ->
+                val row = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = gap }
+                }
+                for (i in 0 until 4) {
+                    val gp = rowPresets.getOrNull(i)
+                    if (gp == null) {
+                        row.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f).apply {
+                            if (i > 0) marginStart = gap
+                        })
+                        continue
+                    }
+                    val card = TextView(context).apply {
+                        text = gp.name
+                        textSize = 12f
+                        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                        gravity = Gravity.BOTTOM or Gravity.START
+                        val startC = safeColor(gp.startHex)
+                        setTextColor(if (isLightColor(startC)) Color.parseColor("#14181F") else Color.WHITE)
+                        setPadding(context.dp(10), context.dp(10), context.dp(10), context.dp(8))
+                        background = GradientDrawable(
+                            GradientDrawable.Orientation.TL_BR,
+                            intArrayOf(startC, safeColor(gp.endHex))
+                        ).apply {
+                            cornerRadius = context.dpF(12f)
+                            setStroke(context.dp(1), safeColor(theme.border))
+                        }
+                        setOnClickListener {
+                            dialog.dismiss()
+                            onSelected(BackdropSelection.Gradient(gp.startHex, gp.endHex))
+                        }
+                    }
+                    row.addView(card, LinearLayout.LayoutParams(0, context.dp(66), 1f).apply {
+                        if (i > 0) marginStart = gap
+                    })
+                }
+                inner.addView(row)
+            }
+
+            inner.addView(TextView(context).apply {
+                text = "SOLID METRO TILES"
+                textSize = 11f
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                setTextColor(safeColor(theme.accent))
+                setPadding(0, context.dp(10), 0, context.dp(8))
+            })
+
+            BackdropPresets.solids.chunked(4).forEach { rowSolids ->
+                val row = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = gap }
+                }
+                for (i in 0 until 4) {
+                    val pair = rowSolids.getOrNull(i)
+                    if (pair == null) {
+                        row.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f).apply {
+                            if (i > 0) marginStart = gap
+                        })
+                        continue
+                    }
+                    val colInt = safeColor(pair.second)
+                    val swatch = TextView(context).apply {
+                        text = pair.first
+                        textSize = 12f
+                        gravity = Gravity.CENTER
+                        setTextColor(if (isLightColor(colInt)) Color.parseColor("#14181F") else Color.WHITE)
+                        background = GradientDrawable().apply {
+                            setColor(colInt)
+                            cornerRadius = context.dpF(10f)
+                            setStroke(context.dp(1), safeColor(theme.border))
+                        }
+                        setOnClickListener {
+                            dialog.dismiss()
+                            onSelected(BackdropSelection.SolidColor(pair.second))
+                        }
+                    }
+                    row.addView(swatch, LinearLayout.LayoutParams(0, context.dp(46), 1f).apply {
+                        if (i > 0) marginStart = gap
+                    })
+                }
+                inner.addView(row)
+            }
+
+            contentFrame.addView(scroll)
+        }
+
+        fun renderLocalTab() {
+            contentFrame.removeAllViews()
+            val pane = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+
+            if (onPickLocalFile != null) {
+                pane.addView(makeModalActionBtn(context, theme, "Import Image from Device Files...", accent = true) {
+                    dialog.dismiss()
+                    onPickLocalFile()
+                }.apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = context.dp(12) }
+                })
+            }
+
+            val saved = AssetRepository.listSavedBackdrops(context)
+            if (saved.isEmpty()) {
+                pane.addView(TextView(context).apply {
+                    text = "No cached backdrops yet. Download from Wallhaven or import a local image."
+                    textSize = 13f
+                    setTextColor(safeColor(theme.textMuted))
+                    setPadding(0, context.dp(12), 0, 0)
+                })
+            } else {
+                val grid = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+                val scroll = ScrollView(context).apply {
+                    addView(grid)
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+                }
+                val gap = context.dp(10)
+                saved.chunked(3).forEach { rowFiles ->
+                    val row = LinearLayout(context).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        layoutParams = LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                        ).apply { bottomMargin = gap }
+                    }
+                    for (i in 0 until 3) {
+                        val file = rowFiles.getOrNull(i)
+                        if (file == null) {
+                            row.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f).apply {
+                                if (i > 0) marginStart = gap
+                            })
+                            continue
+                        }
+                        val iv = ImageView(context).apply {
+                            scaleType = ImageView.ScaleType.CENTER_CROP
+                            background = GradientDrawable().apply {
+                                setColor(safeColor(theme.canvasBg))
+                                cornerRadius = context.dpF(12f)
+                                setStroke(context.dp(1), safeColor(theme.border))
+                            }
+                            outlineProvider = ViewOutlineProvider.BACKGROUND
+                            clipToOutline = true
+                            setOnClickListener {
+                                dialog.dismiss()
+                                onSelected(BackdropSelection.ImageFile(file.name))
+                            }
+                        }
+                        AssetRepository.loadBackdropBitmap(context, file.name, maxWidthPx = 480) { bmp ->
+                            if (bmp != null) iv.setImageBitmap(bmp)
+                        }
+                        row.addView(iv, LinearLayout.LayoutParams(0, context.dp(104), 1f).apply {
+                            if (i > 0) marginStart = gap
+                        })
+                    }
+                    grid.addView(row)
+                }
+                pane.addView(scroll)
+            }
+            contentFrame.addView(pane)
+        }
+
+        fun rebuildTabs() {
+            tabBar.removeAllViews()
+            val tabs = listOf("Wallhaven", "Gradients & Colors", "Local Files")
+            tabs.forEachIndexed { idx, label ->
+                val selected = idx == activeTab
+                val btn = makeModalActionBtn(context, theme, label, accent = selected) {
+                    activeTab = idx
+                    rebuildTabs()
+                    when (idx) {
+                        0 -> renderWallhavenTab()
+                        1 -> renderGradientTab()
+                        2 -> renderLocalTab()
+                    }
+                }
+                tabBar.addView(btn, LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = context.dp(8) })
+            }
+        }
+
+        rebuildTabs()
+        renderWallhavenTab()
+
+        dialog.setContentView(root)
+        val dm = context.resources.displayMetrics
+        dialog.window?.setLayout((dm.widthPixels * 0.88f).toInt(), (dm.heightPixels * 0.88f).toInt())
+        dialog.show()
+    }
+}
+
+private fun makeModalActionBtn(
+    context: Context,
+    theme: ThemeState,
+    label: String,
+    accent: Boolean,
+    onClick: () -> Unit
+): TextView = TextView(context).apply {
+    text = label
+    textSize = 12.5f
+    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+    val accentCol = safeColor(theme.accent)
+    val fill = if (accent) withAlpha(accentCol, 42) else withAlpha(safeColor(theme.canvasBg), 190)
+    val stroke = if (accent) accentCol else safeColor(theme.border)
+    setTextColor(if (accent) accentCol else safeColor(theme.textPrimary))
+    setPadding(context.dp(12), context.dp(7), context.dp(12), context.dp(7))
+    background = GradientDrawable().apply {
+        setColor(fill)
+        cornerRadius = context.dpF(10f)
+        setStroke(context.dp(1), stroke)
+    }
+    setOnClickListener { onClick() }
+}

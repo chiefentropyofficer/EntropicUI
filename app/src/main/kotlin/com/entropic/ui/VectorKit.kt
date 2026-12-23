@@ -1,0 +1,1359 @@
+package com.entropic.ui
+
+import android.animation.ValueAnimator
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.ColorFilter
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PixelFormat
+import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.animation.DecelerateInterpolator
+import android.widget.LinearLayout
+import android.widget.TextView
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.acos
+import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
+import kotlin.math.sqrt
+import kotlin.math.tan
+
+enum class TrayGlyph {
+    CAST,
+    SESSION,
+    SEARCH,
+    WIFI,
+    BLUETOOTH,
+    VOLUME,
+    BATTERY,
+    GEAR,
+    POWER,
+    PLUS,
+    CLOSE,
+    CHEVRON_DOWN,
+    CHEVRON_RIGHT,
+    CHEVRON_LEFT,
+    DROP_APK,
+    EDIT_PEN,
+    UNDO,
+    RESET,
+    CHECK,
+    LOCK,
+    UNLOCK,
+    SHUFFLE,
+    PALETTE,
+    DRAG_HANDLE
+}
+
+enum class AudioBadgeState {
+    NONE,
+    RED_DENIED,
+    GREEN_ACTIVE
+}
+
+class GlyphDrawable(
+    var glyph: TrayGlyph,
+    var color: Int = Color.WHITE,
+    var accentColor: Int = Color.CYAN,
+    var active: Boolean = false,
+    level: Int = 4,
+    var muted: Boolean = false,
+    var charging: Boolean = false,
+    var audioBadge: AudioBadgeState = AudioBadgeState.NONE,
+    var badgeCutoutColor: Int = Color.parseColor("#090D12"),
+    var mirrorHorizontal: Boolean = false
+) : Drawable() {
+
+    var glyphLevel: Int = level
+
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+    private val workPath = Path()
+    private val workRect = RectF()
+
+    override fun draw(canvas: Canvas) {
+        val b = bounds
+        if (b.width() <= 0 || b.height() <= 0) return
+
+        val size = min(b.width(), b.height()).toFloat()
+        val ox = b.left + (b.width() - size) * 0.5f
+        val oy = b.top + (b.height() - size) * 0.5f
+        val u = size / 24f
+
+        canvas.save()
+        canvas.translate(ox, oy)
+        if (mirrorHorizontal) {
+            canvas.scale(-1f, 1f, 12f * u, 12f * u)
+        }
+
+        val baseColor = if (active) accentColor else color
+        strokePaint.color = baseColor
+        strokePaint.strokeWidth = max(1.4f, 1.9f * u)
+        fillPaint.color = baseColor
+
+        when (glyph) {
+            TrayGlyph.CAST -> drawCast(canvas, u, baseColor)
+            TrayGlyph.SESSION -> drawSession(canvas, u)
+            TrayGlyph.SEARCH -> drawSearch(canvas, u)
+            TrayGlyph.WIFI -> drawWifi(canvas, u, baseColor)
+            TrayGlyph.BLUETOOTH -> drawBluetooth(canvas, u, baseColor)
+            TrayGlyph.VOLUME -> drawVolume(canvas, u, baseColor)
+            TrayGlyph.BATTERY -> drawBattery(canvas, u, baseColor)
+            TrayGlyph.GEAR -> drawGear(canvas, u)
+            TrayGlyph.POWER -> drawPower(canvas, u)
+            TrayGlyph.PLUS -> drawPlus(canvas, u)
+            TrayGlyph.CLOSE -> drawClose(canvas, u)
+            TrayGlyph.CHEVRON_DOWN -> drawChevron(canvas, u, dir = 0)
+            TrayGlyph.CHEVRON_RIGHT -> drawChevron(canvas, u, dir = 1)
+            TrayGlyph.CHEVRON_LEFT -> drawChevron(canvas, u, dir = 2)
+            TrayGlyph.DROP_APK -> drawDropApk(canvas, u)
+            TrayGlyph.EDIT_PEN -> drawEditPen(canvas, u)
+            TrayGlyph.UNDO -> drawUndo(canvas, u)
+            TrayGlyph.RESET -> drawReset(canvas, u)
+            TrayGlyph.CHECK -> drawCheck(canvas, u)
+            TrayGlyph.LOCK -> drawLock(canvas, u, locked = true)
+            TrayGlyph.UNLOCK -> drawLock(canvas, u, locked = false)
+            TrayGlyph.SHUFFLE -> drawShuffle(canvas, u)
+            TrayGlyph.PALETTE -> drawPalette(canvas, u)
+            TrayGlyph.DRAG_HANDLE -> drawDragHandle(canvas, u)
+        }
+
+        canvas.restore()
+    }
+
+    private fun drawCast(c: Canvas, u: Float, baseColor: Int) {
+        workPath.reset()
+        workPath.moveTo(2f * u, 8.5f * u)
+        workPath.lineTo(2f * u, 5.5f * u)
+        workPath.quadTo(2f * u, 4f * u, 3.5f * u, 4f * u)
+        workPath.lineTo(20.5f * u, 4f * u)
+        workPath.quadTo(22f * u, 4f * u, 22f * u, 5.5f * u)
+        workPath.lineTo(22f * u, 18.5f * u)
+        workPath.quadTo(22f * u, 20f * u, 20.5f * u, 20f * u)
+        workPath.lineTo(13.5f * u, 20f * u)
+        c.drawPath(workPath, strokePaint)
+
+        c.drawCircle(3.2f * u, 19.2f * u, 1.15f * u, fillPaint)
+        workRect.set(-1.3f * u, 14.7f * u, 7.7f * u, 23.7f * u)
+        c.drawArc(workRect, -90f, 90f, false, strokePaint)
+        workRect.set(-5.3f * u, 10.7f * u, 11.7f * u, 27.7f * u)
+        c.drawArc(workRect, -90f, 90f, false, strokePaint)
+
+        if (active) {
+            fillPaint.color = withAlpha(baseColor, 55)
+            workRect.set(4.5f * u, 6.2f * u, 19.5f * u, 17.5f * u)
+            c.drawRoundRect(workRect, 1.5f * u, 1.5f * u, fillPaint)
+            fillPaint.color = baseColor
+        }
+    }
+
+    private fun drawSession(c: Canvas, u: Float) {
+        val r = 1.6f * u
+        val pad = 4.2f * u
+        val cell = 6.6f * u
+        val gap = 2.4f * u
+        for (row in 0..1) {
+            for (col in 0..1) {
+                val left = pad + col * (cell + gap)
+                val top = pad + row * (cell + gap)
+                workRect.set(left, top, left + cell, top + cell)
+                c.drawRoundRect(workRect, r, r, strokePaint)
+            }
+        }
+    }
+
+    private fun drawSearch(c: Canvas, u: Float) {
+        c.drawCircle(10.5f * u, 10.5f * u, 6.4f * u, strokePaint)
+        c.drawLine(15.4f * u, 15.4f * u, 20.6f * u, 20.6f * u, strokePaint)
+    }
+
+    private fun drawWifi(c: Canvas, u: Float, baseColor: Int) {
+        val cx = 12f * u
+        val cy = 18.8f * u
+        val dimColor = withAlpha(baseColor, 72)
+
+        val radii = floatArrayOf(5.0f * u, 9.2f * u, 13.4f * u)
+        radii.forEachIndexed { idx, rad ->
+            strokePaint.color = if (active && glyphLevel >= idx + 2) baseColor else dimColor
+            workRect.set(cx - rad, cy - rad, cx + rad, cy + rad)
+            c.drawArc(workRect, -135f, 90f, false, strokePaint)
+        }
+        fillPaint.color = if (active && glyphLevel >= 1) baseColor else dimColor
+        c.drawCircle(cx, cy, 1.35f * u, fillPaint)
+
+        if (!active) {
+            strokePaint.color = Color.parseColor("#FF5C6C")
+            c.drawLine(4.5f * u, 4.5f * u, 19.5f * u, 19.5f * u, strokePaint)
+        }
+        strokePaint.color = baseColor
+        fillPaint.color = baseColor
+    }
+
+    private fun drawBluetooth(c: Canvas, u: Float, baseColor: Int) {
+        strokePaint.color = if (active) baseColor else withAlpha(baseColor, 95)
+        workPath.reset()
+        workPath.moveTo(7.2f * u, 7.6f * u)
+        workPath.lineTo(16.6f * u, 16.2f * u)
+        workPath.lineTo(12f * u, 20.5f * u)
+        workPath.lineTo(12f * u, 3.5f * u)
+        workPath.lineTo(16.6f * u, 7.8f * u)
+        workPath.lineTo(7.2f * u, 16.4f * u)
+        c.drawPath(workPath, strokePaint)
+
+        if (active && glyphLevel > 0) {
+            fillPaint.color = accentColor
+            c.drawCircle(4.4f * u, 12f * u, 1.2f * u, fillPaint)
+            c.drawCircle(19.6f * u, 12f * u, 1.2f * u, fillPaint)
+            fillPaint.color = baseColor
+        }
+    }
+
+    private fun drawVolume(c: Canvas, u: Float, baseColor: Int) {
+        workPath.reset()
+        workPath.moveTo(4.2f * u, 9.2f * u)
+        workPath.lineTo(7.8f * u, 9.2f * u)
+        workPath.lineTo(12.4f * u, 5.2f * u)
+        workPath.lineTo(12.4f * u, 18.2f * u)
+        workPath.lineTo(7.8f * u, 14.2f * u)
+        workPath.lineTo(4.2f * u, 14.2f * u)
+        workPath.close()
+        c.drawPath(workPath, strokePaint)
+
+        if (muted || glyphLevel <= 0) {
+            c.drawLine(15.6f * u, 9.2f * u, 20.4f * u, 14.2f * u, strokePaint)
+            c.drawLine(20.4f * u, 9.2f * u, 15.6f * u, 14.2f * u, strokePaint)
+        } else {
+            val dim = withAlpha(baseColor, 75)
+            strokePaint.color = if (glyphLevel >= 1) baseColor else dim
+            workRect.set(11.6f * u, 8.2f * u, 17.6f * u, 15.2f * u)
+            c.drawArc(workRect, -48f, 96f, false, strokePaint)
+
+            strokePaint.color = if (glyphLevel >= 3) baseColor else dim
+            workRect.set(11.6f * u, 5.4f * u, 21.0f * u, 18.0f * u)
+            c.drawArc(workRect, -52f, 104f, false, strokePaint)
+            strokePaint.color = baseColor
+        }
+
+        when (audioBadge) {
+            AudioBadgeState.RED_DENIED -> {
+                val bx = 5.4f * u
+                val by = 18.6f * u
+                val outerR = 4.6f * u
+                val ringR = 3.2f * u
+                fillPaint.color = badgeCutoutColor
+                c.drawCircle(bx, by, outerR, fillPaint)
+                strokePaint.color = Color.parseColor("#FF3B4E")
+                strokePaint.strokeWidth = max(1.4f, 1.45f * u)
+                c.drawCircle(bx, by, ringR, strokePaint)
+                val d = ringR * 0.68f
+                c.drawLine(bx - d, by - d, bx + d, by + d, strokePaint)
+                strokePaint.color = baseColor
+                strokePaint.strokeWidth = max(1.4f, 1.9f * u)
+                fillPaint.color = baseColor
+            }
+            AudioBadgeState.GREEN_ACTIVE -> {
+                val bx = 5.4f * u
+                val by = 18.6f * u
+                fillPaint.color = badgeCutoutColor
+                c.drawCircle(bx, by, 4.4f * u, fillPaint)
+                fillPaint.color = Color.parseColor("#22C55E")
+                c.drawCircle(bx, by, 3.1f * u, fillPaint)
+                fillPaint.color = Color.argb(120, 255, 255, 255)
+                c.drawCircle(bx - 0.8f * u, by - 0.9f * u, 0.85f * u, fillPaint)
+                fillPaint.color = baseColor
+            }
+            AudioBadgeState.NONE -> Unit
+        }
+    }
+
+    private fun drawBattery(c: Canvas, u: Float, baseColor: Int) {
+        workRect.set(2.5f * u, 7f * u, 19.2f * u, 17f * u)
+        c.drawRoundRect(workRect, 2f * u, 2f * u, strokePaint)
+        workRect.set(20.6f * u, 9.8f * u, 22f * u, 14.2f * u)
+        c.drawRoundRect(workRect, 0.8f * u, 0.8f * u, fillPaint)
+
+        val pct = glyphLevel.coerceIn(0, 100) / 100f
+        val fillColor = when {
+            charging -> Color.parseColor("#22C55E")
+            glyphLevel <= 20 -> Color.parseColor("#FF4D5E")
+            else -> baseColor
+        }
+        fillPaint.color = fillColor
+        val innerMaxW = 12.8f * u
+        val fillW = (innerMaxW * pct).coerceAtLeast(if (glyphLevel > 0) 1.5f * u else 0f)
+        workRect.set(4.5f * u, 9f * u, 4.5f * u + fillW, 15f * u)
+        c.drawRoundRect(workRect, 1f * u, 1f * u, fillPaint)
+        fillPaint.color = baseColor
+    }
+
+    private fun drawGear(c: Canvas, u: Float) {
+        val cx = 12f * u
+        val cy = 12f * u
+        c.drawCircle(cx, cy, 3.2f * u, strokePaint)
+        c.drawCircle(cx, cy, 6.7f * u, strokePaint)
+        for (i in 0 until 8) {
+            val ang = i * (PI / 4.0)
+            val x1 = cx + (7.1f * u * cos(ang)).toFloat()
+            val y1 = cy + (7.1f * u * sin(ang)).toFloat()
+            val x2 = cx + (9.6f * u * cos(ang)).toFloat()
+            val y2 = cy + (9.6f * u * sin(ang)).toFloat()
+            c.drawLine(x1, y1, x2, y2, strokePaint)
+        }
+    }
+
+    private fun drawPower(c: Canvas, u: Float) {
+        c.drawLine(12f * u, 3.4f * u, 12f * u, 11.4f * u, strokePaint)
+        workRect.set(4.6f * u, 5.4f * u, 19.4f * u, 20.2f * u)
+        c.drawArc(workRect, -52f, 284f, false, strokePaint)
+    }
+
+    private fun drawPlus(c: Canvas, u: Float) {
+        c.drawLine(12f * u, 5f * u, 12f * u, 19f * u, strokePaint)
+        c.drawLine(5f * u, 12f * u, 19f * u, 12f * u, strokePaint)
+    }
+
+    private fun drawClose(c: Canvas, u: Float) {
+        c.drawLine(6f * u, 6f * u, 18f * u, 18f * u, strokePaint)
+        c.drawLine(18f * u, 6f * u, 6f * u, 18f * u, strokePaint)
+    }
+
+    private fun drawChevron(c: Canvas, u: Float, dir: Int) {
+        workPath.reset()
+        when (dir) {
+            0 -> { // Down
+                workPath.moveTo(6f * u, 9.2f * u)
+                workPath.lineTo(12f * u, 15.2f * u)
+                workPath.lineTo(18f * u, 9.2f * u)
+            }
+            1 -> { // Right
+                workPath.moveTo(9.2f * u, 6f * u)
+                workPath.lineTo(15.2f * u, 12f * u)
+                workPath.lineTo(9.2f * u, 18f * u)
+            }
+            else -> { // Left
+                workPath.moveTo(14.8f * u, 6f * u)
+                workPath.lineTo(8.8f * u, 12f * u)
+                workPath.lineTo(14.8f * u, 18f * u)
+            }
+        }
+        c.drawPath(workPath, strokePaint)
+    }
+
+    private fun drawDropApk(c: Canvas, u: Float) {
+        c.drawLine(12f * u, 4f * u, 12f * u, 15f * u, strokePaint)
+        workPath.reset()
+        workPath.moveTo(7.5f * u, 11f * u)
+        workPath.lineTo(12f * u, 15.5f * u)
+        workPath.lineTo(16.5f * u, 11f * u)
+        c.drawPath(workPath, strokePaint)
+        workPath.reset()
+        workPath.moveTo(4.5f * u, 16.5f * u)
+        workPath.lineTo(4.5f * u, 19.5f * u)
+        workPath.lineTo(19.5f * u, 19.5f * u)
+        workPath.lineTo(19.5f * u, 16.5f * u)
+        c.drawPath(workPath, strokePaint)
+    }
+
+    private fun drawEditPen(c: Canvas, u: Float) {
+        workPath.reset()
+        workPath.moveTo(4.5f * u, 19.5f * u)
+        workPath.lineTo(8.5f * u, 18.6f * u)
+        workPath.lineTo(18.8f * u, 8.3f * u)
+        workPath.lineTo(15.7f * u, 5.2f * u)
+        workPath.lineTo(5.4f * u, 15.5f * u)
+        workPath.close()
+        c.drawPath(workPath, strokePaint)
+    }
+
+    private fun drawUndo(c: Canvas, u: Float) {
+        workPath.reset()
+        workPath.moveTo(8.5f * u, 6f * u)
+        workPath.lineTo(4.2f * u, 10f * u)
+        workPath.lineTo(8.5f * u, 14f * u)
+        c.drawPath(workPath, strokePaint)
+        workPath.reset()
+        workPath.moveTo(4.8f * u, 10f * u)
+        workPath.lineTo(14.5f * u, 10f * u)
+        workPath.quadTo(19.5f * u, 10f * u, 19.5f * u, 14.5f * u)
+        workPath.quadTo(19.5f * u, 18.5f * u, 15f * u, 18.5f * u)
+        workPath.lineTo(10f * u, 18.5f * u)
+        c.drawPath(workPath, strokePaint)
+    }
+
+    private fun drawReset(c: Canvas, u: Float) {
+        workRect.set(4.8f * u, 4.8f * u, 19.2f * u, 19.2f * u)
+        c.drawArc(workRect, -60f, 295f, false, strokePaint)
+        workPath.reset()
+        workPath.moveTo(15.2f * u, 3.6f * u)
+        workPath.lineTo(18.6f * u, 7.6f * u)
+        workPath.lineTo(13.8f * u, 8.8f * u)
+        c.drawPath(workPath, strokePaint)
+    }
+
+    private fun drawCheck(c: Canvas, u: Float) {
+        workPath.reset()
+        workPath.moveTo(5f * u, 12.6f * u)
+        workPath.lineTo(9.8f * u, 17.4f * u)
+        workPath.lineTo(19.2f * u, 7.2f * u)
+        c.drawPath(workPath, strokePaint)
+    }
+
+    private fun drawLock(c: Canvas, u: Float, locked: Boolean) {
+        workRect.set(5.5f * u, 11f * u, 18.5f * u, 20f * u)
+        c.drawRoundRect(workRect, 2.2f * u, 2.2f * u, strokePaint)
+        workPath.reset()
+        if (locked) {
+            workPath.moveTo(8f * u, 11f * u)
+            workPath.lineTo(8f * u, 7.8f * u)
+            workRect.set(8f * u, 4f * u, 16f * u, 11.6f * u)
+            workPath.arcTo(workRect, 180f, 180f, false)
+            workPath.lineTo(16f * u, 11f * u)
+        } else {
+            workPath.moveTo(8f * u, 11f * u)
+            workPath.lineTo(8f * u, 7.6f * u)
+            workRect.set(8f * u, 4f * u, 16f * u, 11.6f * u)
+            workPath.arcTo(workRect, 180f, 140f, false)
+        }
+        c.drawPath(workPath, strokePaint)
+        c.drawCircle(12f * u, 15.5f * u, 1.3f * u, fillPaint)
+    }
+
+    private fun drawShuffle(c: Canvas, u: Float) {
+        workPath.reset()
+        workPath.moveTo(3.8f * u, 7f * u)
+        workPath.lineTo(8.2f * u, 7f * u)
+        workPath.lineTo(15.8f * u, 17f * u)
+        workPath.lineTo(20f * u, 17f * u)
+        c.drawPath(workPath, strokePaint)
+
+        workPath.reset()
+        workPath.moveTo(3.8f * u, 17f * u)
+        workPath.lineTo(8.2f * u, 17f * u)
+        workPath.lineTo(15.8f * u, 7f * u)
+        workPath.lineTo(20f * u, 7f * u)
+        c.drawPath(workPath, strokePaint)
+
+        // Arrowheads
+        c.drawLine(17.5f * u, 4.6f * u, 20.2f * u, 7f * u, strokePaint)
+        c.drawLine(17.5f * u, 9.4f * u, 20.2f * u, 7f * u, strokePaint)
+        c.drawLine(17.5f * u, 14.6f * u, 20.2f * u, 17f * u, strokePaint)
+        c.drawLine(17.5f * u, 19.4f * u, 20.2f * u, 17f * u, strokePaint)
+    }
+
+    private fun drawPalette(c: Canvas, u: Float) {
+        workRect.set(3.5f * u, 3.5f * u, 20.5f * u, 20.5f * u)
+        c.drawArc(workRect, 35f, 305f, false, strokePaint)
+        c.drawCircle(8.5f * u, 9.5f * u, 1.3f * u, fillPaint)
+        c.drawCircle(12.2f * u, 7.2f * u, 1.3f * u, fillPaint)
+        c.drawCircle(16.2f * u, 9.5f * u, 1.3f * u, fillPaint)
+        c.drawCircle(8.8f * u, 14.2f * u, 1.3f * u, fillPaint)
+    }
+
+    private fun drawDragHandle(c: Canvas, u: Float) {
+        val xs = floatArrayOf(8.5f * u, 15.5f * u)
+        val ys = floatArrayOf(6f * u, 12f * u, 18f * u)
+        for (x in xs) {
+            for (y in ys) {
+                c.drawCircle(x, y, 1.45f * u, fillPaint)
+            }
+        }
+    }
+
+    override fun setAlpha(alpha: Int) {
+        strokePaint.alpha = alpha
+        fillPaint.alpha = alpha
+    }
+
+    override fun setColorFilter(colorFilter: ColorFilter?) {
+        strokePaint.colorFilter = colorFilter
+        fillPaint.colorFilter = colorFilter
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+}
+
+// ============================================================================
+// NATIVE ZERO-DEPENDENCY SVG PARSER & DRAWABLE (FOR ICONIFY VECTORS)
+// ============================================================================
+
+data class SvgShape(
+    val path: Path,
+    val fillColor: Int?,
+    val strokeColor: Int?,
+    val strokeWidth: Float,
+    val usesCurrentColor: Boolean
+)
+
+data class ParsedSvg(
+    val viewBoxX: Float,
+    val viewBoxY: Float,
+    val viewBoxW: Float,
+    val viewBoxH: Float,
+    val shapes: List<SvgShape>
+)
+
+class MiniSvgDrawable(
+    private val svg: ParsedSvg,
+    private val tintColor: Int? = null,
+    var mirrorHorizontal: Boolean = false
+) : Drawable() {
+
+    private val drawPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val matrix = Matrix()
+    private val transformedPath = Path()
+
+    override fun draw(canvas: Canvas) {
+        val b = bounds
+        if (b.width() <= 0 || b.height() <= 0 || svg.viewBoxW <= 0f || svg.viewBoxH <= 0f) return
+
+        val scale = min(b.width() / svg.viewBoxW, b.height() / svg.viewBoxH)
+        val dx = b.left + (b.width() - svg.viewBoxW * scale) * 0.5f - svg.viewBoxX * scale
+        val dy = b.top + (b.height() - svg.viewBoxH * scale) * 0.5f - svg.viewBoxY * scale
+
+        matrix.reset()
+        matrix.setScale(scale, scale)
+        matrix.postTranslate(dx, dy)
+
+        canvas.save()
+        if (mirrorHorizontal) {
+            canvas.scale(-1f, 1f, b.exactCenterX(), b.exactCenterY())
+        }
+
+        for (shape in svg.shapes) {
+            shape.path.transform(matrix, transformedPath)
+            val effectiveFill = when {
+                shape.fillColor == null -> null
+                tintColor != null && shape.usesCurrentColor -> tintColor
+                tintColor != null && svg.shapes.size == 1 -> tintColor
+                else -> shape.fillColor
+            }
+            if (effectiveFill != null) {
+                drawPaint.style = Paint.Style.FILL
+                drawPaint.color = effectiveFill
+                canvas.drawPath(transformedPath, drawPaint)
+            }
+            val effectiveStroke = when {
+                shape.strokeColor == null -> null
+                tintColor != null && shape.usesCurrentColor -> tintColor
+                else -> shape.strokeColor
+            }
+            if (effectiveStroke != null && shape.strokeWidth > 0f) {
+                drawPaint.style = Paint.Style.STROKE
+                drawPaint.color = effectiveStroke
+                drawPaint.strokeWidth = max(1f, shape.strokeWidth * scale)
+                canvas.drawPath(transformedPath, drawPaint)
+            }
+        }
+        canvas.restore()
+    }
+
+    override fun setAlpha(alpha: Int) {
+        drawPaint.alpha = alpha
+    }
+
+    override fun setColorFilter(colorFilter: ColorFilter?) {
+        drawPaint.colorFilter = colorFilter
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+}
+
+object MiniSvgParser {
+    private val attrRegex = Regex("""([a-zA-Z0-9_:-]+)\s*=\s*["']([^"']*)["']""")
+    private val tagRegex = Regex("""<(svg|path|circle|rect|ellipse|polygon|polyline|line)\b([^>]*)/?>""")
+
+    fun parse(svgXml: String): ParsedSvg? = runCatching {
+        var vbX = 0f
+        var vbY = 0f
+        var vbW = 24f
+        var vbH = 24f
+        var rootFill: String? = null
+        var rootStroke: String? = null
+        var rootStrokeW = 1.5f
+        val shapes = ArrayList<SvgShape>()
+
+        for (match in tagRegex.findAll(svgXml)) {
+            val tag = match.groupValues[1].lowercase()
+            val attrs = extractAttrs(match.groupValues[2])
+
+            if (tag == "svg") {
+                val vb = attrs["viewBox"] ?: attrs["viewbox"]
+                if (!vb.isNullOrBlank()) {
+                    val parts = vb.trim().split(Regex("""[\s,]+""")).mapNotNull { it.toFloatOrNull() }
+                    if (parts.size == 4 && parts[2] > 0f && parts[3] > 0f) {
+                        vbX = parts[0]
+                        vbY = parts[1]
+                        vbW = parts[2]
+                        vbH = parts[3]
+                    }
+                } else {
+                    attrs["width"]?.replace("px", "")?.toFloatOrNull()?.let { if (it > 0f) vbW = it }
+                    attrs["height"]?.replace("px", "")?.toFloatOrNull()?.let { if (it > 0f) vbH = it }
+                }
+                rootFill = attrs["fill"]
+                rootStroke = attrs["stroke"]
+                attrs["stroke-width"]?.toFloatOrNull()?.let { rootStrokeW = it }
+                continue
+            }
+
+            val path = when (tag) {
+                "path" -> attrs["d"]?.let { parsePathData(it) }
+                "circle" -> {
+                    val cx = attrs["cx"]?.toFloatOrNull() ?: 0f
+                    val cy = attrs["cy"]?.toFloatOrNull() ?: 0f
+                    val r = attrs["r"]?.toFloatOrNull() ?: 0f
+                    if (r > 0f) Path().apply { addCircle(cx, cy, r, Path.Direction.CW) } else null
+                }
+                "ellipse" -> {
+                    val cx = attrs["cx"]?.toFloatOrNull() ?: 0f
+                    val cy = attrs["cy"]?.toFloatOrNull() ?: 0f
+                    val rx = attrs["rx"]?.toFloatOrNull() ?: 0f
+                    val ry = attrs["ry"]?.toFloatOrNull() ?: 0f
+                    if (rx > 0f && ry > 0f) {
+                        Path().apply { addOval(RectF(cx - rx, cy - ry, cx + rx, cy + ry), Path.Direction.CW) }
+                    } else null
+                }
+                "rect" -> {
+                    val x = attrs["x"]?.toFloatOrNull() ?: 0f
+                    val y = attrs["y"]?.toFloatOrNull() ?: 0f
+                    val w = attrs["width"]?.toFloatOrNull() ?: 0f
+                    val h = attrs["height"]?.toFloatOrNull() ?: 0f
+                    val rx = attrs["rx"]?.toFloatOrNull() ?: 0f
+                    val ry = attrs["ry"]?.toFloatOrNull() ?: rx
+                    if (w > 0f && h > 0f) {
+                        Path().apply { addRoundRect(RectF(x, y, x + w, y + h), rx, ry, Path.Direction.CW) }
+                    } else null
+                }
+                "line" -> {
+                    val x1 = attrs["x1"]?.toFloatOrNull() ?: 0f
+                    val y1 = attrs["y1"]?.toFloatOrNull() ?: 0f
+                    val x2 = attrs["x2"]?.toFloatOrNull() ?: 0f
+                    val y2 = attrs["y2"]?.toFloatOrNull() ?: 0f
+                    Path().apply { moveTo(x1, y1); lineTo(x2, y2) }
+                }
+                "polygon", "polyline" -> {
+                    val pts = (attrs["points"] ?: "").trim()
+                        .split(Regex("""[\s,]+"""))
+                        .mapNotNull { it.toFloatOrNull() }
+                    if (pts.size >= 4) {
+                        Path().apply {
+                            moveTo(pts[0], pts[1])
+                            var i = 2
+                            while (i + 1 < pts.size) {
+                                lineTo(pts[i], pts[i + 1])
+                                i += 2
+                            }
+                            if (tag == "polygon") close()
+                        }
+                    } else null
+                }
+                else -> null
+            } ?: continue
+
+            if (attrs["fill-rule"]?.equals("evenodd", ignoreCase = true) == true) {
+                path.fillType = Path.FillType.EVEN_ODD
+            }
+
+            val rawFill = attrs["fill"] ?: rootFill
+            val rawStroke = attrs["stroke"] ?: rootStroke
+            val strokeW = attrs["stroke-width"]?.toFloatOrNull() ?: rootStrokeW
+
+            val isCurrentFill = rawFill == null || rawFill.equals("currentColor", ignoreCase = true)
+            val isCurrentStroke = rawStroke != null && rawStroke.equals("currentColor", ignoreCase = true)
+
+            val fillInt = when {
+                rawFill == null && rawStroke != null && !rawStroke.equals("none", ignoreCase = true) -> null
+                rawFill == null -> Color.WHITE
+                rawFill.equals("none", ignoreCase = true) -> null
+                rawFill.equals("currentColor", ignoreCase = true) -> Color.WHITE
+                else -> parseSvgColor(rawFill) ?: Color.WHITE
+            }
+            val strokeInt = when {
+                rawStroke == null -> null
+                rawStroke.equals("none", ignoreCase = true) -> null
+                rawStroke.equals("currentColor", ignoreCase = true) -> Color.WHITE
+                else -> parseSvgColor(rawStroke)
+            }
+
+            if (fillInt != null || strokeInt != null) {
+                shapes.add(
+                    SvgShape(
+                        path = path,
+                        fillColor = fillInt,
+                        strokeColor = strokeInt,
+                        strokeWidth = strokeW,
+                        usesCurrentColor = isCurrentFill || isCurrentStroke
+                    )
+                )
+            }
+        }
+
+        if (shapes.isEmpty()) null else ParsedSvg(vbX, vbY, vbW, vbH, shapes)
+    }.getOrNull()
+
+    private fun extractAttrs(raw: String): Map<String, String> {
+        val map = HashMap<String, String>()
+        for (m in attrRegex.findAll(raw)) {
+            map[m.groupValues[1]] = m.groupValues[2]
+        }
+        map["style"]?.split(";")?.forEach { decl ->
+            val idx = decl.indexOf(':')
+            if (idx > 0) {
+                val k = decl.substring(0, idx).trim()
+                val v = decl.substring(idx + 1).trim()
+                if (k.isNotEmpty() && v.isNotEmpty()) map[k] = v
+            }
+        }
+        return map
+    }
+
+    private fun parseSvgColor(raw: String): Int? {
+        val s = raw.trim()
+        if (s.startsWith("#")) {
+            val hex = if (s.length == 4) {
+                "#${s[1]}${s[1]}${s[2]}${s[2]}${s[3]}${s[3]}"
+            } else s
+            return runCatching { Color.parseColor(hex) }.getOrNull()
+        }
+        if (s.startsWith("rgb", ignoreCase = true)) {
+            val nums = Regex("""\d+""").findAll(s).mapNotNull { it.value.toIntOrNull() }.toList()
+            if (nums.size >= 3) {
+                return Color.rgb(nums[0].coerceIn(0, 255), nums[1].coerceIn(0, 255), nums[2].coerceIn(0, 255))
+            }
+        }
+        return runCatching { Color.parseColor(s) }.getOrNull()
+    }
+
+    private class PathReader(private val s: String) {
+        var pos = 0
+        val len = s.length
+
+        fun skipSep() {
+            while (pos < len) {
+                val c = s[pos]
+                if (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == ',') pos++ else break
+            }
+        }
+
+        fun hasNext(): Boolean {
+            skipSep()
+            return pos < len
+        }
+
+        fun peekChar(): Char? {
+            skipSep()
+            return if (pos < len) s[pos] else null
+        }
+
+        fun isCommand(c: Char): Boolean = (c in 'A'..'Z') || (c in 'a'..'z')
+
+        fun readCommand(): Char {
+            skipSep()
+            return s[pos++]
+        }
+
+        fun readFlag(): Boolean {
+            skipSep()
+            if (pos >= len) return false
+            val c = s[pos++]
+            return c == '1'
+        }
+
+        fun readFloat(): Float {
+            skipSep()
+            val start = pos
+            if (pos < len && (s[pos] == '+' || s[pos] == '-')) pos++
+            var hasDot = false
+            while (pos < len) {
+                val c = s[pos]
+                if (c in '0'..'9') {
+                    pos++
+                } else if (c == '.' && !hasDot) {
+                    hasDot = true
+                    pos++
+                } else {
+                    break
+                }
+            }
+            if (pos < len && (s[pos] == 'e' || s[pos] == 'E')) {
+                val expStart = pos
+                pos++
+                if (pos < len && (s[pos] == '+' || s[pos] == '-')) pos++
+                val digitsStart = pos
+                while (pos < len && s[pos] in '0'..'9') pos++
+                if (pos == digitsStart) pos = expStart
+            }
+            if (pos == start) return 0f
+            return s.substring(start, pos).toFloatOrNull() ?: 0f
+        }
+    }
+
+    fun parsePathData(d: String): Path {
+        val path = Path()
+        val r = PathReader(d)
+        var cmd = ' '
+        var cx = 0f
+        var cy = 0f
+        var sx = 0f
+        var sy = 0f
+        var lastCtrlX = 0f
+        var lastCtrlY = 0f
+        var prevCmd = ' '
+
+        while (r.hasNext()) {
+            val next = r.peekChar() ?: break
+            if (r.isCommand(next)) {
+                cmd = r.readCommand()
+            } else if (cmd == ' ') {
+                break
+            }
+
+            when (cmd) {
+                'M', 'm' -> {
+                    val rel = cmd == 'm'
+                    val x = r.readFloat() + if (rel) cx else 0f
+                    val y = r.readFloat() + if (rel) cy else 0f
+                    path.moveTo(x, y)
+                    cx = x; cy = y; sx = x; sy = y
+                    cmd = if (rel) 'l' else 'L'
+                }
+                'L', 'l' -> {
+                    val rel = cmd == 'l'
+                    val x = r.readFloat() + if (rel) cx else 0f
+                    val y = r.readFloat() + if (rel) cy else 0f
+                    path.lineTo(x, y)
+                    cx = x; cy = y
+                }
+                'H', 'h' -> {
+                    val x = r.readFloat() + if (cmd == 'h') cx else 0f
+                    path.lineTo(x, cy)
+                    cx = x
+                }
+                'V', 'v' -> {
+                    val y = r.readFloat() + if (cmd == 'v') cy else 0f
+                    path.lineTo(cx, y)
+                    cy = y
+                }
+                'C', 'c' -> {
+                    val rel = cmd == 'c'
+                    val ox = if (rel) cx else 0f
+                    val oy = if (rel) cy else 0f
+                    val x1 = r.readFloat() + ox
+                    val y1 = r.readFloat() + oy
+                    val x2 = r.readFloat() + ox
+                    val y2 = r.readFloat() + oy
+                    val x = r.readFloat() + ox
+                    val y = r.readFloat() + oy
+                    path.cubicTo(x1, y1, x2, y2, x, y)
+                    lastCtrlX = x2; lastCtrlY = y2
+                    cx = x; cy = y
+                }
+                'S', 's' -> {
+                    val rel = cmd == 's'
+                    val ox = if (rel) cx else 0f
+                    val oy = if (rel) cy else 0f
+                    val x1 = if (prevCmd in "CcSs") 2f * cx - lastCtrlX else cx
+                    val y1 = if (prevCmd in "CcSs") 2f * cy - lastCtrlY else cy
+                    val x2 = r.readFloat() + ox
+                    val y2 = r.readFloat() + oy
+                    val x = r.readFloat() + ox
+                    val y = r.readFloat() + oy
+                    path.cubicTo(x1, y1, x2, y2, x, y)
+                    lastCtrlX = x2; lastCtrlY = y2
+                    cx = x; cy = y
+                }
+                'Q', 'q' -> {
+                    val rel = cmd == 'q'
+                    val ox = if (rel) cx else 0f
+                    val oy = if (rel) cy else 0f
+                    val x1 = r.readFloat() + ox
+                    val y1 = r.readFloat() + oy
+                    val x = r.readFloat() + ox
+                    val y = r.readFloat() + oy
+                    path.quadTo(x1, y1, x, y)
+                    lastCtrlX = x1; lastCtrlY = y1
+                    cx = x; cy = y
+                }
+                'T', 't' -> {
+                    val rel = cmd == 't'
+                    val ox = if (rel) cx else 0f
+                    val oy = if (rel) cy else 0f
+                    val x1 = if (prevCmd in "QqTt") 2f * cx - lastCtrlX else cx
+                    val y1 = if (prevCmd in "QqTt") 2f * cy - lastCtrlY else cy
+                    val x = r.readFloat() + ox
+                    val y = r.readFloat() + oy
+                    path.quadTo(x1, y1, x, y)
+                    lastCtrlX = x1; lastCtrlY = y1
+                    cx = x; cy = y
+                }
+                'A', 'a' -> {
+                    val rel = cmd == 'a'
+                    val rx = r.readFloat()
+                    val ry = r.readFloat()
+                    val rot = r.readFloat()
+                    val largeArc = r.readFlag()
+                    val sweep = r.readFlag()
+                    val x = r.readFloat() + if (rel) cx else 0f
+                    val y = r.readFloat() + if (rel) cy else 0f
+                    drawArcTo(path, cx, cy, x, y, rx, ry, rot, largeArc, sweep)
+                    cx = x; cy = y
+                }
+                'Z', 'z' -> {
+                    path.close()
+                    cx = sx; cy = sy
+                    cmd = ' '
+                }
+                else -> break
+            }
+            prevCmd = cmd
+        }
+        return path
+    }
+
+    private fun drawArcTo(
+        path: Path, x0: Float, y0: Float, x: Float, y: Float,
+        aIn: Float, bIn: Float, thetaDeg: Float,
+        isMoreThanHalf: Boolean, isPositiveArc: Boolean
+    ) {
+        if (x0 == x && y0 == y) return
+        var rx = abs(aIn).toDouble()
+        var ry = abs(bIn).toDouble()
+        if (rx == 0.0 || ry == 0.0) {
+            path.lineTo(x, y)
+            return
+        }
+        val theta = Math.toRadians(thetaDeg.toDouble())
+        val cosT = cos(theta)
+        val sinT = sin(theta)
+
+        val dx2 = (x0 - x) / 2.0
+        val dy2 = (y0 - y) / 2.0
+        val x1p = cosT * dx2 + sinT * dy2
+        val y1p = -sinT * dx2 + cosT * dy2
+
+        var rxSq = rx * rx
+        var rySq = ry * ry
+        val x1pSq = x1p * x1p
+        val y1pSq = y1p * y1p
+
+        val lambda = x1pSq / rxSq + y1pSq / rySq
+        if (lambda > 1.0) {
+            val s = sqrt(lambda)
+            rx *= s; ry *= s
+            rxSq = rx * rx; rySq = ry * ry
+        }
+
+        val num = max(0.0, rxSq * rySq - rxSq * y1pSq - rySq * x1pSq)
+        val den = rxSq * y1pSq + rySq * x1pSq
+        if (den == 0.0) {
+            path.lineTo(x, y)
+            return
+        }
+        val sign = if (isMoreThanHalf == isPositiveArc) -1.0 else 1.0
+        val coef = sign * sqrt(num / den)
+        val cxp = coef * (rx * y1p / ry)
+        val cyp = coef * -(ry * x1p / rx)
+
+        val cx = cosT * cxp - sinT * cyp + (x0 + x) / 2.0
+        val cy = sinT * cxp + cosT * cyp + (y0 + y) / 2.0
+
+        val ux = (x1p - cxp) / rx
+        val uy = (y1p - cyp) / ry
+        val vx = (-x1p - cxp) / rx
+        val vy = (-y1p - cyp) / ry
+
+        fun vecAngle(ax: Double, ay: Double, bx: Double, by: Double): Double {
+            val dot = ax * bx + ay * by
+            val mag = sqrt((ax * ax + ay * ay) * (bx * bx + by * by))
+            val ratio = (dot / max(1e-9, mag)).coerceIn(-1.0, 1.0)
+            val ang = acos(ratio)
+            return if (ax * by - ay * bx < 0) -ang else ang
+        }
+
+        val startAngle = vecAngle(1.0, 0.0, ux, uy)
+        var sweepAngle = vecAngle(ux, uy, vx, vy)
+        if (!isPositiveArc && sweepAngle > 0) sweepAngle -= 2.0 * PI
+        else if (isPositiveArc && sweepAngle < 0) sweepAngle += 2.0 * PI
+
+        val segs = max(1, ceil(abs(sweepAngle) / (PI / 2.0)).toInt())
+        val delta = sweepAngle / segs
+        var eta1 = startAngle
+        val alpha = sin(delta) * (sqrt(4.0 + 3.0 * tan(delta / 2.0) * tan(delta / 2.0)) - 1.0) / 3.0
+
+        var p1x = x0.toDouble()
+        var p1y = y0.toDouble()
+        for (i in 0 until segs) {
+            val eta2 = eta1 + delta
+            val cos1 = cos(eta1); val sin1 = sin(eta1)
+            val cos2 = cos(eta2); val sin2 = sin(eta2)
+
+            val e2x = cx + rx * cosT * cos2 - ry * sinT * sin2
+            val e2y = cy + rx * sinT * cos2 + ry * cosT * sin2
+
+            val d1x = -rx * cosT * sin1 - ry * sinT * cos1
+            val d1y = -rx * sinT * sin1 + ry * cosT * cos1
+            val d2x = -rx * cosT * sin2 - ry * sinT * cos2
+            val d2y = -rx * sinT * sin2 + ry * cosT * cos2
+
+            val q1x = p1x + alpha * d1x
+            val q1y = p1y + alpha * d1y
+            val q2x = e2x - alpha * d2x
+            val q2y = e2y - alpha * d2y
+
+            path.cubicTo(
+                q1x.toFloat(), q1y.toFloat(),
+                q2x.toFloat(), q2y.toFloat(),
+                e2x.toFloat(), e2y.toFloat()
+            )
+            p1x = e2x; p1y = e2y; eta1 = eta2
+        }
+    }
+}
+
+// ============================================================================
+// CUSTOM DESKTOP CONTROLS (ZERO STOCK CHECKBOXES OR BLUE SEEKBARS)
+// ============================================================================
+
+class EntropicSwitch(
+    context: Context,
+    private val theme: ThemeState,
+    label: String,
+    initialChecked: Boolean,
+    private val onToggle: (Boolean) -> Unit
+) : LinearLayout(context) {
+
+    var isChecked: Boolean = initialChecked
+        private set
+
+    private var thumbProgress: Float = if (initialChecked) 1f else 0f
+    private var hovered = false
+
+    private val trackView = object : View(context) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val rect = RectF()
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            setMeasuredDimension(context.dp(42), context.dp(24))
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val w = width.toFloat()
+            val h = height.toFloat()
+            val r = h * 0.5f
+            val offTrack = withAlpha(safeColor(theme.border), 210)
+            val onTrack = safeColor(theme.accent)
+
+            rect.set(1f, 1f, w - 1f, h - 1f)
+            paint.style = Paint.Style.FILL
+            paint.color = blendColors(offTrack, onTrack, thumbProgress)
+            canvas.drawRoundRect(rect, r, r, paint)
+
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = context.dpF(1f)
+            paint.color = if (hovered) safeColor(theme.accent) else withAlpha(safeColor(theme.textPrimary), 40)
+            canvas.drawRoundRect(rect, r, r, paint)
+
+            val pad = context.dpF(3.2f)
+            val thumbR = (h - pad * 2f) * 0.5f
+            val minCx = pad + thumbR
+            val maxCx = w - pad - thumbR
+            val cx = minCx + (maxCx - minCx) * thumbProgress
+            paint.style = Paint.Style.FILL
+            paint.color = if (thumbProgress > 0.5f && isLightColor(onTrack)) Color.parseColor("#0B0F14") else Color.WHITE
+            canvas.drawCircle(cx, h * 0.5f, thumbR, paint)
+        }
+    }
+
+    init {
+        orientation = HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        isClickable = true
+        val padH = context.dp(10)
+        val padV = context.dp(8)
+        setPadding(padH, padV, padH, padV)
+        applyRowBg(false)
+
+        val textView = TextView(context).apply {
+            text = label
+            textSize = 13.5f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setTextColor(safeColor(theme.textPrimary))
+            layoutParams = LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        addView(textView)
+        addView(trackView)
+
+        setOnHoverListener { _, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_HOVER_ENTER -> { hovered = true; applyRowBg(true); trackView.invalidate() }
+                MotionEvent.ACTION_HOVER_EXIT -> { hovered = false; applyRowBg(false); trackView.invalidate() }
+            }
+            false
+        }
+        setOnClickListener {
+            setChecked(!isChecked, notify = true)
+        }
+    }
+
+    fun setChecked(checked: Boolean, notify: Boolean = false) {
+        if (isChecked == checked) return
+        isChecked = checked
+        ValueAnimator.ofFloat(thumbProgress, if (checked) 1f else 0f).apply {
+            duration = 140L
+            interpolator = DecelerateInterpolator()
+            addUpdateListener {
+                thumbProgress = it.animatedValue as Float
+                trackView.invalidate()
+            }
+            start()
+        }
+        if (notify) onToggle(isChecked)
+    }
+
+    private fun applyRowBg(hl: Boolean) {
+        background = GradientDrawable().apply {
+            setColor(if (hl) withAlpha(safeColor(theme.accent), 28) else Color.TRANSPARENT)
+            cornerRadius = context.dpF(10f)
+        }
+    }
+}
+
+class EntropicSlider(
+    context: Context,
+    private val theme: ThemeState,
+    private val label: String,
+    private val minVal: Int,
+    private val maxVal: Int,
+    initialVal: Int,
+    private val unit: String = "",
+    private val onHoverState: (Boolean, String) -> Unit = { _, _ -> },
+    private val onGestureStart: () -> Unit = {},
+    private val onValueChanged: (Int) -> Unit,
+    private val onGestureEnd: () -> Unit = {}
+) : LinearLayout(context) {
+
+    private var currentValue: Int = initialVal.coerceIn(minVal, maxVal)
+    private var hovered = false
+    private var dragging = false
+
+    private val valueBadge = TextView(context).apply {
+        text = formatVal(currentValue)
+        textSize = 11.5f
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        setTextColor(safeColor(theme.accent))
+    }
+
+    private val trackBar = object : View(context) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val rect = RectF()
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val w = MeasureSpec.getSize(widthMeasureSpec)
+            setMeasuredDimension(w, context.dp(24))
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val padX = context.dpF(9f)
+            val usableW = max(1f, width - padX * 2f)
+            val cy = height * 0.5f
+            val trackH = context.dpF(3.5f)
+            val ratio = (currentValue - minVal).toFloat() / max(1, maxVal - minVal)
+            val thumbX = padX + usableW * ratio.coerceIn(0f, 1f)
+
+            paint.style = Paint.Style.FILL
+            paint.color = withAlpha(safeColor(theme.border), 210)
+            rect.set(padX, cy - trackH * 0.5f, width - padX, cy + trackH * 0.5f)
+            canvas.drawRoundRect(rect, trackH, trackH, paint)
+
+            val accent = safeColor(theme.accent)
+            paint.color = accent
+            rect.set(padX, cy - trackH * 0.5f, thumbX, cy + trackH * 0.5f)
+            canvas.drawRoundRect(rect, trackH, trackH, paint)
+
+            if (hovered || dragging) {
+                paint.color = withAlpha(accent, 65)
+                canvas.drawCircle(thumbX, cy, context.dpF(10.5f), paint)
+            }
+
+            paint.color = safeColor(theme.textPrimary)
+            canvas.drawCircle(thumbX, cy, context.dpF(if (dragging) 7.2f else 6.2f), paint)
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = context.dpF(1.8f)
+            paint.color = accent
+            canvas.drawCircle(thumbX, cy, context.dpF(if (dragging) 7.2f else 6.2f), paint)
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    dragging = true
+                    onGestureStart()
+                    updateFromX(event.x)
+                    onHoverState(true, "$label ${formatVal(currentValue)}")
+                    return true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    updateFromX(event.x)
+                    onHoverState(true, "$label ${formatVal(currentValue)}")
+                    return true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    dragging = false
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                    invalidate()
+                    onGestureEnd()
+                    if (!hovered) onHoverState(false, "")
+                    return true
+                }
+            }
+            return super.onTouchEvent(event)
+        }
+
+        private fun updateFromX(x: Float) {
+            val padX = context.dpF(9f)
+            val usableW = max(1f, width - padX * 2f)
+            val frac = ((x - padX) / usableW).coerceIn(0f, 1f)
+            val next = (minVal + Math.round(frac * (maxVal - minVal))).coerceIn(minVal, maxVal)
+            if (next != currentValue) {
+                currentValue = next
+                valueBadge.text = formatVal(currentValue)
+                invalidate()
+                onValueChanged(currentValue)
+            } else {
+                invalidate()
+            }
+        }
+    }
+
+    init {
+        orientation = VERTICAL
+        setPadding(context.dp(4), context.dp(5), context.dp(4), context.dp(5))
+
+        val header = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(TextView(context).apply {
+                text = label
+                textSize = 12.5f
+                setTextColor(safeColor(theme.textPrimary))
+                layoutParams = LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            addView(valueBadge)
+        }
+        addView(header)
+        addView(trackBar, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, context.dp(24)))
+
+        setOnHoverListener { _, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_HOVER_ENTER -> {
+                    hovered = true
+                    trackBar.invalidate()
+                    onHoverState(true, "$label ${formatVal(currentValue)}")
+                }
+                MotionEvent.ACTION_HOVER_EXIT -> {
+                    hovered = false
+                    trackBar.invalidate()
+                    if (!dragging) onHoverState(false, "")
+                }
+            }
+            false
+        }
+    }
+
+    fun setValue(newVal: Int) {
+        currentValue = newVal.coerceIn(minVal, maxVal)
+        valueBadge.text = formatVal(currentValue)
+        trackBar.invalidate()
+    }
+
+    private fun formatVal(v: Int): String = if (unit.isBlank()) v.toString() else "$v$unit"
+}
+
+class GlyphButtonView(
+    context: Context,
+    private val theme: ThemeState,
+    val drawable: GlyphDrawable,
+    iconSizeDp: Int,
+    padDp: Int = 7,
+    private val highlighted: Boolean = false
+) : View(context) {
+
+    private var iconPx = context.dp(iconSizeDp)
+    private var padPx = context.dp(padDp)
+    private var hovered = false
+
+    init {
+        isClickable = true
+        isFocusable = true
+        applyBg()
+        setOnHoverListener { _, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_HOVER_ENTER -> { hovered = true; applyBg(); invalidate() }
+                MotionEvent.ACTION_HOVER_EXIT -> { hovered = false; applyBg(); invalidate() }
+            }
+            false
+        }
+    }
+
+    fun updateSizeDp(newIconDp: Int, newPadDp: Int = 7) {
+        iconPx = context.dp(newIconDp)
+        padPx = context.dp(newPadDp)
+        requestLayout()
+        invalidate()
+    }
+
+    private fun applyBg() {
+        val accent = safeColor(theme.accent)
+        val fill = when {
+            highlighted -> withAlpha(accent, 42)
+            hovered -> withAlpha(accent, 28)
+            else -> withAlpha(safeColor(theme.surfaceBg), 175)
+        }
+        val stroke = when {
+            highlighted || hovered -> accent
+            else -> withAlpha(safeColor(theme.border), 190)
+        }
+        background = GradientDrawable().apply {
+            setColor(fill)
+            cornerRadius = context.dpF(10f)
+            setStroke(context.dp(1), stroke)
+        }
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val total = iconPx + padPx * 2
+        setMeasuredDimension(total, total)
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        drawable.bounds = Rect(padPx, padPx, width - padPx, height - padPx)
+        drawable.draw(canvas)
+    }
+}

@@ -1,0 +1,872 @@
+package com.entropic.ui
+
+import android.accessibilityservice.AccessibilityService
+import android.app.AppOpsManager
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothManager
+import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.hardware.display.DisplayManager
+import android.hardware.input.InputManager
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.media.MediaRoute2Info
+import android.media.MediaRouter2
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.Uri
+import android.net.wifi.WifiManager
+import android.os.BatteryManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.Process
+import android.provider.DocumentsContract
+import android.provider.Settings
+import android.view.Display
+import android.view.InputDevice
+import android.view.accessibility.AccessibilityEvent
+import android.widget.Toast
+import java.util.concurrent.Executors
+
+enum class PowerAction {
+    SLEEP,
+    RESTART,
+    SHUTDOWN
+}
+
+data class BluetoothDeviceSummary(
+    val name: String,
+    val address: String,
+    val connected: Boolean
+)
+
+/**
+ * Privacy-locked optional AccessibilityService enabling single-click Sleep,
+ * native Power Dialog fallback, and MagicOS Recents trigger without Shizuku.
+ */
+class EntropicAccessibilityService : AccessibilityService() {
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        instance = this
+        onConnectionChanged?.invoke(true)
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        // Intentionally empty: window content retrieval is disabled in XML config.
+    }
+
+    override fun onInterrupt() {
+        // No continuous feedback active.
+    }
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        if (instance === this) instance = null
+        onConnectionChanged?.invoke(false)
+        return super.onUnbind(intent)
+    }
+
+    override fun onDestroy() {
+        if (instance === this) instance = null
+        onConnectionChanged?.invoke(false)
+        super.onDestroy()
+    }
+
+    companion object {
+        @Volatile
+        private var instance: EntropicAccessibilityService? = null
+
+        var onConnectionChanged: ((Boolean) -> Unit)? = null
+
+        fun isConnected(): Boolean = instance != null
+
+        fun performSleep(): Boolean =
+            instance?.performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN) == true
+
+        fun performPowerDialog(): Boolean =
+            instance?.performGlobalAction(GLOBAL_ACTION_POWER_DIALOG) == true
+
+        fun performRecents(): Boolean =
+            instance?.performGlobalAction(GLOBAL_ACTION_RECENTS) == true
+    }
+}
+
+class HardwareBridge(
+    private val context: Context,
+    private val store: EntropicStore
+) {
+    private val appCtx = context.applicationContext
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val ioPool = Executors.newSingleThreadExecutor()
+
+    private val displayManager = appCtx.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+    private val inputManager = appCtx.getSystemService(Context.INPUT_SERVICE) as InputManager
+    private val audioManager = appCtx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private val connectivityManager = appCtx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+    private val wifiManager = appCtx.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+    private val bluetoothManager = appCtx.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+    private val mediaRouter2: MediaRouter2? = runCatching { MediaRouter2.getInstance(appCtx) }.getOrNull()
+
+    private var started = false
+    private var dismissedDropName: String = ""
+
+    private val displayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) {
+            mainHandler.post {
+                refreshDisplays(justAttached = true)
+            }
+        }
+
+        override fun onDisplayRemoved(displayId: Int) {
+            mainHandler.post {
+                refreshDisplays(justDetached = true)
+            }
+        }
+
+        override fun onDisplayChanged(displayId: Int) {
+            mainHandler.post {
+                refreshDisplays()
+            }
+        }
+    }
+
+    private val inputListener = object : InputManager.InputDeviceListener {
+        override fun onInputDeviceAdded(deviceId: Int) {
+            mainHandler.post { refreshPeripherals() }
+        }
+
+        override fun onInputDeviceRemoved(deviceId: Int) {
+            mainHandler.post { refreshPeripherals() }
+        }
+
+        override fun onInputDeviceChanged(deviceId: Int) {
+            mainHandler.post { refreshPeripherals() }
+        }
+    }
+
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            mainHandler.post { refreshWifi() }
+        }
+
+        override fun onLost(network: Network) {
+            mainHandler.post { refreshWifi() }
+        }
+
+        override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+            mainHandler.post { refreshWifi() }
+        }
+    }
+
+    private val systemReceiver = object : BroadcastReceiver() {
+        override fun onReceive(ctx: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_BATTERY_CHANGED -> parseBatteryIntent(intent)
+                BluetoothAdapter.ACTION_STATE_CHANGED,
+                BluetoothDevice.ACTION_ACL_CONNECTED -> {
+                    refreshBluetooth()
+                    refreshAudioState()
+                }
+                BluetoothDevice.ACTION_ACL_DISCONNECTED -> {
+                    refreshBluetooth()
+                    handleBluetoothDropped()
+                }
+                "android.media.VOLUME_CHANGED_ACTION",
+                AudioManager.ACTION_AUDIO_BECOMING_NOISY -> {
+                    refreshAudioState()
+                }
+            }
+        }
+    }
+
+    fun start() {
+        if (started) {
+            refreshAll()
+            return
+        }
+        started = true
+
+        EntropicAccessibilityService.onConnectionChanged = { active ->
+            mainHandler.post {
+                store.updateRuntime { it.copy(accessibilityActive = active) }
+            }
+        }
+
+        displayManager.registerDisplayListener(displayListener, mainHandler)
+        inputManager.registerInputDeviceListener(inputListener, mainHandler)
+        runCatching { connectivityManager.registerDefaultNetworkCallback(networkCallback) }
+
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_BATTERY_CHANGED)
+            addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
+            addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
+            addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
+            addAction("android.media.VOLUME_CHANGED_ACTION")
+            addAction(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+        }
+        registerSafeReceiver(systemReceiver, filter)
+
+        refreshAll()
+    }
+
+    fun stop() {
+        if (!started) return
+        started = false
+        EntropicAccessibilityService.onConnectionChanged = null
+        runCatching { displayManager.unregisterDisplayListener(displayListener) }
+        runCatching { inputManager.unregisterInputDeviceListener(inputListener) }
+        runCatching { connectivityManager.unregisterNetworkCallback(networkCallback) }
+        runCatching { appCtx.unregisterReceiver(systemReceiver) }
+    }
+
+    fun refreshAll() {
+        refreshDisplays()
+        refreshPeripherals()
+        refreshWifi()
+        refreshBluetooth()
+        refreshBatterySticky()
+        refreshPrivileges()
+        refreshAudioState()
+        scanIncomingDropFolder()
+    }
+
+    // ========================================================================
+    // DISPLAY & MIRACAST TV-FIRST PROFILE HOOK
+    // ========================================================================
+
+    private fun refreshDisplays(justAttached: Boolean = false, justDetached: Boolean = false) {
+        val external = displayManager.displays.firstOrNull {
+            it.displayId != Display.DEFAULT_DISPLAY && it.state != Display.STATE_OFF
+        }
+        val projecting = external != null
+        val displayName = external?.name ?: ""
+
+        if (justAttached && projecting) {
+            // TV-first invariant: yield audio cleanly to Miracast on link-up
+            clearAudioOverridesInternal()
+            store.updateRuntime {
+                it.copy(
+                    isProjecting = true,
+                    externalDisplayName = displayName,
+                    activeAudioSink = AudioSink.TV,
+                    audioFailSafeTriggered = false
+                )
+            }
+            if (store.layout.autoSwitchProfiles && store.layout.activeProfile != ScaleProfileMode.TV) {
+                store.updateLayout(recordUndo = false) { it.copy(activeProfile = ScaleProfileMode.TV) }
+            }
+            return
+        }
+
+        if (justDetached && !projecting) {
+            // Clean slate on disconnect so reconnect always starts fresh
+            clearAudioOverridesInternal()
+            store.updateRuntime {
+                it.copy(
+                    isProjecting = false,
+                    externalDisplayName = "",
+                    audioFailSafeTriggered = false
+                )
+            }
+            if (store.layout.autoSwitchProfiles && store.layout.activeProfile != ScaleProfileMode.PHONE) {
+                store.updateLayout(recordUndo = false) { it.copy(activeProfile = ScaleProfileMode.PHONE) }
+            }
+            refreshAudioState()
+            return
+        }
+
+        store.updateRuntime {
+            it.copy(isProjecting = projecting, externalDisplayName = displayName)
+        }
+    }
+
+    // ========================================================================
+    // INPUT PERIPHERALS, WI-FI, BLUETOOTH & BATTERY TELEMETRY
+    // ========================================================================
+
+    private fun refreshPeripherals() {
+        var mouse = false
+        var keyboard = false
+        for (id in inputManager.inputDeviceIds) {
+            val dev = inputManager.getInputDevice(id) ?: continue
+            if (dev.isVirtual) continue
+            if ((dev.sources and InputDevice.SOURCE_MOUSE) == InputDevice.SOURCE_MOUSE) mouse = true
+            if (dev.keyboardType == InputDevice.KEYBOARD_TYPE_ALPHABETIC) keyboard = true
+        }
+        store.updateRuntime { it.copy(hasMouse = mouse, hasKeyboard = keyboard) }
+    }
+
+    private fun refreshWifi() {
+        val activeNet = connectivityManager.activeNetwork
+        val caps = activeNet?.let { connectivityManager.getNetworkCapabilities(it) }
+        val connected = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        var level = 0
+        var ssid = ""
+        if (connected) {
+            val rssi = runCatching {
+                @Suppress("DEPRECATION")
+                wifiManager?.connectionInfo?.rssi ?: -60
+            }.getOrDefault(-60)
+            level = when {
+                rssi >= -55 -> 4
+                rssi >= -67 -> 3
+                rssi >= -78 -> 2
+                else -> 1
+            }
+            val rawSsid = runCatching {
+                @Suppress("DEPRECATION")
+                wifiManager?.connectionInfo?.ssid ?: ""
+            }.getOrDefault("")
+            if (rawSsid.isNotBlank() && rawSsid != "<unknown ssid>") {
+                ssid = rawSsid.trim('"')
+            }
+        }
+        store.updateRuntime {
+            it.copy(wifiConnected = connected, wifiLevel = level, wifiSsid = ssid)
+        }
+    }
+
+    private fun hasBluetoothConnectPermission(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            appCtx.checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) ==
+                PackageManager.PERMISSION_GRANTED
+        } else true
+    }
+
+    private fun refreshBluetooth() {
+        val adapter = bluetoothManager?.adapter
+        val enabled = adapter?.isEnabled == true
+        val connectedNames = mutableListOf<String>()
+
+        if (enabled) {
+            // Pull active BT audio devices without requiring extra runtime grants
+            val audioDevices = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            audioDevices.forEach { dev ->
+                val isBt = dev.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                    dev.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                    dev.type == 26 // TYPE_BLE_HEADSET (API 31+)
+                if (isBt) {
+                    val label = dev.productName?.toString()?.trim().orEmpty()
+                    if (label.isNotBlank() && !connectedNames.contains(label)) {
+                        connectedNames.add(label)
+                    }
+                }
+            }
+            // Pull active Bluetooth HID peripherals (mouse/keyboard) via InputManager
+            for (id in inputManager.inputDeviceIds) {
+                val dev = inputManager.getInputDevice(id) ?: continue
+                if (dev.isVirtual || !dev.isExternal) continue
+                val n = dev.name?.trim().orEmpty()
+                if (n.isNotBlank() && !connectedNames.contains(n)) {
+                    connectedNames.add(n)
+                }
+            }
+        }
+
+        store.updateRuntime {
+            it.copy(bluetoothEnabled = enabled, connectedBtDevices = connectedNames)
+        }
+    }
+
+    fun getPairedBluetoothDevices(): List<BluetoothDeviceSummary> {
+        val adapter = bluetoothManager?.adapter ?: return emptyList()
+        if (!adapter.isEnabled || !hasBluetoothConnectPermission()) return emptyList()
+        val connectedSet = store.runtime.connectedBtDevices.map { it.lowercase() }.toSet()
+        return runCatching {
+            @Suppress("MissingPermission")
+            adapter.bondedDevices.orEmpty().map { dev ->
+                val name = dev.name?.ifBlank { dev.address } ?: dev.address
+                BluetoothDeviceSummary(
+                    name = name,
+                    address = dev.address,
+                    connected = connectedSet.contains(name.lowercase())
+                )
+            }.sortedWith(compareByDescending<BluetoothDeviceSummary> { it.connected }.thenBy { it.name.lowercase() })
+        }.getOrDefault(emptyList())
+    }
+
+    private fun refreshBatterySticky() {
+        val intent = appCtx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        if (intent != null) parseBatteryIntent(intent)
+    }
+
+    private fun parseBatteryIntent(intent: Intent) {
+        val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+        val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
+        val pct = if (level >= 0) ((level * 100f) / scale).toInt().coerceIn(0, 100) else store.runtime.batteryPct
+        val plugged = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) > 0
+        val tempTenths = intent.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0)
+        val tempC = tempTenths / 10f
+
+        store.updateRuntime {
+            it.copy(batteryPct = pct, isCharging = plugged, batteryTempC = tempC)
+        }
+    }
+
+    // ========================================================================
+    // SHIZUKU DETECTION, MEDIA_ROUTING_CONTROL GRANT & TV/BT/PC AUDIO ROUTER
+    // ========================================================================
+
+    fun findInstalledShizukuPackage(): String? {
+        val candidates = listOf("moe.shizuku.privileged.api", "com.thedjchi.shizuku")
+        val pm = appCtx.packageManager
+        return candidates.firstOrNull { pkg ->
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    pm.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(0L))
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.getPackageInfo(pkg, 0)
+                }
+            }.isSuccess
+        }
+    }
+
+    fun isShizukuServiceAlive(): Boolean {
+        val pkg = findInstalledShizukuPackage() ?: return false
+        return runCatching {
+            val uri = Uri.parse("content://$pkg.shizuku")
+            val reply = appCtx.contentResolver.call(uri, "getBinder", null, null) ?: return@runCatching false
+            val binder = reply.getBinder("moe.shizuku.privileged.api.intent.extra.BINDER")
+                ?: reply.getBinder("binder")
+            binder != null && binder.isBinderAlive
+        }.getOrDefault(false)
+    }
+
+    fun hasMediaRoutingGrant(): Boolean {
+        val permGranted = appCtx.checkSelfPermission("android.permission.MEDIA_ROUTING_CONTROL") ==
+            PackageManager.PERMISSION_GRANTED
+        if (permGranted) return true
+
+        val appOps = appCtx.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager ?: return false
+        return runCatching {
+            val mode = appOps.unsafeCheckOpNoThrow(
+                "android:media_routing_control",
+                Process.myUid(),
+                appCtx.packageName
+            )
+            mode == AppOpsManager.MODE_ALLOWED
+        }.getOrDefault(false)
+    }
+
+    fun grantCommandText(): String =
+        "cmd appops set ${appCtx.packageName} MEDIA_ROUTING_CONTROL allow"
+
+    fun copyGrantCommandToClipboard(): String {
+        val cmd = grantCommandText()
+        val cm = appCtx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        cm?.setPrimaryClip(ClipData.newPlainText("EntropicUI Audio Grant", cmd))
+        return cmd
+    }
+
+    fun refreshPrivileges() {
+        val granted = hasMediaRoutingGrant()
+        val shizukuAlive = isShizukuServiceAlive()
+        val a11yAlive = EntropicAccessibilityService.isConnected()
+        store.updateRuntime {
+            it.copy(
+                userAudioGranted = granted,
+                shizukuRunning = shizukuAlive,
+                accessibilityActive = a11yAlive
+            )
+        }
+    }
+
+    fun currentAudioBadge(): AudioBadgeState {
+        val mode = store.layout.audioMode
+        val rt = store.runtime
+        return if (mode == AudioRoutingMode.USER_ROUTES && rt.userAudioGranted && !rt.audioFailSafeTriggered) {
+            AudioBadgeState.GREEN_ACTIVE
+        } else {
+            AudioBadgeState.RED_DENIED
+        }
+    }
+
+    fun refreshAudioState() {
+        val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        val curVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+        val pct = ((curVol * 100f) / maxVol).toInt().coerceIn(0, 100)
+        val muted = audioManager.isStreamMute(AudioManager.STREAM_MUSIC) || curVol == 0
+        val detectedSink = detectCurrentAudioSink()
+
+        store.updateRuntime {
+            it.copy(
+                volumePct = pct,
+                isMuted = muted,
+                activeAudioSink = detectedSink
+            )
+        }
+    }
+
+    private fun detectCurrentAudioSink(): AudioSink {
+        val mr = mediaRouter2
+        if (mr != null) {
+            val selected = runCatching { mr.systemController.selectedRoutes }.getOrDefault(emptyList())
+            for (route in selected) {
+                classifyRoute(route)?.let { return it }
+            }
+        }
+        val outputs = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+        val hasSubmix = outputs.any {
+            it.type == AudioDeviceInfo.TYPE_REMOTE_SUBMIX || it.type == AudioDeviceInfo.TYPE_HDMI
+        }
+        val hasBt = outputs.any {
+            it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || it.type == 26
+        }
+        return when {
+            store.runtime.isProjecting && hasSubmix -> AudioSink.TV
+            hasBt -> AudioSink.BT
+            else -> AudioSink.PC
+        }
+    }
+
+    private fun classifyRoute(route: MediaRoute2Info): AudioSink? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            when (route.type) {
+                MediaRoute2Info.TYPE_REMOTE_TV,
+                MediaRoute2Info.TYPE_HDMI,
+                MediaRoute2Info.TYPE_REMOTE_AUDIO_VIDEO_RECEIVER -> return AudioSink.TV
+                MediaRoute2Info.TYPE_BLUETOOTH_A2DP,
+                MediaRoute2Info.TYPE_BLE_HEADSET -> return AudioSink.BT
+                MediaRoute2Info.TYPE_BUILTIN_SPEAKER -> return AudioSink.PC
+            }
+        }
+        val label = (route.name?.toString().orEmpty() + " " + route.id).lowercase()
+        return when {
+            label.contains("miracast") || label.contains("wireless") ||
+                label.contains("tv") || label.contains("hdmi") || label.contains("submix") -> AudioSink.TV
+            label.contains("bluetooth") || label.contains("a2dp") || label.contains("headset") ||
+                label.contains("buds") || label.contains("ear") -> AudioSink.BT
+            label.contains("speaker") || label.contains("phone") || label.contains("device") ||
+                label.contains("default") -> AudioSink.PC
+            else -> null
+        }
+    }
+
+    fun setVolumePct(pct: Int) {
+        val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        val target = ((pct.coerceIn(0, 100) / 100f) * maxVol).toInt().coerceIn(0, maxVol)
+        runCatching {
+            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+        }
+        refreshAudioState()
+    }
+
+    fun adjustVolumeStep(deltaSteps: Int) {
+        if (deltaSteps == 0) return
+        val dir = if (deltaSteps > 0) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
+        runCatching {
+            audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, dir, 0)
+        }
+        refreshAudioState()
+    }
+
+    fun toggleMute() {
+        val dir = if (store.runtime.isMuted) AudioManager.ADJUST_UNMUTE else AudioManager.ADJUST_MUTE
+        runCatching {
+            audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, dir, 0)
+        }
+        refreshAudioState()
+    }
+
+    /**
+     * Switches system output across TV, BT, and PC when User Routes Audio is active & granted.
+     * Enforces TV-first fail-safe: any error immediately yields routing back to TV.
+     */
+    fun selectAudioSink(target: AudioSink): Boolean {
+        refreshPrivileges()
+        if (store.layout.audioMode != AudioRoutingMode.USER_ROUTES) {
+            Toast.makeText(context, "Switch to User Routes Audio in Settings first", Toast.LENGTH_SHORT).show()
+            return false
+        }
+        if (!store.runtime.userAudioGranted) {
+            store.updateRuntime { it.copy(audioFailSafeTriggered = true) }
+            Toast.makeText(context, "Run Audio Setup grant in Settings first", Toast.LENGTH_SHORT).show()
+            return false
+        }
+
+        val mr = mediaRouter2
+        val switched = runCatching {
+            when (target) {
+                AudioSink.TV -> {
+                    clearAudioOverridesInternal()
+                    val tvRoute = mr?.routes?.firstOrNull { classifyRoute(it) == AudioSink.TV }
+                    if (tvRoute != null) mr.transferTo(tvRoute)
+                    true
+                }
+                AudioSink.BT -> {
+                    val btRoute = mr?.routes?.firstOrNull { classifyRoute(it) == AudioSink.BT }
+                        ?: error("No connected Bluetooth audio route")
+                    mr.transferTo(btRoute)
+                    true
+                }
+                AudioSink.PC -> {
+                    val pcRoute = mr?.routes?.firstOrNull { classifyRoute(it) == AudioSink.PC }
+                        ?: error("Built-in speaker route unavailable")
+                    mr.transferTo(pcRoute)
+                    true
+                }
+            }
+        }.getOrElse { err ->
+            // TV-First Fail-Safe: never leave Wireless Projection stranded silent
+            clearAudioOverridesInternal()
+            store.updateRuntime {
+                it.copy(
+                    audioFailSafeTriggered = true,
+                    activeAudioSink = if (it.isProjecting) AudioSink.TV else AudioSink.PC
+                )
+            }
+            Toast.makeText(
+                context,
+                err.message ?: "Route failed — yielded to TV",
+                Toast.LENGTH_SHORT
+            ).show()
+            false
+        }
+
+        if (switched) {
+            store.updateRuntime {
+                it.copy(activeAudioSink = target, audioFailSafeTriggered = false)
+            }
+            mainHandler.postDelayed({ refreshAudioState() }, 250L)
+        }
+        return switched
+    }
+
+    fun resetAudioRoute() {
+        clearAudioOverridesInternal()
+        store.updateRuntime {
+            it.copy(
+                audioFailSafeTriggered = false,
+                activeAudioSink = if (it.isProjecting) AudioSink.TV else detectCurrentAudioSink()
+            )
+        }
+        refreshPrivileges()
+        refreshAudioState()
+        Toast.makeText(context, "Audio route reset to system default", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun handleBluetoothDropped() {
+        if (store.runtime.isProjecting && store.runtime.activeAudioSink == AudioSink.BT) {
+            clearAudioOverridesInternal()
+            store.updateRuntime {
+                it.copy(
+                    activeAudioSink = AudioSink.TV,
+                    audioFailSafeTriggered = true
+                )
+            }
+        } else {
+            refreshAudioState()
+        }
+    }
+
+    private fun clearAudioOverridesInternal() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            runCatching { audioManager.clearCommunicationDevice() }
+        }
+        val mr = mediaRouter2
+        if (mr != null && store.runtime.isProjecting) {
+            val tvRoute = runCatching {
+                mr.routes.firstOrNull { classifyRoute(it) == AudioSink.TV }
+            }.getOrNull()
+            if (tvRoute != null) {
+                runCatching { mr.transferTo(tvRoute) }
+            }
+        }
+    }
+
+    // ========================================================================
+    // SYSTEM PANELS & POWER CONTROLLER (SLEEP / RESTART / SHUTDOWN)
+    // ========================================================================
+
+    fun openCastSettings() {
+        launchFirstAvailable(
+            Intent(Settings.ACTION_CAST_SETTINGS),
+            Intent("android.settings.WIFI_DISPLAY_SETTINGS"),
+            Intent(Settings.ACTION_DISPLAY_SETTINGS)
+        )
+    }
+
+    fun openInternetPanel() {
+        launchFirstAvailable(
+            Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY),
+            Intent(Settings.ACTION_WIFI_SETTINGS)
+        )
+    }
+
+    fun openBluetoothSettings() {
+        launchFirstAvailable(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+    }
+
+    fun openVolumePanel() {
+        launchFirstAvailable(
+            Intent(Settings.Panel.ACTION_VOLUME),
+            Intent(Settings.ACTION_SOUND_SETTINGS)
+        )
+    }
+
+    fun openDeveloperSettings() {
+        launchFirstAvailable(
+            Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS),
+            Intent(Settings.ACTION_DEVICE_INFO_SETTINGS)
+        )
+    }
+
+    fun openAccessibilitySettings() {
+        launchFirstAvailable(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+    }
+
+    fun openHomeSettings() {
+        launchFirstAvailable(Intent(Settings.ACTION_HOME_SETTINGS))
+    }
+
+    fun openHonorAppLaunchGuard() {
+        val honorStartup = Intent().apply {
+            setClassName("com.huawei.systemmanager", "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity")
+        }
+        val honorFallback = Intent().apply {
+            setClassName("com.hihonor.systemmanager", "com.hihonor.systemmanager.startupmgr.ui.StartupNormalAppListActivity")
+        }
+        launchFirstAvailable(
+            honorFallback,
+            honorStartup,
+            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+            Intent(Settings.ACTION_APPLICATION_SETTINGS)
+        )
+    }
+
+    fun openShizukuApp(): Boolean {
+        val pkg = findInstalledShizukuPackage() ?: return false
+        val intent = appCtx.packageManager.getLaunchIntentForPackage(pkg) ?: return false
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return runCatching { context.startActivity(intent); true }.getOrDefault(false)
+    }
+
+    fun openShellAppOrShizuku(): Boolean {
+        val shells = listOf("in.sunilpaulmathew.ashell", "com.termux", "moe.shizuku.privileged.api", "com.thedjchi.shizuku")
+        for (pkg in shells) {
+            val intent = appCtx.packageManager.getLaunchIntentForPackage(pkg)
+            if (intent != null) {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (runCatching { context.startActivity(intent); true }.getOrDefault(false)) return true
+            }
+        }
+        return false
+    }
+
+    fun executePower(action: PowerAction, onNeedAccessibility: () -> Unit) {
+        if (!EntropicAccessibilityService.isConnected()) {
+            onNeedAccessibility()
+            return
+        }
+        when (action) {
+            PowerAction.SLEEP -> {
+                if (!EntropicAccessibilityService.performSleep()) onNeedAccessibility()
+            }
+            PowerAction.RESTART, PowerAction.SHUTDOWN -> {
+                // Opens the native hardware Power Button menu directly on screen
+                if (!EntropicAccessibilityService.performPowerDialog()) onNeedAccessibility()
+            }
+        }
+    }
+
+    fun openRecents(onNeedAccessibility: () -> Unit) {
+        if (!EntropicAccessibilityService.performRecents()) {
+            onNeedAccessibility()
+        }
+    }
+
+    // ========================================================================
+    // INCOMING DROP SHELF (A27 QUICKSHARE / DOWNLOAD APK WATCHER)
+    // ========================================================================
+
+    fun scanIncomingDropFolder() {
+        val uriStr = store.layout.dropFolderUri
+        if (uriStr.isBlank()) {
+            store.updateRuntime { it.copy(latestDropApkName = "", latestDropApkUri = "") }
+            return
+        }
+        ioPool.execute {
+            val found = runCatching {
+                val treeUri = Uri.parse(uriStr)
+                val docId = DocumentsContract.getTreeDocumentId(treeUri)
+                val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId)
+                val cols = arrayOf(
+                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                    DocumentsContract.Document.COLUMN_LAST_MODIFIED
+                )
+                var newestName = ""
+                var newestDocId = ""
+                var newestTs = 0L
+                val cutoff = System.currentTimeMillis() - (48L * 3600L * 1000L)
+
+                appCtx.contentResolver.query(childrenUri, cols, null, null, null)?.use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val id = cursor.getString(0) ?: continue
+                        val name = cursor.getString(1) ?: continue
+                        val modified = cursor.getLong(2)
+                        if (name.endsWith(".apk", ignoreCase = true) && modified >= cutoff && modified > newestTs) {
+                            newestTs = modified
+                            newestName = name
+                            newestDocId = id
+                        }
+                    }
+                }
+                if (newestDocId.isNotBlank() && newestName != dismissedDropName) {
+                    val fileUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, newestDocId)
+                    newestName to fileUri.toString()
+                } else {
+                    "" to ""
+                }
+            }.getOrDefault("" to "")
+
+            mainHandler.post {
+                store.updateRuntime {
+                    it.copy(latestDropApkName = found.first, latestDropApkUri = found.second)
+                }
+            }
+        }
+    }
+
+    fun dismissCurrentDrop() {
+        dismissedDropName = store.runtime.latestDropApkName
+        store.updateRuntime { it.copy(latestDropApkName = "", latestDropApkUri = "") }
+    }
+
+    fun installDropApk() {
+        val uriStr = store.runtime.latestDropApkUri
+        if (uriStr.isBlank()) return
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(Uri.parse(uriStr), "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(intent) }.onFailure {
+            Toast.makeText(context, "Unable to launch APK installer", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun launchFirstAvailable(vararg intents: Intent) {
+        for (intent in intents) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (runCatching { context.startActivity(intent); true }.getOrDefault(false)) return
+        }
+    }
+
+    private fun registerSafeReceiver(receiver: BroadcastReceiver, filter: IntentFilter) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            appCtx.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("DEPRECATION")
+            appCtx.registerReceiver(receiver, filter)
+        }
+    }
+}

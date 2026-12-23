@@ -1,0 +1,905 @@
+package com.entropic.ui
+
+import android.app.Dialog
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.widget.HorizontalScrollView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.random.Random
+
+enum class PaletteHarmony(val label: String) {
+    ANALOGOUS("Analogous"),
+    COMPLEMENTARY("Complementary"),
+    SPLIT_COMP("Split-Comp"),
+    TRIADIC("Triadic"),
+    MONOCHROME("Monochrome"),
+    CYBER("Cyber")
+}
+
+object HarmonicThemeGenerator {
+
+    fun generate(
+        current: ThemeState,
+        harmony: PaletteHarmony,
+        darkMode: Boolean,
+        locked: Set<String>
+    ): ThemeState {
+        val baseHue = Random.nextFloat() * 360f
+        val (accentHue, secondaryHue) = when (harmony) {
+            PaletteHarmony.ANALOGOUS ->
+                ((baseHue + 28f) % 360f) to ((baseHue + 58f) % 360f)
+            PaletteHarmony.COMPLEMENTARY ->
+                ((baseHue + 180f) % 360f) to ((baseHue + 150f) % 360f)
+            PaletteHarmony.SPLIT_COMP ->
+                ((baseHue + 150f) % 360f) to ((baseHue + 210f) % 360f)
+            PaletteHarmony.TRIADIC ->
+                ((baseHue + 120f) % 360f) to ((baseHue + 240f) % 360f)
+            PaletteHarmony.MONOCHROME ->
+                baseHue to ((baseHue + 12f) % 360f)
+            PaletteHarmony.CYBER ->
+                ((baseHue + 175f) % 360f) to ((baseHue + 295f) % 360f)
+        }
+
+        val canvasBgHex = if ("canvasBg" in locked) current.canvasBg else {
+            if (darkMode) hslToHex(baseHue, randRange(0.18f, 0.34f), randRange(0.04f, 0.09f))
+            else hslToHex(baseHue, randRange(0.12f, 0.24f), randRange(0.90f, 0.95f))
+        }
+
+        val canvasBgEndHex = if ("canvasBgEnd" in locked) current.canvasBgEnd else {
+            val endHue = (baseHue + randRange(12f, 34f)) % 360f
+            if (darkMode) hslToHex(endHue, randRange(0.22f, 0.40f), randRange(0.08f, 0.14f))
+            else hslToHex(endHue, randRange(0.14f, 0.26f), randRange(0.83f, 0.89f))
+        }
+
+        val surfaceBgHex = if ("surfaceBg" in locked) current.surfaceBg else {
+            if (darkMode) hslToHex(baseHue, randRange(0.16f, 0.30f), randRange(0.11f, 0.17f))
+            else hslToHex(baseHue, randRange(0.10f, 0.20f), randRange(0.95f, 0.99f))
+        }
+
+        val accentHex = if ("accent" in locked) current.accent else {
+            val sat = if (harmony == PaletteHarmony.CYBER) randRange(0.85f, 1.0f) else randRange(0.62f, 0.92f)
+            val lit = if (darkMode) randRange(0.54f, 0.68f) else randRange(0.38f, 0.50f)
+            hslToHex(accentHue, sat, lit)
+        }
+
+        val accentSecHex = if ("accentSecondary" in locked) current.accentSecondary else {
+            val sat = if (harmony == PaletteHarmony.MONOCHROME) randRange(0.35f, 0.55f) else randRange(0.58f, 0.88f)
+            val lit = if (darkMode) randRange(0.56f, 0.70f) else randRange(0.40f, 0.52f)
+            hslToHex(secondaryHue, sat, lit)
+        }
+
+        val borderHex = if ("border" in locked) current.border else {
+            if (darkMode) hslToHex(baseHue, randRange(0.16f, 0.28f), randRange(0.21f, 0.29f))
+            else hslToHex(baseHue, randRange(0.12f, 0.22f), randRange(0.75f, 0.83f))
+        }
+
+        val surfaceInt = safeColor(surfaceBgHex)
+        val surfaceIsLight = isLightColor(surfaceInt)
+        val textPrimaryHex = if (surfaceIsLight) "#151921" else "#F2F6FA"
+        val textMutedHex = if (surfaceIsLight) "#556070" else "#8D9DB3"
+
+        val dockBgHex = colorToHex(blendColors(safeColor(canvasBgHex), surfaceInt, 0.55f))
+        val capsuleBgHex = colorToHex(blendColors(safeColor(canvasBgHex), surfaceInt, 0.72f))
+
+        return current.copy(
+            name = "${harmony.label} ${Random.nextInt(10, 99)}",
+            canvasBg = canvasBgHex,
+            canvasBgEnd = canvasBgEndHex,
+            surfaceBg = surfaceBgHex,
+            accent = accentHex,
+            accentSecondary = accentSecHex,
+            textPrimary = textPrimaryHex,
+            textMuted = textMutedHex,
+            border = borderHex,
+            dockBg = dockBgHex,
+            capsuleBg = capsuleBgHex
+        )
+    }
+
+    private fun randRange(min: Float, max: Float): Float = min + Random.nextFloat() * (max - min)
+
+    private fun hslToHex(hDeg: Float, s: Float, l: Float): String {
+        val h = ((hDeg % 360f) + 360f) % 360f
+        val c = (1f - abs(2f * l - 1f)) * s
+        val x = c * (1f - abs((h / 60f) % 2f - 1f))
+        val m = l - c / 2f
+        val (r1, g1, b1) = when {
+            h < 60f -> Triple(c, x, 0f)
+            h < 120f -> Triple(x, c, 0f)
+            h < 180f -> Triple(0f, c, x)
+            h < 240f -> Triple(0f, x, c)
+            h < 300f -> Triple(x, 0f, c)
+            else -> Triple(c, 0f, x)
+        }
+        val r = ((r1 + m) * 255f).toInt().coerceIn(0, 255)
+        val g = ((g1 + m) * 255f).toInt().coerceIn(0, 255)
+        val b = ((b1 + m) * 255f).toInt().coerceIn(0, 255)
+        return colorToHex(Color.rgb(r, g, b))
+    }
+}
+
+/**
+ * Live Canvas skeleton mirroring the user's real outer grid, nested subgrids,
+ * top bar tray items, floating dock position, search capsule, and wallpaper.
+ */
+class SkeletonHomePreviewView(
+    context: Context,
+    private var draftTheme: ThemeState,
+    private val layoutState: LayoutState
+) : View(context) {
+
+    private var wallpaperBmp: Bitmap? = null
+    private var loadedWallpaperName: String = ""
+
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val rect = RectF()
+
+    init {
+        syncWallpaper()
+    }
+
+    fun updateDraft(next: ThemeState) {
+        draftTheme = next
+        syncWallpaper()
+        invalidate()
+    }
+
+    private fun syncWallpaper() {
+        val file = draftTheme.canvasImageFile
+        if (file == loadedWallpaperName) return
+        loadedWallpaperName = file
+        if (file.isBlank()) {
+            wallpaperBmp = null
+            return
+        }
+        wallpaperBmp = AssetRepository.getCachedBitmap(file)
+        if (wallpaperBmp == null) {
+            AssetRepository.loadBackdropBitmap(context, file, maxWidthPx = 640) { bmp ->
+                if (loadedWallpaperName == file) {
+                    wallpaperBmp = bmp
+                    invalidate()
+                }
+            }
+        }
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        if (w <= 0f || h <= 0f) return
+
+        val outerR = context.dpF(12f)
+        val borderCol = safeColor(draftTheme.border)
+        val accentCol = safeColor(draftTheme.accent)
+        val secCol = safeColor(draftTheme.accentSecondary)
+        val surfaceCol = safeColor(draftTheme.surfaceBg)
+        val textCol = safeColor(draftTheme.textPrimary)
+
+        // 1. Canvas Gradient or Wallpaper
+        rect.set(0f, 0f, w, h)
+        val bgStart = safeColor(draftTheme.canvasBg)
+        val bgEnd = safeColor(draftTheme.canvasBgEnd, bgStart)
+        fillPaint.shader = LinearGradient(0f, 0f, w, h, bgStart, bgEnd, Shader.TileMode.CLAMP)
+        canvas.drawRoundRect(rect, outerR, outerR, fillPaint)
+        fillPaint.shader = null
+
+        val bmp = wallpaperBmp
+        if (bmp != null && !bmp.isRecycled) {
+            val save = canvas.save()
+            val clipPath = android.graphics.Path().apply {
+                addRoundRect(rect, outerR, outerR, android.graphics.Path.Direction.CW)
+            }
+            canvas.clipPath(clipPath)
+            val srcRect = Rect(0, 0, bmp.width, bmp.height)
+            canvas.drawBitmap(bmp, srcRect, rect, null)
+            fillPaint.color = Color.argb(draftTheme.canvasDimAlpha, 5, 8, 12)
+            canvas.drawRect(rect, fillPaint)
+            canvas.restoreToCount(save)
+        }
+
+        val pad = context.dpF(10f)
+        val topBarH = context.dpF(16f)
+
+        // 2. Top Bar Skeleton (Cast pill left + enabled tray dots right)
+        fillPaint.color = withAlpha(surfaceCol, 210)
+        rect.set(pad, pad, pad + context.dpF(38f), pad + topBarH)
+        canvas.drawRoundRect(rect, context.dpF(4f), context.dpF(4f), fillPaint)
+        fillPaint.color = accentCol
+        canvas.drawCircle(pad + context.dpF(8f), pad + topBarH * 0.5f, context.dpF(2.5f), fillPaint)
+
+        if (layoutState.trayEnabled) {
+            val enabledCount = layoutState.trayItems.count { it.enabled }.coerceIn(1, 7)
+            var rx = w - pad
+            val dotR = context.dpF(3.2f)
+            val step = context.dpF(10f)
+            for (i in 0 until enabledCount) {
+                rx -= dotR
+                fillPaint.color = if (i == 0) accentCol else withAlpha(textCol, 175)
+                canvas.drawCircle(rx, pad + topBarH * 0.5f, dotR, fillPaint)
+                rx -= (step - dotR)
+            }
+        }
+
+        // 3. Compute Workspace & Dock Rects
+        val dockThickness = if (layoutState.dockEnabled) context.dpF(20f) else 0f
+        val gap = context.dpF(6f)
+        var wsLeft = pad
+        var wsTop = pad + topBarH + gap
+        var wsRight = w - pad
+        var wsBottom = h - pad
+
+        if (layoutState.dockEnabled) {
+            when (layoutState.dockPosition) {
+                DockPosition.BOTTOM -> wsBottom -= (dockThickness + gap)
+                DockPosition.LEFT -> wsLeft += (dockThickness + gap)
+                DockPosition.RIGHT -> wsRight -= (dockThickness + gap)
+            }
+        }
+
+        // 4. Outer Grid & Subdivided Cells
+        val grid = layoutState.grid
+        val rows = grid.rows.coerceIn(1, 4)
+        val cols = grid.cols.coerceIn(1, 8)
+        val cellGap = context.dpF(4f)
+        val cellW = max(6f, (wsRight - wsLeft - cellGap * (cols - 1)) / cols)
+        val cellH = max(6f, (wsBottom - wsTop - cellGap * (rows - 1)) / rows)
+        val heroR = context.dpF((draftTheme.heroCornerDp * 0.45f).coerceIn(2f, 12f))
+        val quadR = context.dpF((draftTheme.quadrantCornerDp * 0.45f).coerceIn(1.5f, 8f))
+
+        for (r in 0 until rows) {
+            for (c in 0 until cols) {
+                val cell = grid.cellAt(r, c)
+                val cx = wsLeft + c * (cellW + cellGap)
+                val cy = wsTop + r * (cellH + cellGap)
+
+                if (!cell.isSubdivided) {
+                    drawMiniTile(
+                        canvas, cx, cy, cellW, cellH, heroR,
+                        isTransparent = cell.hero.backdropType == BackdropType.TRANSPARENT,
+                        tintTarget = if ((r + c) % 2 == 0) accentCol else secCol,
+                        surfaceCol = surfaceCol,
+                        borderCol = borderCol,
+                        textCol = textCol
+                    )
+                } else {
+                    val srCount = cell.subRows.coerceIn(1, 4)
+                    val scCount = cell.subCols.coerceIn(1, 4)
+                    val sGap = context.dpF(2.2f)
+                    val sw = max(3f, (cellW - sGap * (scCount - 1)) / scCount)
+                    val sh = max(3f, (cellH - sGap * (srCount - 1)) / srCount)
+                    for (sr in 0 until srCount) {
+                        for (sc in 0 until scCount) {
+                            val t = cell.tileAt(sr, sc)
+                            drawMiniTile(
+                                canvas,
+                                cx + sc * (sw + sGap),
+                                cy + sr * (sh + sGap),
+                                sw, sh, quadR,
+                                isTransparent = t.backdropType == BackdropType.TRANSPARENT,
+                                tintTarget = if ((sr + sc) % 2 == 0) accentCol else secCol,
+                                surfaceCol = surfaceCol,
+                                borderCol = borderCol,
+                                textCol = textCol
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 5. Floating Dock Skeleton
+        if (layoutState.dockEnabled) {
+            val dockR = context.dpF((draftTheme.dockCornerDp * 0.4f).coerceIn(3f, 10f))
+            fillPaint.color = withAlpha(safeColor(draftTheme.dockBg), draftTheme.dockAlpha)
+            strokePaint.color = withAlpha(borderCol, 220)
+            strokePaint.strokeWidth = context.dpF(1f)
+
+            when (layoutState.dockPosition) {
+                DockPosition.BOTTOM -> {
+                    val dw = (w * 0.44f).coerceAtLeast(context.dpF(64f))
+                    val dx = (w - dw) * 0.5f
+                    rect.set(dx, h - pad - dockThickness, dx + dw, h - pad)
+                }
+                DockPosition.LEFT -> {
+                    val dh = (wsBottom - wsTop) * 0.65f
+                    val dy = wsTop + ((wsBottom - wsTop) - dh) * 0.5f
+                    rect.set(pad, dy, pad + dockThickness, dy + dh)
+                }
+                DockPosition.RIGHT -> {
+                    val dh = (wsBottom - wsTop) * 0.65f
+                    val dy = wsTop + ((wsBottom - wsTop) - dh) * 0.5f
+                    rect.set(w - pad - dockThickness, dy, w - pad, dy + dh)
+                }
+            }
+            canvas.drawRoundRect(rect, dockR, dockR, fillPaint)
+            canvas.drawRoundRect(rect, dockR, dockR, strokePaint)
+        }
+
+        // 6. Search Capsule Skeleton
+        if (layoutState.searchEnabled) {
+            val capW = if (layoutState.search.mode == SearchCapsuleMode.PILL) context.dpF(56f) else context.dpF(16f)
+            val capH = context.dpF(14f)
+            val capR = context.dpF((draftTheme.capsuleCornerDp * 0.35f).coerceIn(3f, 8f))
+            val capX = (wsLeft + (wsRight - wsLeft - capW) * layoutState.search.xFrac).coerceIn(wsLeft, wsRight - capW)
+            val capY = (wsTop + (wsBottom - wsTop - capH) * layoutState.search.yFrac).coerceIn(wsTop, wsBottom - capH)
+            rect.set(capX, capY, capX + capW, capY + capH)
+            fillPaint.color = withAlpha(safeColor(draftTheme.capsuleBg), draftTheme.capsuleAlpha)
+            canvas.drawRoundRect(rect, capR, capR, fillPaint)
+            strokePaint.color = accentCol
+            strokePaint.strokeWidth = context.dpF(1f)
+            canvas.drawRoundRect(rect, capR, capR, strokePaint)
+        }
+
+        // Outer frame border
+        rect.set(0.5f, 0.5f, w - 0.5f, h - 0.5f)
+        strokePaint.color = borderCol
+        strokePaint.strokeWidth = context.dpF(1f)
+        canvas.drawRoundRect(rect, outerR, outerR, strokePaint)
+    }
+
+    private fun drawMiniTile(
+        canvas: Canvas,
+        x: Float,
+        y: Float,
+        w: Float,
+        h: Float,
+        r: Float,
+        isTransparent: Boolean,
+        tintTarget: Int,
+        surfaceCol: Int,
+        borderCol: Int,
+        textCol: Int
+    ) {
+        rect.set(x, y, x + w, y + h)
+        if (!isTransparent) {
+            val tinted = blendColors(surfaceCol, tintTarget, 0.12f)
+            fillPaint.color = withAlpha(tinted, draftTheme.surfaceAlpha)
+            canvas.drawRoundRect(rect, r, r, fillPaint)
+            strokePaint.color = withAlpha(borderCol, 200)
+            strokePaint.strokeWidth = context.dpF(0.9f)
+            canvas.drawRoundRect(rect, r, r, strokePaint)
+        } else {
+            strokePaint.color = withAlpha(borderCol, 85)
+            strokePaint.strokeWidth = context.dpF(0.7f)
+            canvas.drawRoundRect(rect, r, r, strokePaint)
+        }
+
+        // Center mini icon dot + bar
+        val cx = x + w * 0.5f
+        val cy = y + h * 0.45f
+        val dotR = (minOf(w, h) * 0.14f).coerceIn(context.dpF(1.5f), context.dpF(5.5f))
+        fillPaint.color = withAlpha(tintTarget, 220)
+        canvas.drawCircle(cx, cy, dotR, fillPaint)
+
+        if (h > context.dpF(18f) && w > context.dpF(18f)) {
+            val barW = (w * 0.45f).coerceAtMost(context.dpF(26f))
+            val barH = context.dpF(2f)
+            fillPaint.color = withAlpha(textCol, 170)
+            rect.set(cx - barW * 0.5f, cy + dotR + context.dpF(3f), cx + barW * 0.5f, cy + dotR + context.dpF(3f) + barH)
+            canvas.drawRoundRect(rect, barH, barH, fillPaint)
+        }
+    }
+}
+
+// ============================================================================
+// DEEP THEME STUDIO MODAL
+// ============================================================================
+
+object ThemeStudioModal {
+
+    fun show(
+        context: Context,
+        store: EntropicStore,
+        onPickLocalWallpaper: () -> Unit
+    ) {
+        val dialog = Dialog(context, R.style.Theme_Entropic_Modal)
+        var draft = store.theme
+        var activeTab = 0 // 0 = Palette & Randomizer, 1 = Opacity & Radii, 2 = Saved Library
+        var selectedHarmony = PaletteHarmony.ANALOGOUS
+        var darkMode = !isLightColor(safeColor(draft.canvasBg))
+        val lockedKeys = HashSet<String>()
+
+        val chromeTheme = store.theme
+        val root = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            val pad = context.dp(16)
+            setPadding(pad, pad, pad, pad)
+            background = GradientDrawable().apply {
+                setColor(withAlpha(safeColor(chromeTheme.surfaceBg), 250))
+                cornerRadius = context.dpF(18f)
+                setStroke(context.dp(1), safeColor(chromeTheme.border))
+            }
+        }
+
+        // Header
+        val header = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val titleCol = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        titleCol.addView(TextView(context).apply {
+            text = "Theme Studio"
+            textSize = 18f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setTextColor(safeColor(chromeTheme.textPrimary))
+        })
+        val draftNameTv = TextView(context).apply {
+            text = "Draft: ${draft.name}"
+            textSize = 11.5f
+            setTextColor(safeColor(chromeTheme.accent))
+        }
+        titleCol.addView(draftNameTv)
+        header.addView(titleCol)
+
+        header.addView(GlyphButtonView(
+            context, chromeTheme,
+            GlyphDrawable(TrayGlyph.CLOSE, safeColor(chromeTheme.textPrimary), safeColor(chromeTheme.accent)),
+            iconSizeDp = 16, padDp = 6
+        ).apply { setOnClickListener { dialog.dismiss() } })
+        root.addView(header)
+
+        // Main Split Body: Left = Live Skeleton Preview + Actions, Right = Tabs + Controls
+        val splitBody = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply {
+                topMargin = context.dp(12)
+            }
+        }
+        root.addView(splitBody)
+
+        // LEFT PANE
+        val leftPane = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.05f).apply {
+                marginEnd = context.dp(14)
+            }
+        }
+        val previewView = SkeletonHomePreviewView(context, draft, store.layout).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+        }
+        leftPane.addView(previewView)
+
+        val leftControls = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = context.dp(10) }
+        }
+        val randomizeBtn = makeChipBtn(context, chromeTheme, "Randomize", accent = true) {}
+        val wallpaperBtn = makeChipBtn(context, chromeTheme, "Wallpaper", accent = false) {}
+        leftControls.addView(randomizeBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        leftControls.addView(wallpaperBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+            marginStart = context.dp(8)
+        })
+        leftPane.addView(leftControls)
+
+        val saveRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = context.dp(8) }
+        }
+        val saveAsBtn = makeChipBtn(context, chromeTheme, "Save As...", accent = false) {}
+        val applyBtn = makeChipBtn(context, chromeTheme, "Apply Theme", accent = true) {}
+        saveRow.addView(saveAsBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        saveRow.addView(applyBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+            marginStart = context.dp(8)
+        })
+        leftPane.addView(saveRow)
+        splitBody.addView(leftPane)
+
+        // RIGHT PANE
+        val rightPane = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.15f)
+        }
+        val tabBar = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+        rightPane.addView(tabBar)
+
+        val tabContent = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        val rightScroll = ScrollView(context).apply {
+            addView(tabContent)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply {
+                topMargin = context.dp(10)
+            }
+        }
+        rightPane.addView(rightScroll)
+        splitBody.addView(rightPane)
+
+        fun refreshPreview() {
+            draftNameTv.text = "Draft: ${draft.name}"
+            previewView.updateDraft(draft)
+        }
+
+        lateinit var renderActiveTab: () -> Unit
+
+        fun renderGeneratorTab() {
+            tabContent.removeAllViews()
+
+            // Dark / Light Mode Toggle
+            val modeRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+            modeRow.addView(makeChipBtn(context, chromeTheme, "Dark Mode", accent = darkMode) {
+                darkMode = true
+                draft = HarmonicThemeGenerator.generate(draft, selectedHarmony, darkMode, lockedKeys)
+                refreshPreview()
+                renderActiveTab()
+            }.apply {
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            modeRow.addView(makeChipBtn(context, chromeTheme, "Light Mode", accent = !darkMode) {
+                darkMode = false
+                draft = HarmonicThemeGenerator.generate(draft, selectedHarmony, darkMode, lockedKeys)
+                refreshPreview()
+                renderActiveTab()
+            }.apply {
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginStart = context.dp(8)
+                }
+            })
+            tabContent.addView(modeRow)
+
+            // Harmony Selector Strip
+            tabContent.addView(TextView(context).apply {
+                text = "COLOR HARMONY"
+                textSize = 10.5f
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                setTextColor(safeColor(chromeTheme.textMuted))
+                setPadding(0, context.dp(10), 0, context.dp(6))
+            })
+            val chipRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+            PaletteHarmony.values().forEach { h ->
+                chipRow.addView(makeChipBtn(context, chromeTheme, h.label, accent = h == selectedHarmony) {
+                    selectedHarmony = h
+                    draft = HarmonicThemeGenerator.generate(draft, selectedHarmony, darkMode, lockedKeys)
+                    refreshPreview()
+                    renderActiveTab()
+                }, LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = context.dp(6) })
+            }
+            tabContent.addView(HorizontalScrollView(context).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(chipRow)
+            })
+
+            // Lockable & Editable Color Tokens
+            tabContent.addView(TextView(context).apply {
+                text = "PALETTE TOKENS (TAP HEX TO EDIT • LOCK TO FREEZE)"
+                textSize = 10.5f
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                setTextColor(safeColor(chromeTheme.textMuted))
+                setPadding(0, context.dp(12), 0, context.dp(6))
+            })
+
+            val tokens = listOf(
+                Triple("canvasBg", "Canvas Start", draft.canvasBg),
+                Triple("canvasBgEnd", "Canvas End", draft.canvasBgEnd),
+                Triple("surfaceBg", "Tile Surface", draft.surfaceBg),
+                Triple("accent", "Primary Accent", draft.accent),
+                Triple("accentSecondary", "Secondary Accent", draft.accentSecondary),
+                Triple("border", "Border Stroke", draft.border)
+            )
+
+            tokens.forEach { (key, label, hex) ->
+                val isLocked = key in lockedKeys
+                val row = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(context.dp(10), context.dp(7), context.dp(8), context.dp(7))
+                    background = GradientDrawable().apply {
+                        setColor(withAlpha(safeColor(chromeTheme.canvasBg), 170))
+                        cornerRadius = context.dpF(10f)
+                        setStroke(context.dp(1), safeColor(chromeTheme.border))
+                    }
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = context.dp(6) }
+                }
+
+                val swatch = View(context).apply {
+                    background = GradientDrawable().apply {
+                        setColor(safeColor(hex))
+                        cornerRadius = context.dpF(7f)
+                        setStroke(context.dp(1), Color.argb(90, 255, 255, 255))
+                    }
+                    layoutParams = LinearLayout.LayoutParams(context.dp(24), context.dp(24)).apply {
+                        marginEnd = context.dp(10)
+                    }
+                }
+                val labelTv = TextView(context).apply {
+                    text = label
+                    textSize = 12.5f
+                    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                    setTextColor(safeColor(chromeTheme.textPrimary))
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                val hexBtn = TextView(context).apply {
+                    text = hex.uppercase()
+                    textSize = 11.5f
+                    typeface = Typeface.MONOSPACE
+                    setTextColor(safeColor(chromeTheme.accent))
+                    setPadding(context.dp(8), context.dp(4), context.dp(8), context.dp(4))
+                    background = GradientDrawable().apply {
+                        setColor(withAlpha(safeColor(chromeTheme.surfaceBg), 200))
+                        cornerRadius = context.dpF(7f)
+                    }
+                    setOnClickListener {
+                        DesktopDialogs.showTextPrompt(
+                            context = context,
+                            theme = chromeTheme,
+                            title = "$label Hex",
+                            initial = hex,
+                            hint = "#RRGGBB"
+                        ) { raw ->
+                            val clean = if (raw.startsWith("#")) raw else "#$raw"
+                            if (runCatching { Color.parseColor(clean) }.isFailure) {
+                                Toast.makeText(context, "Invalid hex color", Toast.LENGTH_SHORT).show()
+                                return@showTextPrompt
+                            }
+                            draft = when (key) {
+                                "canvasBg" -> draft.copy(canvasBg = clean)
+                                "canvasBgEnd" -> draft.copy(canvasBgEnd = clean)
+                                "surfaceBg" -> {
+                                    val light = isLightColor(safeColor(clean))
+                                    draft.copy(
+                                        surfaceBg = clean,
+                                        textPrimary = if (light) "#151921" else "#F2F6FA",
+                                        textMuted = if (light) "#556070" else "#8D9DB3"
+                                    )
+                                }
+                                "accent" -> draft.copy(accent = clean)
+                                "accentSecondary" -> draft.copy(accentSecondary = clean)
+                                "border" -> draft.copy(border = clean)
+                                else -> draft
+                            }
+                            refreshPreview()
+                            renderActiveTab()
+                        }
+                    }
+                }
+
+                val lockBtn = GlyphButtonView(
+                    context = context,
+                    theme = chromeTheme,
+                    drawable = GlyphDrawable(
+                        if (isLocked) TrayGlyph.LOCK else TrayGlyph.UNLOCK,
+                        if (isLocked) safeColor(chromeTheme.accent) else safeColor(chromeTheme.textMuted),
+                        safeColor(chromeTheme.accent),
+                        active = isLocked
+                    ),
+                    iconSizeDp = 14,
+                    padDp = 5,
+                    highlighted = isLocked
+                ).apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { marginStart = context.dp(8) }
+                    setOnClickListener {
+                        if (isLocked) lockedKeys.remove(key) else lockedKeys.add(key)
+                        renderActiveTab()
+                    }
+                }
+
+                row.addView(swatch)
+                row.addView(labelTv)
+                row.addView(hexBtn)
+                row.addView(lockBtn)
+                tabContent.addView(row)
+            }
+        }
+
+        fun renderSurfacesTab() {
+            tabContent.removeAllViews()
+            tabContent.addView(EntropicSlider(
+                context, chromeTheme, "Tile Glass Opacity", 0, 255, draft.surfaceAlpha,
+                onValueChanged = { v -> draft = draft.copy(surfaceAlpha = v); refreshPreview() }
+            ))
+            tabContent.addView(EntropicSlider(
+                context, chromeTheme, "Dock Opacity", 0, 255, draft.dockAlpha,
+                onValueChanged = { v -> draft = draft.copy(dockAlpha = v); refreshPreview() }
+            ))
+            tabContent.addView(EntropicSlider(
+                context, chromeTheme, "Search Capsule Opacity", 0, 255, draft.capsuleAlpha,
+                onValueChanged = { v -> draft = draft.copy(capsuleAlpha = v); refreshPreview() }
+            ))
+            tabContent.addView(EntropicSlider(
+                context, chromeTheme, "Wallpaper Dim", 0, 230, draft.canvasDimAlpha,
+                onValueChanged = { v -> draft = draft.copy(canvasDimAlpha = v); refreshPreview() }
+            ))
+            tabContent.addView(EntropicSlider(
+                context, chromeTheme, "Hero Corner Radius", 0, 36, draft.heroCornerDp, "dp",
+                onValueChanged = { v -> draft = draft.copy(heroCornerDp = v); refreshPreview() }
+            ))
+            tabContent.addView(EntropicSlider(
+                context, chromeTheme, "Sub-Tile Corner Radius", 0, 28, draft.quadrantCornerDp, "dp",
+                onValueChanged = { v -> draft = draft.copy(quadrantCornerDp = v); refreshPreview() }
+            ))
+            tabContent.addView(EntropicSlider(
+                context, chromeTheme, "Dock Corner Radius", 0, 42, draft.dockCornerDp, "dp",
+                onValueChanged = { v -> draft = draft.copy(dockCornerDp = v); refreshPreview() }
+            ))
+        }
+
+        fun renderLibraryTab() {
+            tabContent.removeAllViews()
+            val builtInNames = ThemePresets.all.map { it.name }.toSet()
+            val allThemes = store.allAvailableThemes()
+
+            allThemes.forEach { item ->
+                val isCustom = item.name !in builtInNames
+                val isDraft = item.name == draft.name
+                val row = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(context.dp(10), context.dp(9), context.dp(10), context.dp(9))
+                    background = GradientDrawable().apply {
+                        setColor(safeColor(item.surfaceBg))
+                        cornerRadius = context.dpF(10f)
+                        setStroke(
+                            context.dp(if (isDraft) 2 else 1),
+                            if (isDraft) safeColor(item.accent) else safeColor(item.border)
+                        )
+                    }
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = context.dp(7) }
+                    setOnClickListener {
+                        draft = item.copy(canvasImageFile = draft.canvasImageFile)
+                        darkMode = !isLightColor(safeColor(draft.canvasBg))
+                        refreshPreview()
+                        renderActiveTab()
+                    }
+                }
+
+                // 3-dot palette preview strip
+                listOf(item.canvasBg, item.accent, item.accentSecondary).forEach { hex ->
+                    row.addView(View(context).apply {
+                        background = GradientDrawable().apply {
+                            shape = GradientDrawable.OVAL
+                            setColor(safeColor(hex))
+                        }
+                        layoutParams = LinearLayout.LayoutParams(context.dp(11), context.dp(11)).apply {
+                            marginEnd = context.dp(4)
+                        }
+                    })
+                }
+
+                row.addView(TextView(context).apply {
+                    text = item.name
+                    textSize = 13f
+                    typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                    setTextColor(safeColor(item.textPrimary))
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        marginStart = context.dp(6)
+                    }
+                })
+
+                if (isCustom) {
+                    row.addView(TextView(context).apply {
+                        text = "Delete"
+                        textSize = 11f
+                        setTextColor(Color.parseColor("#FF5C6C"))
+                        setPadding(context.dp(8), context.dp(4), context.dp(8), context.dp(4))
+                        setOnClickListener {
+                            store.deleteCustomTheme(item.name)
+                            renderActiveTab()
+                        }
+                    })
+                }
+
+                tabContent.addView(row)
+            }
+        }
+
+        renderActiveTab = {
+            when (activeTab) {
+                0 -> renderGeneratorTab()
+                1 -> renderSurfacesTab()
+                else -> renderLibraryTab()
+            }
+        }
+
+        fun rebuildTabs() {
+            tabBar.removeAllViews()
+            listOf("Palette", "Surfaces", "Library").forEachIndexed { idx, label ->
+                tabBar.addView(makeChipBtn(context, chromeTheme, label, accent = idx == activeTab) {
+                    activeTab = idx
+                    rebuildTabs()
+                    renderActiveTab()
+                }.apply {
+                    gravity = Gravity.CENTER
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        if (idx > 0) marginStart = context.dp(6)
+                    }
+                })
+            }
+        }
+
+        randomizeBtn.setOnClickListener {
+            draft = HarmonicThemeGenerator.generate(draft, selectedHarmony, darkMode, lockedKeys)
+            refreshPreview()
+            if (activeTab == 0) renderActiveTab()
+        }
+
+        wallpaperBtn.setOnClickListener {
+            BackdropBrowserModal.show(
+                context = context,
+                theme = draft,
+                titleText = "Home Screen Wallpaper",
+                allowTransparent = false,
+                onPickLocalFile = {
+                    dialog.dismiss()
+                    onPickLocalWallpaper()
+                }
+            ) { selection ->
+                draft = when (selection) {
+                    BackdropSelection.ThemeSurface, BackdropSelection.Transparent ->
+                        draft.copy(canvasImageFile = "")
+                    is BackdropSelection.SolidColor ->
+                        draft.copy(canvasImageFile = "", canvasBg = selection.hex, canvasBgEnd = selection.hex)
+                    is BackdropSelection.Gradient ->
+                        draft.copy(canvasImageFile = "", canvasBg = selection.startHex, canvasBgEnd = selection.endHex)
+                    is BackdropSelection.ImageFile ->
+                        draft.copy(canvasImageFile = selection.fileName)
+                }
+                refreshPreview()
+                if (activeTab == 0) renderActiveTab()
+            }
+        }
+
+        saveAsBtn.setOnClickListener {
+            DesktopDialogs.showTextPrompt(
+                context = context,
+                theme = chromeTheme,
+                title = "Save Custom Theme",
+                initial = draft.name,
+                hint = "Theme name"
+            ) { name ->
+                val clean = name.ifBlank { "Custom Theme" }
+                draft = draft.copy(name = clean)
+                store.saveCustomTheme(draft)
+                store.updateTheme { draft }
+                refreshPreview()
+                Toast.makeText(context, "Saved \"$clean\"", Toast.LENGTH_SHORT).show()
+                if (activeTab == 2) renderActiveTab()
+            }
+        }
+
+        applyBtn.setOnClickListener {
+            store.updateTheme { draft }
+            dialog.dismiss()
+        }
+
+        rebuildTabs()
+        renderActiveTab()
+
+        dialog.setContentView(root)
+        val dm = context.resources.displayMetrics
+        dialog.window?.setLayout((dm.widthPixels * 0.90f).toInt(), (dm.heightPixels * 0.88f).toInt())
+        dialog.show()
+    }
+}

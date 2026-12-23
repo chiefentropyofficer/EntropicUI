@@ -1,0 +1,1005 @@
+package com.entropic.ui
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Rect
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import java.util.Locale
+
+/**
+ * Translucent, auto-flipping Settings side drawer with:
+ * - Pinned master visibility switches (Status Tray, Dock, Search Capsule)
+ * - 5 consolidated desktop-inspector sections: Grid & Tiles, Search, Status Tray, Dock, Theme & System
+ * - Live Target Highlighting without losing slider pointer capture during drags
+ */
+class SettingsDrawerOverlay(
+    context: Context,
+    private val store: EntropicStore,
+    private val hardware: HardwareBridge,
+    private val onOpenAudioWizard: () -> Unit,
+    private val onOpenThemeStudio: () -> Unit,
+    private val onPickCanvasLocalImage: () -> Unit,
+    private val onPickSearchIcon: () -> Unit,
+    private val onPickDropFolder: () -> Unit,
+    private val onClosed: () -> Unit = {}
+) : FrameLayout(context) {
+
+    var isDrawerOpen: Boolean = false
+        private set
+
+    private var isSliderDragging = false
+    private var pendingRebuildAfterDrag = false
+    private var lastStructuralSignature = ""
+
+    private val expandedSections = linkedSetOf("grid")
+    private val fineTuneSections = hashSetOf<String>()
+    private val sectionAnchors = hashMapOf<String, View>()
+
+    private val scrimBackdrop = View(context).apply {
+        setBackgroundColor(Color.argb(82, 0, 0, 0))
+        setOnClickListener { close() }
+    }
+
+    private val drawerShell = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        isClickable = true
+        elevation = context.dpF(20f)
+    }
+
+    private val pinnedHeader = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+    }
+
+    private val sectionsScroll = ScrollView(context).apply {
+        isVerticalScrollBarEnabled = true
+    }
+
+    private val sectionsContainer = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+    }
+
+    init {
+        visibility = GONE
+        isClickable = false
+        isFocusable = false
+
+        sectionsScroll.addView(
+            sectionsContainer,
+            ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        )
+
+        drawerShell.addView(
+            pinnedHeader,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        )
+        drawerShell.addView(
+            sectionsScroll,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+        )
+
+        addView(scrimBackdrop, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        addView(drawerShell, LayoutParams(context.dp(400), LayoutParams.MATCH_PARENT, Gravity.END))
+    }
+
+    fun open(focusSection: String? = null) {
+        if (focusSection != null) {
+            expandedSections.clear()
+            expandedSections.add(focusSection)
+        }
+        isDrawerOpen = true
+        visibility = VISIBLE
+        lastStructuralSignature = ""
+        rebuildDrawer(preserveScroll = focusSection == null)
+
+        if (focusSection != null) {
+            sectionsScroll.post {
+                val anchor = sectionAnchors[focusSection]
+                if (anchor != null) {
+                    sectionsScroll.smoothScrollTo(0, (anchor.top - context.dp(10)).coerceAtLeast(0))
+                }
+            }
+        }
+    }
+
+    fun close() {
+        if (!isDrawerOpen) return
+        isDrawerOpen = false
+        isSliderDragging = false
+        pendingRebuildAfterDrag = false
+        store.clearHighlight()
+        visibility = GONE
+        onClosed()
+    }
+
+    fun toggle() {
+        if (isDrawerOpen) close() else open()
+    }
+
+    fun syncWithState() {
+        if (!isDrawerOpen) return
+        if (isSliderDragging) {
+            pendingRebuildAfterDrag = true
+            return
+        }
+        val sig = computeStructuralSignature()
+        if (sig != lastStructuralSignature) {
+            lastStructuralSignature = sig
+            rebuildDrawer(preserveScroll = true)
+        }
+    }
+
+    private fun computeStructuralSignature(): String {
+        val th = store.theme
+        val ls = store.layout
+        val rt = store.runtime
+        return buildString {
+            append(th.name).append('|').append(th.canvasBg).append('|').append(th.surfaceBg).append('|')
+            append(th.accent).append('|').append(th.canvasImageFile).append('|')
+            append(ls.grid.rows).append('x').append(ls.grid.cols).append('|')
+            append(ls.trayEnabled).append('|').append(ls.trayItems.joinToString(",") { "${it.id.name}:${it.enabled}" }).append('|')
+            append(ls.dockPosition.name).append('|')
+            append(ls.dockEnabled).append('|').append(ls.searchEnabled).append('|')
+            append(ls.search.mode.name).append('|').append(ls.search.expandLeftOnRight).append('|')
+            append(ls.audioMode.name).append('|')
+            append(ls.activeProfile.name).append('|').append(ls.autoSwitchProfiles).append('|')
+            append(ls.use24HourClock).append('|').append(ls.showDateInClock).append('|')
+            append(ls.dockShowLabelsOnHover).append('|').append(ls.dropFolderUri).append('|')
+            append(rt.userAudioGranted).append('|').append(rt.audioFailSafeTriggered).append('|')
+            append(rt.isProjecting).append('|').append(rt.accessibilityActive).append('|')
+            append(store.canUndo()).append('|')
+            append(expandedSections.joinToString(",")).append('|')
+            append(fineTuneSections.joinToString(","))
+        }
+    }
+
+    private fun updateScrimForDrag(dragging: Boolean) {
+        scrimBackdrop.setBackgroundColor(Color.argb(if (dragging) 20 else 82, 0, 0, 0))
+    }
+
+    private fun rebuildDrawer(preserveScroll: Boolean) {
+        val prevScrollY = if (preserveScroll) sectionsScroll.scrollY else 0
+        val theme = store.theme
+        val layoutState = store.layout
+
+        val drawerGravity = if (layoutState.dockPosition == DockPosition.RIGHT) Gravity.START else Gravity.END
+        val targetW = context.dp(400).coerceAtMost((resources.displayMetrics.widthPixels * 0.86f).toInt())
+        drawerShell.layoutParams = LayoutParams(targetW, LayoutParams.MATCH_PARENT, drawerGravity)
+        drawerShell.background = GradientDrawable().apply {
+            setColor(withAlpha(safeColor(theme.surfaceBg), 246))
+            setStroke(context.dp(1), safeColor(theme.border))
+        }
+
+        renderPinnedHeader(theme, layoutState)
+        renderSections(theme, layoutState)
+
+        lastStructuralSignature = computeStructuralSignature()
+        if (preserveScroll) {
+            sectionsScroll.post { sectionsScroll.scrollTo(0, prevScrollY) }
+        }
+    }
+
+    // ========================================================================
+    // PINNED MASTER VISIBILITY HEADER
+    // ========================================================================
+
+    private fun renderPinnedHeader(theme: ThemeState, layoutState: LayoutState) {
+        pinnedHeader.removeAllViews()
+        val padH = context.dp(18)
+        pinnedHeader.setPadding(padH, context.dp(16), padH, context.dp(12))
+        pinnedHeader.setBackgroundColor(withAlpha(safeColor(theme.canvasBg), 120))
+
+        val titleRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val titleCol = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        titleCol.addView(TextView(context).apply {
+            text = "EntropicUI"
+            textSize = 19f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setTextColor(safeColor(theme.textPrimary))
+        })
+        titleCol.addView(TextView(context).apply {
+            val profTag = if (layoutState.activeProfile == ScaleProfileMode.TV) "TV" else "Phone"
+            text = "$profTag  •  ${layoutState.grid.rows}×${layoutState.grid.cols}  •  ${theme.name}"
+            textSize = 11.5f
+            setTextColor(safeColor(theme.accent))
+        })
+        titleRow.addView(titleCol)
+
+        val undoBtn = GlyphButtonView(
+            context, theme,
+            GlyphDrawable(
+                TrayGlyph.UNDO,
+                if (store.canUndo()) safeColor(theme.textPrimary) else withAlpha(safeColor(theme.textMuted), 100),
+                safeColor(theme.accent)
+            ),
+            iconSizeDp = 16, padDp = 7
+        ).apply {
+            isEnabled = store.canUndo()
+            setOnClickListener {
+                store.undo()
+                lastStructuralSignature = ""
+                rebuildDrawer(preserveScroll = true)
+            }
+        }
+        titleRow.addView(undoBtn, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { marginEnd = context.dp(8) })
+
+        val closeBtn = GlyphButtonView(
+            context, theme,
+            GlyphDrawable(TrayGlyph.CLOSE, safeColor(theme.textPrimary), safeColor(theme.accent)),
+            iconSizeDp = 16, padDp = 7
+        ).apply { setOnClickListener { close() } }
+        titleRow.addView(closeBtn)
+        pinnedHeader.addView(titleRow)
+
+        val masterCard = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(context.dp(8), context.dp(6), context.dp(8), context.dp(6))
+            background = GradientDrawable().apply {
+                setColor(withAlpha(safeColor(theme.surfaceBg), 210))
+                cornerRadius = context.dpF(12f)
+                setStroke(context.dp(1), safeColor(theme.border))
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = context.dp(12) }
+        }
+        masterCard.addView(EntropicSwitch(context, theme, "Status Tray", layoutState.trayEnabled) { checked ->
+            store.updateLayout { it.copy(trayEnabled = checked) }
+        })
+        masterCard.addView(EntropicSwitch(context, theme, "Dock", layoutState.dockEnabled) { checked ->
+            store.updateLayout { it.copy(dockEnabled = checked) }
+        })
+        masterCard.addView(EntropicSwitch(context, theme, "Search", layoutState.searchEnabled) { checked ->
+            store.updateLayout { it.copy(searchEnabled = checked) }
+        })
+        pinnedHeader.addView(masterCard)
+
+        pinnedHeader.addView(View(context).apply {
+            setBackgroundColor(withAlpha(safeColor(theme.border), 160))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, context.dp(1)
+            ).apply { topMargin = context.dp(12) }
+        })
+    }
+
+    // ========================================================================
+    // 5 CONSOLIDATED INSPECTOR SECTIONS
+    // ========================================================================
+
+    private fun renderSections(theme: ThemeState, layoutState: LayoutState) {
+        sectionsContainer.removeAllViews()
+        sectionAnchors.clear()
+        val padH = context.dp(16)
+        sectionsContainer.setPadding(padH, context.dp(12), padH, context.dp(28))
+
+        addCollapsibleSection("grid", "Grid & Tiles", theme, hasReset = true) {
+            renderGridAndTilesSection(it, theme, layoutState)
+        }
+        addCollapsibleSection("search", "Search", theme, hasReset = true) {
+            renderSearchSection(it, theme, layoutState)
+        }
+        addCollapsibleSection("tray", "Status Tray", theme, hasReset = true) {
+            renderTraySection(it, theme, layoutState)
+        }
+        addCollapsibleSection("dock", "Dock", theme, hasReset = true) {
+            renderDockSection(it, theme, layoutState)
+        }
+        addCollapsibleSection("theme", "Theme & System", theme, hasReset = true) {
+            renderThemeAndSystemSection(it, theme, layoutState)
+        }
+    }
+
+    private fun addCollapsibleSection(
+        id: String,
+        title: String,
+        theme: ThemeState,
+        hasReset: Boolean,
+        populateBody: (LinearLayout) -> Unit
+    ) {
+        val isOpen = expandedSections.contains(id)
+        val card = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                setColor(withAlpha(safeColor(theme.canvasBg), if (isOpen) 150 else 95))
+                cornerRadius = context.dpF(12f)
+                setStroke(
+                    context.dp(1),
+                    if (isOpen) withAlpha(safeColor(theme.accent), 120) else withAlpha(safeColor(theme.border), 150)
+                )
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = context.dp(10) }
+        }
+        sectionAnchors[id] = card
+
+        val headerRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(context.dp(14), context.dp(12), context.dp(12), context.dp(12))
+            setOnClickListener {
+                if (expandedSections.contains(id)) expandedSections.remove(id) else expandedSections.add(id)
+                rebuildDrawer(preserveScroll = true)
+            }
+        }
+
+        val chevron = object : View(context) {
+            private val d = GlyphDrawable(
+                if (isOpen) TrayGlyph.CHEVRON_DOWN else TrayGlyph.CHEVRON_RIGHT,
+                if (isOpen) safeColor(theme.accent) else safeColor(theme.textMuted),
+                safeColor(theme.accent)
+            )
+            override fun onDraw(canvas: Canvas) {
+                d.bounds = Rect(0, 0, width, height)
+                d.draw(canvas)
+            }
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(context.dp(16), context.dp(16)).apply {
+                marginEnd = context.dp(10)
+            }
+        }
+        headerRow.addView(chevron)
+
+        headerRow.addView(TextView(context).apply {
+            text = title
+            textSize = 14f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setTextColor(if (isOpen) safeColor(theme.textPrimary) else safeColor(theme.textMuted))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+
+        if (isOpen && hasReset) {
+            headerRow.addView(TextView(context).apply {
+                text = "Reset"
+                textSize = 11.5f
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                setTextColor(safeColor(theme.accent))
+                setPadding(context.dp(9), context.dp(4), context.dp(9), context.dp(4))
+                background = GradientDrawable().apply {
+                    setColor(withAlpha(safeColor(theme.accent), 26))
+                    cornerRadius = context.dpF(7f)
+                }
+                setOnClickListener {
+                    if (id == "tray") store.resetTrayItems() else store.resetSectionScales(id)
+                    lastStructuralSignature = ""
+                    rebuildDrawer(preserveScroll = true)
+                }
+            })
+        }
+
+        card.addView(headerRow)
+
+        if (isOpen) {
+            val body = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(context.dp(14), context.dp(4), context.dp(14), context.dp(14))
+            }
+            populateBody(body)
+            card.addView(body)
+        }
+
+        sectionsContainer.addView(card)
+    }
+
+    private fun addFineTuneBlock(
+        sectionId: String,
+        theme: ThemeState,
+        parent: LinearLayout,
+        populate: (LinearLayout) -> Unit
+    ) {
+        val open = fineTuneSections.contains(sectionId)
+        val toggleRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(context.dp(4), context.dp(10), context.dp(4), context.dp(6))
+            setOnClickListener {
+                if (fineTuneSections.contains(sectionId)) fineTuneSections.remove(sectionId)
+                else fineTuneSections.add(sectionId)
+                rebuildDrawer(preserveScroll = true)
+            }
+        }
+        toggleRow.addView(TextView(context).apply {
+            text = if (open) "▾  Fine-Tune" else "▸  Fine-Tune"
+            textSize = 12f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setTextColor(safeColor(theme.accent))
+        })
+        parent.addView(toggleRow)
+
+        if (open) {
+            val sub = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(context.dp(4), context.dp(4), context.dp(4), 0)
+            }
+            populate(sub)
+            parent.addView(sub)
+        }
+    }
+
+    // ========================================================================
+    // 1. GRID & TILES (MERGED GEOMETRY, PADDING, RADIUS & SCALING)
+    // ========================================================================
+
+    private fun renderGridAndTilesSection(body: LinearLayout, theme: ThemeState, layoutState: LayoutState) {
+        val scales = layoutState.scales
+        val grid = layoutState.grid
+
+        body.addView(makeSubLabel("DIMENSIONS (1×1 → 4×8)", theme))
+        body.addView(makeScaleSlider(
+            label = "Rows", min = 1, max = 4, current = grid.rows, unit = "r",
+            target = HighlightTarget.WORKSPACE_FRAME, theme = theme
+        ) { v -> store.updateLayout(recordUndo = false) { st -> st.copy(grid = st.grid.copy(rows = v)) } })
+        body.addView(makeScaleSlider(
+            label = "Columns", min = 1, max = 8, current = grid.cols, unit = "c",
+            target = HighlightTarget.WORKSPACE_FRAME, theme = theme
+        ) { v -> store.updateLayout(recordUndo = false) { st -> st.copy(grid = st.grid.copy(cols = v)) } })
+
+        val presetRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = context.dp(8) }
+        }
+        listOf("1×2" to (1 to 2), "1×3" to (1 to 3), "2×4" to (2 to 4), "4×8" to (4 to 8)).forEachIndexed { idx, (label, dims) ->
+            val selected = grid.rows == dims.first && grid.cols == dims.second
+            presetRow.addView(makeChipBtn(context, theme, label, accent = selected) {
+                store.updateLayout { st -> st.copy(grid = st.grid.copy(rows = dims.first, cols = dims.second)) }
+            }.apply {
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (idx > 0) marginStart = context.dp(6)
+                }
+            })
+        }
+        body.addView(presetRow)
+
+        body.addView(makeSubLabel("SPACING & RADIUS", theme))
+        body.addView(makeScaleSlider(
+            label = "Grid Padding", min = 0, max = 44, current = scales.heroPaddingDp, unit = "dp",
+            target = HighlightTarget.WORKSPACE_FRAME, theme = theme
+        ) { v -> store.updateLayout(recordUndo = false) { st -> st.withScales { it.copy(heroPaddingDp = v) } } })
+        body.addView(makeScaleSlider(
+            label = "Corner Radius", min = 0, max = 36, current = theme.heroCornerDp, unit = "dp",
+            target = HighlightTarget.HERO_TILES, theme = theme
+        ) { v ->
+            store.updateTheme(recordUndo = false) {
+                it.copy(heroCornerDp = v, quadrantCornerDp = (v / 2).coerceIn(0, 26))
+            }
+        })
+
+        addFineTuneBlock("grid", theme, body) { sub ->
+            sub.addView(makeScaleSlider(
+                label = "Inner Card Inset", min = 2, max = 36, current = scales.tileInsetDp, unit = "dp",
+                target = HighlightTarget.HERO_TILES, theme = theme
+            ) { v -> store.updateLayout(recordUndo = false) { st -> st.withScales { it.copy(tileInsetDp = v) } } })
+            sub.addView(makeScaleSlider(
+                label = "Outer Gutter", min = 2, max = 36, current = scales.splitGapDp, unit = "dp",
+                target = HighlightTarget.WORKSPACE_FRAME, theme = theme
+            ) { v -> store.updateLayout(recordUndo = false) { st -> st.withScales { it.copy(splitGapDp = v) } } })
+            sub.addView(makeScaleSlider(
+                label = "Sub-Grid Gap", min = 2, max = 24, current = scales.quadrantGapDp, unit = "dp",
+                target = HighlightTarget.QUADRANT_TILES, theme = theme
+            ) { v -> store.updateLayout(recordUndo = false) { st -> st.withScales { it.copy(quadrantGapDp = v) } } })
+            sub.addView(makeScaleSlider(
+                label = "Hero Icon Scale", min = 28, max = 144, current = scales.heroIconDp, unit = "dp",
+                target = HighlightTarget.HERO_TILES, theme = theme
+            ) { v -> store.updateLayout(recordUndo = false) { st -> st.withScales { it.copy(heroIconDp = v) } } })
+            sub.addView(makeScaleSlider(
+                label = "Hero Title Scale", min = 12, max = 42, current = scales.heroTextSp, unit = "sp",
+                target = HighlightTarget.HERO_TILES, theme = theme
+            ) { v -> store.updateLayout(recordUndo = false) { st -> st.withScales { it.copy(heroTextSp = v) } } })
+            sub.addView(makeScaleSlider(
+                label = "Sub-Cell Icon Scale", min = 16, max = 82, current = scales.quadrantIconDp, unit = "dp",
+                target = HighlightTarget.QUADRANT_TILES, theme = theme
+            ) { v -> store.updateLayout(recordUndo = false) { st -> st.withScales { it.copy(quadrantIconDp = v) } } })
+            sub.addView(makeScaleSlider(
+                label = "Sub-Cell Title Scale", min = 9, max = 24, current = scales.quadrantTextSp, unit = "sp",
+                target = HighlightTarget.QUADRANT_TILES, theme = theme
+            ) { v -> store.updateLayout(recordUndo = false) { st -> st.withScales { it.copy(quadrantTextSp = v) } } })
+            sub.addView(makeScaleSlider(
+                label = "Backdrop Scrim", min = 0, max = 230, current = theme.scrimStrength, unit = "",
+                target = HighlightTarget.HERO_TILES, theme = theme
+            ) { v -> store.updateTheme(recordUndo = false) { it.copy(scrimStrength = v) } })
+        }
+    }
+
+    // ========================================================================
+    // 2. SEARCH
+    // ========================================================================
+
+    private fun renderSearchSection(body: LinearLayout, theme: ThemeState, layoutState: LayoutState) {
+        val cfg = layoutState.search
+        body.addView(makeSubLabel("DISPLAY MODE", theme))
+        body.addView(makeChoiceRow(
+            theme,
+            listOf(
+                "Icon + Pill" to (cfg.mode == SearchCapsuleMode.PILL),
+                "Icon-Only" to (cfg.mode == SearchCapsuleMode.ICON_ONLY)
+            )
+        ) { idx ->
+            val mode = if (idx == 0) SearchCapsuleMode.PILL else SearchCapsuleMode.ICON_ONLY
+            store.updateLayout { st -> st.copy(search = st.search.copy(mode = mode)) }
+        })
+
+        body.addView(EntropicSwitch(context, theme, "Expand Left on Right", cfg.expandLeftOnRight) { checked ->
+            store.updateLayout { st -> st.copy(search = st.search.copy(expandLeftOnRight = checked)) }
+        })
+
+        body.addView(makeScaleSlider(
+            label = "Box Width", min = 140, max = 520, current = cfg.widthDp, unit = "dp",
+            target = HighlightTarget.SEARCH_CAPSULE, theme = theme
+        ) { v -> store.updateLayout(recordUndo = false) { st -> st.copy(search = st.search.copy(widthDp = v)) } })
+        body.addView(makeScaleSlider(
+            label = "Icon Scale", min = 14, max = 40, current = cfg.iconDp, unit = "dp",
+            target = HighlightTarget.SEARCH_CAPSULE, theme = theme
+        ) { v -> store.updateLayout(recordUndo = false) { st -> st.copy(search = st.search.copy(iconDp = v)) } })
+
+        addFineTuneBlock("search", theme, body) { sub ->
+            sub.addView(makeScaleSlider(
+                label = "Text Scale", min = 11, max = 24, current = cfg.textSp, unit = "sp",
+                target = HighlightTarget.SEARCH_CAPSULE, theme = theme
+            ) { v -> store.updateLayout(recordUndo = false) { st -> st.copy(search = st.search.copy(textSp = v)) } })
+            sub.addView(makeScaleSlider(
+                label = "Corner Radius", min = 0, max = 36, current = theme.capsuleCornerDp, unit = "dp",
+                target = HighlightTarget.SEARCH_CAPSULE, theme = theme
+            ) { v -> store.updateTheme(recordUndo = false) { it.copy(capsuleCornerDp = v) } })
+            sub.addView(makeScaleSlider(
+                label = "Opacity", min = 0, max = 255, current = theme.capsuleAlpha, unit = "",
+                target = HighlightTarget.SEARCH_CAPSULE, theme = theme
+            ) { v -> store.updateTheme(recordUndo = false) { it.copy(capsuleAlpha = v) } })
+
+            val actionRow = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = context.dp(6) }
+            }
+            actionRow.addView(makeChipBtn(context, theme, "Custom Icon", accent = false) {
+                onPickSearchIcon()
+            }.apply {
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            actionRow.addView(makeChipBtn(context, theme, "Snap Dock-Left", accent = false) {
+                store.updateLayout { st -> st.copy(search = st.search.copy(pinnedAboveDockLeft = true)) }
+            }.apply {
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginStart = context.dp(8)
+                }
+            })
+            sub.addView(actionRow)
+        }
+    }
+
+    // ========================================================================
+    // 3. STATUS TRAY
+    // ========================================================================
+
+    private fun renderTraySection(body: LinearLayout, theme: ThemeState, layoutState: LayoutState) {
+        val scales = layoutState.scales
+
+        body.addView(makeSubLabel("ITEMS & ORDER (ZERO-GAP REFLOW)", theme))
+        layoutState.trayItems.forEachIndexed { idx, item ->
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(context.dp(8), context.dp(4), context.dp(6), context.dp(4))
+                background = GradientDrawable().apply {
+                    setColor(withAlpha(safeColor(theme.surfaceBg), if (item.enabled) 160 else 85))
+                    cornerRadius = context.dpF(9f)
+                    setStroke(context.dp(1), withAlpha(safeColor(theme.border), 140))
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = context.dp(6) }
+            }
+
+            val sw = EntropicSwitch(context, theme, item.id.displayName, item.enabled) { checked ->
+                store.toggleTrayItem(item.id, checked)
+            }.apply {
+                setPadding(context.dp(4), context.dp(2), context.dp(4), context.dp(2))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            row.addView(sw)
+
+            val upBtn = GlyphButtonView(
+                context, theme,
+                GlyphDrawable(
+                    TrayGlyph.CHEVRON_LEFT,
+                    if (idx > 0) safeColor(theme.textPrimary) else withAlpha(safeColor(theme.textMuted), 70),
+                    safeColor(theme.accent)
+                ),
+                iconSizeDp = 12, padDp = 4
+            ).apply {
+                isEnabled = idx > 0
+                setOnClickListener { store.moveTrayItem(item.id, -1) }
+            }
+            val dnBtn = GlyphButtonView(
+                context, theme,
+                GlyphDrawable(
+                    TrayGlyph.CHEVRON_RIGHT,
+                    if (idx < layoutState.trayItems.lastIndex) safeColor(theme.textPrimary) else withAlpha(safeColor(theme.textMuted), 70),
+                    safeColor(theme.accent)
+                ),
+                iconSizeDp = 12, padDp = 4
+            ).apply {
+                isEnabled = idx < layoutState.trayItems.lastIndex
+                setOnClickListener { store.moveTrayItem(item.id, +1) }
+            }
+
+            row.addView(upBtn, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginStart = context.dp(4) })
+            row.addView(dnBtn, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginStart = context.dp(4) })
+            body.addView(row)
+        }
+
+        body.addView(makeScaleSlider(
+            label = "Clock Scale", min = 11, max = 34, current = scales.clockScaleSp, unit = "sp",
+            target = HighlightTarget.CLOCK, theme = theme
+        ) { v -> store.updateLayout(recordUndo = false) { st -> st.withScales { it.copy(clockScaleSp = v) } } })
+        body.addView(makeScaleSlider(
+            label = "Tray Icons Scale", min = 14, max = 38, current = scales.trayIconDp, unit = "dp",
+            target = HighlightTarget.TRAY_ICONS, theme = theme
+        ) { v -> store.updateLayout(recordUndo = false) { st -> st.withScales { it.copy(trayIconDp = v) } } })
+        body.addView(makeScaleSlider(
+            label = "Settings Gear Scale", min = 14, max = 42, current = scales.settingsGearDp, unit = "dp",
+            target = HighlightTarget.SETTINGS_GEAR, theme = theme
+        ) { v -> store.updateLayout(recordUndo = false) { st -> st.withScales { it.copy(settingsGearDp = v) } } })
+
+        addFineTuneBlock("tray", theme, body) { sub ->
+            sub.addView(makeScaleSlider(
+                label = "Tray Spacing", min = 2, max = 22, current = scales.traySpacingDp, unit = "dp",
+                target = HighlightTarget.TRAY_ICONS, theme = theme
+            ) { v -> store.updateLayout(recordUndo = false) { st -> st.withScales { it.copy(traySpacingDp = v) } } })
+            sub.addView(EntropicSwitch(context, theme, "24-Hour Clock", layoutState.use24HourClock) { checked ->
+                store.updateLayout { it.copy(use24HourClock = checked) }
+            })
+            sub.addView(EntropicSwitch(context, theme, "Show Date in Tray", layoutState.showDateInClock) { checked ->
+                store.updateLayout { it.copy(showDateInClock = checked) }
+            })
+        }
+    }
+
+    // ========================================================================
+    // 4. DOCK
+    // ========================================================================
+
+    private fun renderDockSection(body: LinearLayout, theme: ThemeState, layoutState: LayoutState) {
+        val scales = layoutState.scales
+        body.addView(makeSubLabel("POSITION", theme))
+        body.addView(makeChoiceRow(
+            theme,
+            listOf(
+                "Bottom" to (layoutState.dockPosition == DockPosition.BOTTOM),
+                "Left" to (layoutState.dockPosition == DockPosition.LEFT),
+                "Right" to (layoutState.dockPosition == DockPosition.RIGHT)
+            )
+        ) { idx -> store.updateLayout { it.copy(dockPosition = DockPosition.values()[idx]) } })
+
+        body.addView(makeScaleSlider(
+            label = "Icon Scale", min = 24, max = 78, current = scales.dockIconDp, unit = "dp",
+            target = HighlightTarget.DOCK, theme = theme
+        ) { v -> store.updateLayout(recordUndo = false) { st -> st.withScales { it.copy(dockIconDp = v) } } })
+        body.addView(makeScaleSlider(
+            label = "Hover Magnification", min = 100, max = 145, current = scales.dockHoverScalePct, unit = "%",
+            target = HighlightTarget.DOCK, theme = theme
+        ) { v -> store.updateLayout(recordUndo = false) { st -> st.withScales { it.copy(dockHoverScalePct = v) } } })
+
+        addFineTuneBlock("dock", theme, body) { sub ->
+            sub.addView(makeScaleSlider(
+                label = "Opacity", min = 0, max = 255, current = theme.dockAlpha, unit = "",
+                target = HighlightTarget.DOCK, theme = theme
+            ) { v -> store.updateTheme(recordUndo = false) { it.copy(dockAlpha = v) } })
+            sub.addView(makeScaleSlider(
+                label = "Corner Radius", min = 0, max = 42, current = theme.dockCornerDp, unit = "dp",
+                target = HighlightTarget.DOCK, theme = theme
+            ) { v -> store.updateTheme(recordUndo = false) { it.copy(dockCornerDp = v) } })
+            sub.addView(makeScaleSlider(
+                label = "Padding", min = 4, max = 26, current = scales.dockPaddingDp, unit = "dp",
+                target = HighlightTarget.DOCK, theme = theme
+            ) { v -> store.updateLayout(recordUndo = false) { st -> st.withScales { it.copy(dockPaddingDp = v) } } })
+            sub.addView(makeScaleSlider(
+                label = "Edge Offset", min = 0, max = 36, current = scales.dockEdgeOffsetDp, unit = "dp",
+                target = HighlightTarget.DOCK, theme = theme
+            ) { v -> store.updateLayout(recordUndo = false) { st -> st.withScales { it.copy(dockEdgeOffsetDp = v) } } })
+            sub.addView(EntropicSwitch(context, theme, "Show Hover Label", layoutState.dockShowLabelsOnHover) { checked ->
+                store.updateLayout { it.copy(dockShowLabelsOnHover = checked) }
+            })
+        }
+    }
+
+    // ========================================================================
+    // 5. THEME & SYSTEM
+    // ========================================================================
+
+    private fun renderThemeAndSystemSection(body: LinearLayout, theme: ThemeState, layoutState: LayoutState) {
+        val scales = layoutState.scales
+
+        body.addView(makeChipBtn(context, theme, "Open Theme Studio", accent = true) {
+            onOpenThemeStudio()
+        }.apply {
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = context.dp(10) }
+        })
+
+        val gap = context.dp(8)
+        store.allAvailableThemes().chunked(2).forEach { rowPresets ->
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = gap }
+            }
+            for (i in 0 until 2) {
+                val preset = rowPresets.getOrNull(i)
+                if (preset == null) {
+                    row.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f).apply {
+                        if (i > 0) marginStart = gap
+                    })
+                    continue
+                }
+                val active = preset.name == theme.name
+                val card = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(context.dp(10), context.dp(9), context.dp(10), context.dp(9))
+                    background = GradientDrawable().apply {
+                        setColor(safeColor(preset.surfaceBg))
+                        cornerRadius = context.dpF(10f)
+                        setStroke(
+                            context.dp(if (active) 2 else 1),
+                            if (active) safeColor(preset.accent) else safeColor(preset.border)
+                        )
+                    }
+                    setOnClickListener {
+                        store.updateTheme { cur -> preset.copy(canvasImageFile = cur.canvasImageFile) }
+                    }
+                }
+                card.addView(View(context).apply {
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(safeColor(preset.accent))
+                    }
+                    layoutParams = LinearLayout.LayoutParams(context.dp(12), context.dp(12)).apply {
+                        marginEnd = context.dp(8)
+                    }
+                })
+                card.addView(TextView(context).apply {
+                    text = preset.name
+                    textSize = 12f
+                    typeface = Typeface.create("sans-serif-medium", if (active) Typeface.BOLD else Typeface.NORMAL)
+                    setTextColor(safeColor(preset.textPrimary))
+                })
+                row.addView(card, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (i > 0) marginStart = gap
+                })
+            }
+            body.addView(row)
+        }
+
+        val bgRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+        bgRow.addView(makeChipBtn(context, theme, "Browse Wallpaper", accent = false) {
+            BackdropBrowserModal.show(
+                context = context, theme = store.theme, titleText = "Desktop Canvas Wallpaper",
+                allowTransparent = false, onPickLocalFile = onPickCanvasLocalImage
+            ) { selection ->
+                when (selection) {
+                    BackdropSelection.ThemeSurface, BackdropSelection.Transparent ->
+                        store.updateTheme { it.copy(canvasImageFile = "") }
+                    is BackdropSelection.SolidColor ->
+                        store.updateTheme { it.copy(canvasImageFile = "", canvasBg = selection.hex, canvasBgEnd = selection.hex) }
+                    is BackdropSelection.Gradient ->
+                        store.updateTheme { it.copy(canvasImageFile = "", canvasBg = selection.startHex, canvasBgEnd = selection.endHex) }
+                    is BackdropSelection.ImageFile ->
+                        store.updateTheme { it.copy(canvasImageFile = selection.fileName) }
+                }
+            }
+        }.apply {
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        if (theme.canvasImageFile.isNotBlank()) {
+            bgRow.addView(makeChipBtn(context, theme, "Clear", accent = false) {
+                store.updateTheme { it.copy(canvasImageFile = "") }
+            }.apply {
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { marginStart = context.dp(8) }
+            })
+        }
+        body.addView(bgRow)
+
+        body.addView(makeSubLabel("DISPLAY & AUDIO", theme))
+        body.addView(makeChoiceRow(
+            theme,
+            listOf(
+                "Phone" to (layoutState.activeProfile == ScaleProfileMode.PHONE),
+                "TV" to (layoutState.activeProfile == ScaleProfileMode.TV)
+            )
+        ) { idx ->
+            val prof = if (idx == 0) ScaleProfileMode.PHONE else ScaleProfileMode.TV
+            store.updateLayout { it.copy(activeProfile = prof) }
+        })
+        body.addView(EntropicSwitch(context, theme, "Auto-Switch on Display", layoutState.autoSwitchProfiles) { checked ->
+            store.updateLayout { it.copy(autoSwitchProfiles = checked) }
+        })
+        body.addView(makeScaleSlider(
+            label = "Safe Margin", min = 0, max = 56, current = scales.tvSafeMarginDp, unit = "dp",
+            target = HighlightTarget.WORKSPACE_FRAME, theme = theme
+        ) { v -> store.updateLayout(recordUndo = false) { st -> st.withScales { it.copy(tvSafeMarginDp = v) } } })
+
+        val audioRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+        audioRow.addView(makeChipBtn(context, theme, "Audio Wizard", accent = true) {
+            onOpenAudioWizard()
+        }.apply {
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        audioRow.addView(makeChipBtn(context, theme, "Reset Route", accent = false) {
+            hardware.resetAudioRoute()
+        }.apply {
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = context.dp(8)
+            }
+        })
+        body.addView(audioRow)
+
+        addFineTuneBlock("theme", theme, body) { sub ->
+            sub.addView(makeScaleSlider(
+                label = "Wallpaper Dim", min = 0, max = 230, current = theme.canvasDimAlpha, unit = "",
+                target = HighlightTarget.WORKSPACE_FRAME, theme = theme
+            ) { v -> store.updateTheme(recordUndo = false) { it.copy(canvasDimAlpha = v) } })
+            sub.addView(makeScaleSlider(
+                label = "Glass Opacity", min = 0, max = 255, current = theme.surfaceAlpha, unit = "",
+                target = HighlightTarget.HERO_TILES, theme = theme
+            ) { v -> store.updateTheme(recordUndo = false) { it.copy(surfaceAlpha = v) } })
+
+            val jsonRow = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = context.dp(6); bottomMargin = context.dp(6) }
+            }
+            jsonRow.addView(makeChipBtn(context, theme, "Theme JSON", accent = false) {
+                DesktopDialogs.showJsonEditorModal(
+                    context = context, theme = store.theme, title = "ThemeState.json",
+                    initialJson = store.exportThemeJson(), onApply = { raw -> store.importThemeJson(raw) }
+                )
+            }.apply {
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            jsonRow.addView(makeChipBtn(context, theme, "Layout JSON", accent = false) {
+                DesktopDialogs.showJsonEditorModal(
+                    context = context, theme = store.theme, title = "LayoutState.json",
+                    initialJson = store.exportLayoutJson(), onApply = { raw -> store.importLayoutJson(raw) }
+                )
+            }.apply {
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginStart = context.dp(8)
+                }
+            })
+            sub.addView(jsonRow)
+
+            val linked = layoutState.dropFolderUri.isNotBlank()
+            sub.addView(makeChipBtn(context, theme, if (linked) "Change Drop Folder" else "Link Drop Folder", accent = false) {
+                onPickDropFolder()
+            }.apply {
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = context.dp(6) }
+            })
+            sub.addView(makeChipBtn(context, theme, "Honor Launch Guard", accent = false) {
+                hardware.openHonorAppLaunchGuard()
+            }.apply {
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = context.dp(6) }
+            })
+            sub.addView(makeChipBtn(context, theme, "Clear Cache (${AssetRepository.cacheSizeLabel(context)})", accent = false) {
+                DesktopDialogs.showConfirmModal(
+                    context = context, theme = store.theme, title = "Clear Asset Cache",
+                    message = "Remove cached Iconify SVGs and Wallhaven backdrops from disk?",
+                    confirmLabel = "Clear", destructive = true
+                ) {
+                    AssetRepository.clearAllCaches(context)
+                    Toast.makeText(context, "Asset cache cleared", Toast.LENGTH_SHORT).show()
+                    rebuildDrawer(preserveScroll = true)
+                }
+            }.apply { gravity = Gravity.CENTER })
+        }
+    }
+
+    private fun makeSubLabel(textStr: String, theme: ThemeState): TextView = TextView(context).apply {
+        text = textStr.uppercase(Locale.getDefault())
+        textSize = 10.5f
+        typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        setTextColor(safeColor(theme.textMuted))
+        setPadding(context.dp(2), context.dp(12), 0, context.dp(6))
+    }
+
+    private fun makeChoiceRow(
+        theme: ThemeState,
+        items: List<Pair<String, Boolean>>,
+        onPick: (Int) -> Unit
+    ): LinearLayout = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = context.dp(8) }
+        items.forEachIndexed { idx, (label, selected) ->
+            addView(makeChipBtn(context, theme, label, accent = selected) { onPick(idx) }.apply {
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (idx > 0) marginStart = context.dp(6)
+                }
+            })
+        }
+    }
+
+    private fun makeScaleSlider(
+        label: String,
+        min: Int,
+        max: Int,
+        current: Int,
+        unit: String,
+        target: HighlightTarget,
+        theme: ThemeState,
+        onChanged: (Int) -> Unit
+    ): EntropicSlider = EntropicSlider(
+        context = context, theme = theme, label = label, minVal = min, maxVal = max,
+        initialVal = current, unit = unit,
+        onHoverState = { active, badge ->
+            if (active) store.setHighlight(target, badge) else store.clearHighlight()
+        },
+        onGestureStart = {
+            isSliderDragging = true
+            store.pushUndoSnapshot()
+            updateScrimForDrag(true)
+        },
+        onValueChanged = { v -> onChanged(v) },
+        onGestureEnd = {
+            isSliderDragging = false
+            updateScrimForDrag(false)
+            store.clearHighlight()
+            if (pendingRebuildAfterDrag) {
+                pendingRebuildAfterDrag = false
+                syncWithState()
+            }
+        }
+    )
+}
