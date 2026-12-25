@@ -1,5 +1,6 @@
 package com.entropic.ui
 
+import android.app.ActivityOptions
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -20,6 +21,7 @@ import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.widget.Toast
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
@@ -90,7 +92,9 @@ data class EntropicLinuxSnapshot(
             append(installed).append('|').append(versionName).append('|')
             deployedDistros.forEach { d ->
                 append(d.id).append(':').append(d.isRunning).append(':')
-                    .append(d.guiTier).append(':').append(d.effectiveLabel)
+                    .append(d.sessionPhase).append(':').append(d.guiTier).append(':')
+                    .append(d.adapterScore).append(':').append(d.pidCount).append(':')
+                    .append(d.rssMb).append(':').append(d.effectiveLabel)
                     .append(':').append(d.customIconUri).append(';')
             }
         }
@@ -302,6 +306,14 @@ object EntropicLinuxBridge {
         return DistroMonogramDrawable(distro.id, distro.effectiveLabel, distro.isRunning)
     }
 
+    private fun shareIdentityBundle(): Bundle? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        runCatching {
+            ActivityOptions.makeBasic().setShareIdentityEnabled(true).toBundle()
+        }.getOrNull()
+    } else {
+        null
+    }
+
     fun launchDistro(context: Context, distroId: String, safe2d: Boolean = false) {
         if (distroId.isBlank()) {
             openConsole(context)
@@ -314,8 +326,9 @@ object EntropicLinuxBridge {
             putExtra(EXTRA_UI_ACTION, if (safe2d) UI_ACTION_SAFE_2D else UI_ACTION_LAUNCH)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         }
+        val opts = shareIdentityBundle()
         val started = runCatching {
-            context.startActivity(intent)
+            context.startActivity(intent, opts)
             true
         }.getOrDefault(false)
         if (started) return
@@ -329,7 +342,7 @@ object EntropicLinuxBridge {
                 component = ComponentName(PACKAGE_NAME, aliasClass)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            if (runCatching { context.startActivity(aliasIntent); true }.getOrDefault(false)) return
+            if (runCatching { context.startActivity(aliasIntent, opts); true }.getOrDefault(false)) return
         }
 
         openConsole(context)
@@ -345,7 +358,8 @@ object EntropicLinuxBridge {
             }
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         }
-        runCatching { context.startActivity(intent) }.onFailure {
+        val opts = shareIdentityBundle()
+        runCatching { context.startActivity(intent, opts) }.onFailure {
             openConsole(context)
         }
     }
@@ -358,7 +372,8 @@ object EntropicLinuxBridge {
                 launchIntent.putExtra(EXTRA_DISTRO_ID, focusDistroId)
                 launchIntent.putExtra(EXTRA_UI_ACTION, UI_ACTION_OPEN_CONSOLE)
             }
-            runCatching { context.startActivity(launchIntent) }.onFailure {
+            val opts = shareIdentityBundle()
+            runCatching { context.startActivity(launchIntent, opts) }.onFailure {
                 Toast.makeText(context, "Unable to open EntropicLinux", Toast.LENGTH_SHORT).show()
             }
         } else {
@@ -457,9 +472,14 @@ class DistroMonogramDrawable(
     companion object {
         private fun buildMonogram(id: String, label: String): String {
             val clean = label.trim()
-            val words = clean.split(Regex("[\\s_-]+")).filter { it.isNotBlank() }
+            val alphaWords = clean.split(Regex("[\\s._-]+"))
+                .filter { it.isNotBlank() && it.first().isLetter() }
             return when {
-                words.size >= 2 -> "${words[0].first()}${words[1].first()}".uppercase(Locale.getDefault())
+                alphaWords.isNotEmpty() && alphaWords[0].equals("ubuntu", ignoreCase = true) -> "UB"
+                alphaWords.size >= 2 && !alphaWords[1].equals("lts", ignoreCase = true) && !alphaWords[1].equals("linux", ignoreCase = true) ->
+                    "${alphaWords[0].first()}${alphaWords[1].first()}".uppercase(Locale.getDefault())
+                alphaWords.isNotEmpty() && alphaWords[0].length >= 2 ->
+                    alphaWords[0].take(2).uppercase(Locale.getDefault())
                 clean.length >= 2 -> clean.take(2).uppercase(Locale.getDefault())
                 id.length >= 2 -> id.take(2).uppercase(Locale.getDefault())
                 else -> "LX"

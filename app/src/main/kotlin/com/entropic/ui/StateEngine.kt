@@ -11,11 +11,12 @@ import java.io.File
 
 enum class DockPosition { BOTTOM, LEFT, RIGHT }
 enum class SearchCapsuleMode { PILL, ICON_ONLY }
+enum class SearchPlacement { FLOATING, TOP_BAR, HIDDEN }
 enum class AudioRoutingMode { WIRELESS_PROJECTION, USER_ROUTES }
 enum class AudioSink { TV, BT, PC }
 enum class ScaleProfileMode { PHONE, TV }
 enum class BackdropType { THEME_SURFACE, SOLID_COLOR, GRADIENT, IMAGE_FILE, TRANSPARENT }
-enum class AppDrawerStyle { START_MENU, UBUNTU_GRID }
+enum class AppDrawerStyle { INDEX, GRID }
 
 enum class TrayItemId(val displayName: String) {
     VOLUME("Volume & Audio"),
@@ -418,13 +419,13 @@ data class WorkspaceGridConfig(
 data class SearchCapsuleConfig(
     val mode: SearchCapsuleMode = SearchCapsuleMode.PILL,
     val iconKey: String = "",
-    val widthDp: Int = 224,
-    val iconDp: Int = 20,
-    val textSp: Int = 14,
-    val pinnedAboveDockLeft: Boolean = true,
+    val widthDp: Int = 260,
+    val iconDp: Int = 15,
+    val textSp: Int = 12,
+    val pinnedAboveDockLeft: Boolean = false,
     val expandLeftOnRight: Boolean = true,
-    val xFrac: Float = 0.04f,
-    val yFrac: Float = 0.78f
+    val xFrac: Float = 0.50f,
+    val yFrac: Float = 0.84f
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("mode", mode.name)
@@ -442,8 +443,8 @@ data class SearchCapsuleConfig(
         fun fromJson(o: JSONObject): SearchCapsuleConfig {
             val mode = runCatching { SearchCapsuleMode.valueOf(o.optString("mode", "PILL")) }
                 .getOrDefault(SearchCapsuleMode.PILL)
-            val xf = o.optDouble("xFrac", 0.04).toFloat()
-            val yf = o.optDouble("yFrac", 0.78).toFloat()
+            val xf = o.optDouble("xFrac", 0.50).toFloat()
+            val yf = o.optDouble("yFrac", 0.84).toFloat()
             val expandLeft = if (o.has("expandLeftOnRight")) {
                 o.optBoolean("expandLeftOnRight", true)
             } else {
@@ -452,38 +453,43 @@ data class SearchCapsuleConfig(
             return SearchCapsuleConfig(
                 mode = mode,
                 iconKey = o.optString("iconKey", ""),
-                widthDp = o.optInt("widthDp", 224).coerceIn(130, 560),
-                iconDp = o.optInt("iconDp", 20).coerceIn(14, 42),
-                textSp = o.optInt("textSp", 14).coerceIn(11, 24),
-                pinnedAboveDockLeft = o.optBoolean("pinnedAboveDockLeft", true),
+                widthDp = o.optInt("widthDp", 260).coerceIn(130, 560),
+                iconDp = o.optInt("iconDp", 15).coerceIn(12, 36),
+                textSp = o.optInt("textSp", 12).coerceIn(10, 22),
+                pinnedAboveDockLeft = o.optBoolean("pinnedAboveDockLeft", false),
                 expandLeftOnRight = expandLeft,
-                xFrac = if (xf.isFinite()) xf.coerceIn(0f, 1f) else 0.04f,
-                yFrac = if (yf.isFinite()) yf.coerceIn(0f, 1f) else 0.78f
+                xFrac = if (xf.isFinite()) xf.coerceIn(0f, 1f) else 0.50f,
+                yFrac = if (yf.isFinite()) yf.coerceIn(0f, 1f) else 0.84f
             )
         }
     }
 }
 
 data class ScaleConfig(
-    val tvSafeMarginDp: Int = 18,
-    val splitGapDp: Int = 14,
-    val quadrantGapDp: Int = 8,
-    val clockScaleSp: Int = 16,
-    val trayIconDp: Int = 20,
-    val traySpacingDp: Int = 8,
-    val settingsGearDp: Int = 22,
-    val heroIconDp: Int = 68,
-    val heroTextSp: Int = 22,
-    val heroPaddingDp: Int = 16,
-    val tileInsetDp: Int = 12,
-    val quadrantIconDp: Int = 34,
-    val quadrantTextSp: Int = 13,
-    val dockIconDp: Int = 44,
-    val dockHoverScalePct: Int = 118,
-    val dockEdgeOffsetDp: Int = 12,
-    val dockPaddingDp: Int = 12
+    val globalScalePct: Int = 80,
+    val tvSafeMarginDp: Int = 10,
+    val splitGapDp: Int = 12,
+    val quadrantGapDp: Int = 6,
+    val clockScaleSp: Int = 12,
+    val trayIconDp: Int = 16,
+    val traySpacingDp: Int = 5,
+    val settingsGearDp: Int = 17,
+    val heroIconDp: Int = 42,
+    val heroTextSp: Int = 15,
+    val heroPaddingDp: Int = 12,
+    val tileInsetDp: Int = 10,
+    val quadrantIconDp: Int = 26,
+    val quadrantTextSp: Int = 11,
+    val dockIconDp: Int = 32,
+    val dockHoverScalePct: Int = 116,
+    val dockEdgeOffsetDp: Int = 8,
+    val dockPaddingDp: Int = 6
 ) {
+    val scaleFactor: Float
+        get() = (globalScalePct.coerceIn(65, 115)) / 100f
+
     fun toJson(): JSONObject = JSONObject().apply {
+        put("globalScalePct", globalScalePct)
         put("tvSafeMarginDp", tvSafeMarginDp)
         put("splitGapDp", splitGapDp)
         put("quadrantGapDp", quadrantGapDp)
@@ -507,43 +513,45 @@ data class ScaleConfig(
         fun defaultPhone(): ScaleConfig = ScaleConfig()
 
         fun defaultTv(): ScaleConfig = ScaleConfig(
-            tvSafeMarginDp = 24,
-            splitGapDp = 16,
-            quadrantGapDp = 10,
-            clockScaleSp = 19,
-            trayIconDp = 23,
-            traySpacingDp = 10,
-            settingsGearDp = 25,
-            heroIconDp = 82,
-            heroTextSp = 26,
-            heroPaddingDp = 20,
-            tileInsetDp = 14,
-            quadrantIconDp = 42,
-            quadrantTextSp = 15,
-            dockIconDp = 50,
-            dockHoverScalePct = 120,
-            dockEdgeOffsetDp = 14,
-            dockPaddingDp = 14
+            globalScalePct = 88,
+            tvSafeMarginDp = 18,
+            splitGapDp = 14,
+            quadrantGapDp = 8,
+            clockScaleSp = 13,
+            trayIconDp = 18,
+            traySpacingDp = 6,
+            settingsGearDp = 19,
+            heroIconDp = 48,
+            heroTextSp = 17,
+            heroPaddingDp = 14,
+            tileInsetDp = 12,
+            quadrantIconDp = 30,
+            quadrantTextSp = 12,
+            dockIconDp = 36,
+            dockHoverScalePct = 118,
+            dockEdgeOffsetDp = 10,
+            dockPaddingDp = 7
         )
 
         fun fromJson(o: JSONObject): ScaleConfig = ScaleConfig(
-            tvSafeMarginDp = o.optInt("tvSafeMarginDp", 18).coerceIn(0, 64),
-            splitGapDp = o.optInt("splitGapDp", 14).coerceIn(2, 36),
-            quadrantGapDp = o.optInt("quadrantGapDp", 8).coerceIn(2, 24),
-            clockScaleSp = o.optInt("clockScaleSp", 16).coerceIn(11, 34),
-            trayIconDp = o.optInt("trayIconDp", 20).coerceIn(14, 40),
-            traySpacingDp = o.optInt("traySpacingDp", 8).coerceIn(2, 22),
-            settingsGearDp = o.optInt("settingsGearDp", 22).coerceIn(14, 44),
-            heroIconDp = o.optInt("heroIconDp", 68).coerceIn(28, 148),
-            heroTextSp = o.optInt("heroTextSp", 22).coerceIn(12, 44),
-            heroPaddingDp = o.optInt("heroPaddingDp", 16).coerceIn(0, 44),
-            tileInsetDp = o.optInt("tileInsetDp", 12).coerceIn(2, 36),
-            quadrantIconDp = o.optInt("quadrantIconDp", 34).coerceIn(16, 86),
-            quadrantTextSp = o.optInt("quadrantTextSp", 13).coerceIn(9, 26),
-            dockIconDp = o.optInt("dockIconDp", 44).coerceIn(24, 80),
-            dockHoverScalePct = o.optInt("dockHoverScalePct", 118).coerceIn(100, 145),
-            dockEdgeOffsetDp = o.optInt("dockEdgeOffsetDp", 12).coerceIn(0, 36),
-            dockPaddingDp = o.optInt("dockPaddingDp", 12).coerceIn(4, 28)
+            globalScalePct = o.optInt("globalScalePct", 80).coerceIn(65, 115),
+            tvSafeMarginDp = o.optInt("tvSafeMarginDp", 10).coerceIn(0, 64),
+            splitGapDp = o.optInt("splitGapDp", 12).coerceIn(2, 36),
+            quadrantGapDp = o.optInt("quadrantGapDp", 6).coerceIn(2, 24),
+            clockScaleSp = o.optInt("clockScaleSp", 12).coerceIn(10, 34),
+            trayIconDp = o.optInt("trayIconDp", 16).coerceIn(12, 40),
+            traySpacingDp = o.optInt("traySpacingDp", 5).coerceIn(2, 22),
+            settingsGearDp = o.optInt("settingsGearDp", 17).coerceIn(12, 44),
+            heroIconDp = o.optInt("heroIconDp", 42).coerceIn(24, 148),
+            heroTextSp = o.optInt("heroTextSp", 15).coerceIn(11, 44),
+            heroPaddingDp = o.optInt("heroPaddingDp", 12).coerceIn(0, 44),
+            tileInsetDp = o.optInt("tileInsetDp", 10).coerceIn(2, 36),
+            quadrantIconDp = o.optInt("quadrantIconDp", 26).coerceIn(16, 86),
+            quadrantTextSp = o.optInt("quadrantTextSp", 11).coerceIn(9, 26),
+            dockIconDp = o.optInt("dockIconDp", 32).coerceIn(24, 80),
+            dockHoverScalePct = o.optInt("dockHoverScalePct", 116).coerceIn(100, 145),
+            dockEdgeOffsetDp = o.optInt("dockEdgeOffsetDp", 8).coerceIn(0, 36),
+            dockPaddingDp = o.optInt("dockPaddingDp", 6).coerceIn(4, 28)
         )
     }
 }
@@ -555,9 +563,11 @@ data class LayoutState(
     val trayItems: List<TrayItemConfig> = TrayItemConfig.defaults(),
     val dockEnabled: Boolean = true,
     val searchEnabled: Boolean = true,
+    val searchPlacement: SearchPlacement = SearchPlacement.FLOATING,
     val dockPosition: DockPosition = DockPosition.BOTTOM,
     val dockPackages: List<String> = emptyList(),
     val dockShowLabelsOnHover: Boolean = true,
+    val dockSizeCustomized: Boolean = false,
     val search: SearchCapsuleConfig = SearchCapsuleConfig(),
     val audioMode: AudioRoutingMode = AudioRoutingMode.WIRELESS_PROJECTION,
     val use24HourClock: Boolean = true,
@@ -568,7 +578,7 @@ data class LayoutState(
     val tvScales: ScaleConfig = ScaleConfig.defaultTv(),
     val dropFolderUri: String = "",
     val appDrawerEnabled: Boolean = true,
-    val appDrawerStyle: AppDrawerStyle = AppDrawerStyle.START_MENU
+    val appDrawerStyle: AppDrawerStyle = AppDrawerStyle.INDEX
 ) {
     val scales: ScaleConfig
         get() = if (activeProfile == ScaleProfileMode.TV) tvScales else phoneScales
@@ -581,16 +591,18 @@ data class LayoutState(
         }
 
     fun toJson(): JSONObject = JSONObject().apply {
-        put("schema", "entropic_layout_v2")
+        put("schema", "entropic_layout_v3")
         put("firstLaunchDone", firstLaunchDone)
         put("grid", grid.toJson())
         put("trayEnabled", trayEnabled)
         put("trayItems", JSONArray().apply { trayItems.forEach { put(it.toJson()) } })
         put("dockEnabled", dockEnabled)
-        put("searchEnabled", searchEnabled)
+        put("searchEnabled", searchPlacement != SearchPlacement.HIDDEN)
+        put("searchPlacement", searchPlacement.name)
         put("dockPosition", dockPosition.name)
         put("dockPackages", JSONArray().apply { dockPackages.forEach { put(it) } })
         put("dockShowLabelsOnHover", dockShowLabelsOnHover)
+        put("dockSizeCustomized", dockSizeCustomized)
         put("search", search.toJson())
         put("audioMode", audioMode.name)
         put("use24HourClock", use24HourClock)
@@ -605,7 +617,16 @@ data class LayoutState(
     }
 
     companion object {
+        private fun migrateAppDrawerStyle(raw: String): AppDrawerStyle =
+            when (raw.trim().uppercase()) {
+                "INDEX", "START_MENU", "START" -> AppDrawerStyle.INDEX
+                "GRID", "UBUNTU_GRID", "UBUNTU" -> AppDrawerStyle.GRID
+                else -> AppDrawerStyle.INDEX
+            }
+
         fun fromJson(o: JSONObject): LayoutState {
+            val schema = o.optString("schema", "entropic_layout_v2")
+            val isLegacyV2 = schema != "entropic_layout_v3"
             val grid = if (o.has("grid") && o.optJSONObject("grid") != null) {
                 WorkspaceGridConfig.fromJson(o.getJSONObject("grid"))
             } else if (o.has("columns")) {
@@ -631,6 +652,13 @@ data class LayoutState(
             }
             val searchCfg = o.optJSONObject("search")?.let { SearchCapsuleConfig.fromJson(it) }
                 ?: SearchCapsuleConfig()
+            val legacySearchEnabled = o.optBoolean("searchEnabled", true)
+            val searchPlacement = if (o.has("searchPlacement")) {
+                runCatching { SearchPlacement.valueOf(o.optString("searchPlacement", "FLOATING")) }
+                    .getOrDefault(if (legacySearchEnabled) SearchPlacement.FLOATING else SearchPlacement.HIDDEN)
+            } else {
+                if (legacySearchEnabled) SearchPlacement.FLOATING else SearchPlacement.HIDDEN
+            }
             val audioMode = runCatching {
                 AudioRoutingMode.valueOf(o.optString("audioMode", "WIRELESS_PROJECTION"))
             }.getOrDefault(AudioRoutingMode.WIRELESS_PROJECTION)
@@ -638,13 +666,22 @@ data class LayoutState(
                 ScaleProfileMode.valueOf(o.optString("activeProfile", "PHONE"))
             }.getOrDefault(ScaleProfileMode.PHONE)
             val legacyScales = o.optJSONObject("scales")?.let { ScaleConfig.fromJson(it) }
-            val pScales = o.optJSONObject("phoneScales")?.let { ScaleConfig.fromJson(it) }
+            val dockCustomized = o.optBoolean("dockSizeCustomized", false)
+            var pScales = o.optJSONObject("phoneScales")?.let { ScaleConfig.fromJson(it) }
                 ?: legacyScales ?: ScaleConfig.defaultPhone()
-            val tScales = o.optJSONObject("tvScales")?.let { ScaleConfig.fromJson(it) }
+            var tScales = o.optJSONObject("tvScales")?.let { ScaleConfig.fromJson(it) }
                 ?: ScaleConfig.defaultTv()
-            val drawerStyle = runCatching {
-                AppDrawerStyle.valueOf(o.optString("appDrawerStyle", "START_MENU"))
-            }.getOrDefault(AppDrawerStyle.START_MENU)
+
+            // Cleanly migrate uncustomized v2 dock & global scale defaults to desktop-first baseline
+            if (isLegacyV2 && !dockCustomized) {
+                if (pScales.dockIconDp == 44) {
+                    pScales = pScales.copy(dockIconDp = 32, dockPaddingDp = 6, dockEdgeOffsetDp = 8)
+                }
+                if (tScales.dockIconDp == 50) {
+                    tScales = tScales.copy(dockIconDp = 36, dockPaddingDp = 7, dockEdgeOffsetDp = 10)
+                }
+            }
+            val drawerStyle = migrateAppDrawerStyle(o.optString("appDrawerStyle", "INDEX"))
 
             return LayoutState(
                 firstLaunchDone = o.optBoolean("firstLaunchDone", false),
@@ -652,10 +689,12 @@ data class LayoutState(
                 trayEnabled = o.optBoolean("trayEnabled", true),
                 trayItems = trayItems,
                 dockEnabled = o.optBoolean("dockEnabled", true),
-                searchEnabled = o.optBoolean("searchEnabled", true),
+                searchEnabled = searchPlacement != SearchPlacement.HIDDEN,
+                searchPlacement = searchPlacement,
                 dockPosition = pos,
                 dockPackages = pkgs,
                 dockShowLabelsOnHover = o.optBoolean("dockShowLabelsOnHover", true),
+                dockSizeCustomized = dockCustomized,
                 search = searchCfg,
                 audioMode = audioMode,
                 use24HourClock = o.optBoolean("use24HourClock", true),
@@ -866,43 +905,48 @@ class EntropicStore(context: Context) {
                     dockEnabled = true,
                     dockPosition = DockPosition.BOTTOM,
                     searchEnabled = true,
+                    searchPlacement = SearchPlacement.FLOATING,
                     appDrawerEnabled = true,
-                    appDrawerStyle = AppDrawerStyle.START_MENU
-                ).withScales { it.copy(heroPaddingDp = 12, splitGapDp = 12, tileInsetDp = 10) }
+                    appDrawerStyle = AppDrawerStyle.INDEX
+                ).withScales { it.copy(heroPaddingDp = 10, splitGapDp = 10, tileInsetDp = 8) }
                 "tv_cast" -> st.copy(
                     grid = st.grid.copy(rows = 1, cols = 2),
                     trayEnabled = true,
                     dockEnabled = true,
                     dockPosition = DockPosition.BOTTOM,
                     searchEnabled = true,
+                    searchPlacement = SearchPlacement.TOP_BAR,
                     appDrawerEnabled = true,
-                    appDrawerStyle = AppDrawerStyle.UBUNTU_GRID
-                ).withScales { it.copy(tvSafeMarginDp = 24, heroPaddingDp = 16, splitGapDp = 16) }
-                "ubuntu_deck" -> st.copy(
+                    appDrawerStyle = AppDrawerStyle.GRID
+                ).withScales { it.copy(tvSafeMarginDp = 18, heroPaddingDp = 14, splitGapDp = 14) }
+                "left_rail", "ubuntu_deck" -> st.copy(
                     grid = st.grid.copy(rows = 2, cols = 4),
                     trayEnabled = true,
                     dockEnabled = true,
                     dockPosition = DockPosition.LEFT,
                     searchEnabled = true,
+                    searchPlacement = SearchPlacement.TOP_BAR,
                     appDrawerEnabled = true,
-                    appDrawerStyle = AppDrawerStyle.UBUNTU_GRID
-                ).withScales { it.copy(heroPaddingDp = 10, splitGapDp = 10, tileInsetDp = 8) }
+                    appDrawerStyle = AppDrawerStyle.INDEX
+                ).withScales { it.copy(heroPaddingDp = 8, splitGapDp = 8, tileInsetDp = 6) }
                 "dense" -> st.copy(
                     grid = st.grid.copy(rows = 3, cols = 6),
                     trayEnabled = true,
                     dockEnabled = true,
                     dockPosition = DockPosition.BOTTOM,
                     searchEnabled = true,
+                    searchPlacement = SearchPlacement.TOP_BAR,
                     appDrawerEnabled = true
-                ).withScales { it.copy(heroPaddingDp = 8, splitGapDp = 8, tileInsetDp = 6) }
+                ).withScales { it.copy(heroPaddingDp = 6, splitGapDp = 6, tileInsetDp = 5) }
                 "clean" -> st.copy(
                     grid = st.grid.copy(rows = 1, cols = 1),
                     trayEnabled = true,
                     dockEnabled = true,
                     dockPosition = DockPosition.BOTTOM,
                     searchEnabled = false,
+                    searchPlacement = SearchPlacement.HIDDEN,
                     appDrawerEnabled = true
-                ).withScales { it.copy(heroPaddingDp = 24, splitGapDp = 16) }
+                ).withScales { it.copy(heroPaddingDp = 18, splitGapDp = 14) }
                 else -> st
             }
         }
@@ -1093,3 +1137,58 @@ fun Context.dp(value: Int): Int = (value * resources.displayMetrics.density).toI
 fun Context.dpF(value: Float): Float = value * resources.displayMetrics.density
 fun Context.spF(value: Float): Float =
     TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, value, resources.displayMetrics)
+
+fun Context.sdp(value: Int, scaleFactor: Float): Int =
+    (value * scaleFactor.coerceIn(0.65f, 1.15f) * resources.displayMetrics.density).toInt().coerceAtLeast(if (value > 0) 1 else 0)
+
+fun Context.sdpF(value: Float, scaleFactor: Float): Float =
+    value * scaleFactor.coerceIn(0.65f, 1.15f) * resources.displayMetrics.density
+
+fun Context.ssp(value: Float, scaleFactor: Float): Float =
+    (value * scaleFactor.coerceIn(0.65f, 1.15f)).coerceAtLeast(8.5f)
+
+/**
+ * Single canonical safe-viewport frame shared by App Drawer, Settings Inspector,
+ * EntropicLinux Systems Popover, Session Menu, and Search Results.
+ * Guarantees no floating surface ever collides with the Top Bar or Dock.
+ */
+object ViewportLayoutSolver {
+    fun computeSafeFrame(
+        viewportW: Int,
+        viewportH: Int,
+        marginPx: Int,
+        topBarRect: android.graphics.Rect?,
+        dockRect: android.graphics.Rect?,
+        dockEnabled: Boolean,
+        dockPosition: DockPosition,
+        gapPx: Int
+    ): android.graphics.Rect {
+        val left = marginPx.coerceAtLeast(0)
+        val top = if (topBarRect != null && !topBarRect.isEmpty && topBarRect.bottom > 0) {
+            kotlin.math.max(marginPx, topBarRect.bottom + gapPx)
+        } else {
+            marginPx
+        }
+        val right = kotlin.math.max(left + 120, viewportW - marginPx)
+        val bottom = kotlin.math.max(top + 120, viewportH - marginPx)
+        val safe = android.graphics.Rect(left, top, right, bottom)
+
+        if (dockEnabled && dockRect != null && !dockRect.isEmpty) {
+            when (dockPosition) {
+                DockPosition.BOTTOM -> safe.bottom = kotlin.math.max(
+                    safe.top + 80,
+                    kotlin.math.min(safe.bottom, dockRect.top - gapPx)
+                )
+                DockPosition.LEFT -> safe.left = kotlin.math.min(
+                    safe.right - 120,
+                    kotlin.math.max(safe.left, dockRect.right + gapPx)
+                )
+                DockPosition.RIGHT -> safe.right = kotlin.math.max(
+                    safe.left + 120,
+                    kotlin.math.min(safe.right, dockRect.left - gapPx)
+                )
+            }
+        }
+        return safe
+    }
+}

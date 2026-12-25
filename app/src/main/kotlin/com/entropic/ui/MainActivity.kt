@@ -336,7 +336,8 @@ class MainActivity : Activity() {
             onOpenSettingsSection = { secId -> settingsOverlay.open(secId) },
             onOpenAudioWizard = { openAudioWizard(isFirstLaunch = false) },
             onRequestIconPicker = { openSearchIconPicker() },
-            onOpenAllApps = { openAllAppsModal() }
+            onOpenAllApps = { openAllAppsModal() },
+            onOpenThemeStudio = { openThemeStudio() }
         )
 
         appDrawerOverlay = AppDrawerOverlay(
@@ -443,6 +444,7 @@ class MainActivity : Activity() {
         append(th.canvasBg).append('|').append(th.surfaceBg).append('|').append(th.accent).append('|')
         append(th.textPrimary).append('|').append(th.textMuted).append('|').append(th.border).append('|')
         append(ls.trayEnabled).append('|').append(ls.trayItems.joinToString(",") { "${it.id.name}:${it.enabled}" }).append('|')
+        append(ls.scales.globalScalePct).append('|').append(ls.searchPlacement.name).append('|')
         append(ls.scales.clockScaleSp).append('|').append(ls.scales.trayIconDp).append('|')
         append(ls.scales.traySpacingDp).append('|').append(ls.scales.settingsGearDp).append('|')
         append(ls.use24HourClock).append('|').append(ls.showDateInClock).append('|').append(ls.audioMode.name).append('|')
@@ -501,6 +503,7 @@ class MainActivity : Activity() {
         append(ls.dockPackages.joinToString(",")).append('|').append(ls.dockShowLabelsOnHover).append('|')
         append(ls.scales.heroPaddingDp).append('|').append(ls.scales.tileInsetDp).append('|')
         append(ls.scales.splitGapDp).append('|').append(ls.scales.quadrantGapDp).append('|')
+        append(ls.searchPlacement.name).append('|').append(ls.search.pinnedAboveDockLeft).append('|')
         append(ls.scales.hashCode()).append('|').append(rt.touchEditMode).append('|')
         append(rt.appCatalogVersion).append('|').append(rt.entropicDistroSignature)
     }
@@ -554,25 +557,27 @@ class MainActivity : Activity() {
         batteryTextRef = null
 
         val scales = layoutState.scales
+        val sf = scales.scaleFactor
         val gap = dp(scales.traySpacingDp)
         val fgColor = safeColor(theme.textPrimary)
         val mutedColor = safeColor(theme.textMuted)
         val accentColor = safeColor(theme.accent)
-        topBar.setPadding(0, 0, 0, dp(10))
+        topBar.minimumHeight = sdp(32, sf)
+        topBar.setPadding(0, 0, 0, sdp(6, sf))
 
         val castPill = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             isClickable = true
             isFocusable = true
-            setPadding(dp(10), dp(6), dp(12), dp(6))
-            val idleFill = if (rt.isProjecting) withAlpha(accentColor, 38) else withAlpha(safeColor(theme.surfaceBg), 185)
-            val idleStroke = if (rt.isProjecting) accentColor else withAlpha(safeColor(theme.border), 195)
+            setPadding(sdp(8, sf), sdp(4, sf), sdp(9, sf), sdp(4, sf))
+            val idleFill = if (rt.isProjecting) withAlpha(accentColor, 34) else withAlpha(safeColor(theme.surfaceBg), 170)
+            val idleStroke = if (rt.isProjecting) accentColor else withAlpha(safeColor(theme.border), 155)
             val idleBg = GradientDrawable().apply {
-                setColor(idleFill); cornerRadius = dpF(10f); setStroke(dp(1), idleStroke)
+                setColor(idleFill); cornerRadius = sdpF(8f, sf); setStroke(1, idleStroke)
             }
             val hoverBg = GradientDrawable().apply {
-                setColor(withAlpha(accentColor, 48)); cornerRadius = dpF(10f); setStroke(dp(1), accentColor)
+                setColor(withAlpha(accentColor, 40)); cornerRadius = sdpF(8f, sf); setStroke(1, accentColor)
             }
             background = idleBg
             setOnHoverListener { _, e ->
@@ -704,7 +709,7 @@ class MainActivity : Activity() {
         }
 
         if (rt.touchEditMode) {
-            topBar.addView(makeChipBtn(this, theme, "Touch Edit: ON", accent = true) {
+            topBar.addView(makeChipBtn(this, theme, "Edit Layout: ON", accent = true) {
                 store.updateRuntime { it.copy(touchEditMode = false) }
             }, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
@@ -712,6 +717,49 @@ class MainActivity : Activity() {
         }
 
         topBar.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+
+        if (layoutState.searchPlacement == SearchPlacement.TOP_BAR) {
+            val topSearchPill = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                isClickable = true
+                isFocusable = true
+                setPadding(sdp(10, sf), sdp(4, sf), sdp(14, sf), sdp(4, sf))
+                val idleBg = GradientDrawable().apply {
+                    setColor(withAlpha(safeColor(theme.surfaceBg), 175))
+                    cornerRadius = sdpF(8f, sf)
+                    setStroke(1, withAlpha(safeColor(theme.border), 155))
+                }
+                val hoverBg = GradientDrawable().apply {
+                    setColor(withAlpha(accentColor, 36))
+                    cornerRadius = sdpF(8f, sf)
+                    setStroke(1, accentColor)
+                }
+                background = idleBg
+                setOnHoverListener { _, e ->
+                    when (e.actionMasked) {
+                        MotionEvent.ACTION_HOVER_ENTER -> background = hoverBg
+                        MotionEvent.ACTION_HOVER_EXIT -> background = idleBg
+                    }
+                    false
+                }
+                setOnClickListener { searchOverlay.focusAndOpen() }
+                val gSz = sdp(13, sf)
+                addView(object : View(this@MainActivity) {
+                    private val d = GlyphDrawable(TrayGlyph.SEARCH, mutedColor, accentColor)
+                    override fun onDraw(canvas: Canvas) { d.bounds = Rect(0, 0, width, height); d.draw(canvas) }
+                }, LinearLayout.LayoutParams(gSz, gSz).apply { marginEnd = sdp(6, sf) })
+                addView(TextView(this@MainActivity).apply {
+                    text = "Search apps, settings…"
+                    textSize = ssp(11f, sf)
+                    setTextColor(mutedColor)
+                })
+            }
+            topBar.addView(topSearchPill, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ))
+            topBar.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        }
 
         if (rt.latestDropApkName.isNotBlank()) {
             val dropPill = LinearLayout(this).apply {
@@ -967,7 +1015,8 @@ class MainActivity : Activity() {
         val outerDensity = (baseDensity * (1.0f - paddingShrink)).coerceIn(0.32f, 1.0f)
 
         val framePadPx = (dp(gridPadDp) * 0.5f * baseDensity.coerceIn(0.35f, 1.0f)).toInt()
-        workspaceContainer.setPadding(framePadPx, framePadPx, framePadPx, framePadPx)
+        val searchBottomReservePx = searchOverlay.getReservedBottomInsetPx(activeDockView?.let { viewRectInRootInt(it) })
+        workspaceContainer.setPadding(framePadPx, framePadPx, framePadPx, framePadPx + searchBottomReservePx)
 
         val gutterWeight = (scales.splitGapDp + gridPadDp * 0.75f) * baseDensity.coerceIn(0.35f, 1.0f)
         val splitGap = max(dp(2), dp(gutterWeight.toInt()))
@@ -1152,6 +1201,8 @@ class MainActivity : Activity() {
         val topRect = viewRectInRootInt(topBar) ?: Rect()
         val dockRect = activeDockView?.let { viewRectInRootInt(it) }
         searchOverlay.syncWithState(topRect, dockRect)
+        appDrawerOverlay.updateAnchorBounds(topRect, dockRect)
+        settingsOverlay.updateAnchorBounds(topRect, dockRect)
         updateTargetHighlight()
     }
 
@@ -1318,8 +1369,11 @@ class MainActivity : Activity() {
             ContextAction(if (ls.dockEnabled) "Hide Dock" else "Show Dock") {
                 store.updateLayout { it.copy(dockEnabled = !it.dockEnabled) }
             },
-            ContextAction(if (ls.searchEnabled) "Hide Search" else "Show Search") {
-                store.updateLayout { it.copy(searchEnabled = !it.searchEnabled) }
+            ContextAction(if (ls.searchPlacement != SearchPlacement.HIDDEN) "Hide Search" else "Show Search") {
+                store.updateLayout {
+                    val next = if (it.searchPlacement == SearchPlacement.HIDDEN) SearchPlacement.FLOATING else SearchPlacement.HIDDEN
+                    it.copy(searchPlacement = next, searchEnabled = next != SearchPlacement.HIDDEN)
+                }
             },
             ContextAction(if (ls.appDrawerEnabled) "Hide Corner App Drawer" else "Show Corner App Drawer") {
                 store.updateLayout { it.copy(appDrawerEnabled = !it.appDrawerEnabled) }
