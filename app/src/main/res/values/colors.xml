@@ -1,6 +1,25 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="primary">#FF6200EE</color>
-    <color name="on_primary">#FFFFFFFF</color>
-    <color name="ic_launcher_background">#3DDC84</color>
+    <!-- Canonical Entropic design language tokens (shared with EntropicLinux & EntropicCast) -->
+    <color name="entropic_bg">#090D12</color>
+    <color name="entropic_surface">#111720</color>
+    <color name="entropic_surface_elevated">#18212E</color>
+    <color name="entropic_border">#233042</color>
+
+    <color name="entropic_cyan">#00E5FF</color>
+    <color name="entropic_cyan_dim">#3300E5FF</color>
+    <color name="entropic_amber">#F59E0B</color>
+    <color name="entropic_amber_dim">#33F59E0B</color>
+
+    <color name="entropic_emerald">#10B981</color>
+    <color name="entropic_crimson">#EF4444</color>
+    <color name="entropic_text_primary">#F1F5F9</color>
+    <color name="entropic_text_secondary">#8B9BB0</color>
+    <color name="entropic_text_muted">#55657A</color>
+    <color name="entropic_shell_bg">#070A0E</color>
+
+    <!-- Legacy template aliases mapped to canonical Entropic tokens -->
+    <color name="primary">@color/entropic_cyan</color>
+    <color name="on_primary">@color/entropic_bg</color>
+    <color name="ic_launcher_background">@color/entropic_bg</color>
 </resources>

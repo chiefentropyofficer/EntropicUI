@@ -906,6 +906,7 @@ class HardwareBridge(
 
     fun openCastSettings() {
         launchFirstAvailable(
+            Intent("com.entropic.cast.action.OPEN_PICKER").setPackage("com.entropic.cast"),
             Intent(Settings.ACTION_CAST_SETTINGS),
             Intent("android.settings.WIFI_DISPLAY_SETTINGS"),
             Intent(Settings.ACTION_DISPLAY_SETTINGS)
