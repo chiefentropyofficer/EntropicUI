@@ -810,8 +810,12 @@ object DesktopPopovers {
     ) {
         val theme = store.theme
         val rt = store.runtime
+        val sf = store.layout.scales.scaleFactor
         val accentCol = safeColor(theme.accent)
         val greenCol = Color.parseColor("#22C55E")
+        val amberCol = Color.parseColor("#F59E0B")
+        val dangerCol = Color.parseColor("#FF5C6C")
+        val mutedCol = safeColor(theme.textMuted)
         val distros = rt.entropicDistros
 
         val box = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
@@ -826,51 +830,79 @@ object DesktopPopovers {
         }
         titleCol.addView(TextView(context).apply {
             text = "EntropicLinux Systems"
-            textSize = 15f
+            textSize = context.ssp(13.5f, sf)
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             setTextColor(safeColor(theme.textPrimary))
         })
         titleCol.addView(TextView(context).apply {
             val ver = if (rt.entropicLinuxVersion.isNotBlank()) "v${rt.entropicLinuxVersion}" else "Connected"
-            val livePart = if (rt.runningDistroCount > 0) " • ${rt.runningDistroCount} Live" else ""
-            text = "$ver • ${distros.size} deployed$livePart"
-            textSize = 11f
-            setTextColor(if (rt.runningDistroCount > 0) greenCol else safeColor(theme.textMuted))
+            val livePart = if (rt.runningDistroCount > 0) " · ${rt.runningDistroCount} Live" else ""
+            text = "$ver · ${distros.size} deployed$livePart"
+            textSize = context.ssp(10.5f, sf)
+            setTextColor(if (rt.runningDistroCount > 0) greenCol else mutedCol)
         })
         header.addView(titleCol)
-        header.addView(makeChipBtn(context, theme, "Sync", accent = false) {
-            hardware.refreshCatalogAndLinuxAsync()
-            Toast.makeText(context, "Syncing EntropicLinux systems…", Toast.LENGTH_SHORT).show()
-            dismiss()
+        header.addView(TextView(context).apply {
+            text = "Sync"
+            textSize = context.ssp(10.5f, sf)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setTextColor(mutedCol)
+            setPadding(context.sdp(8, sf), context.sdp(4, sf), context.sdp(8, sf), context.sdp(4, sf))
+            val idle = GradientDrawable().apply { setColor(Color.TRANSPARENT); cornerRadius = context.sdpF(6f, sf) }
+            val hover = GradientDrawable().apply { setColor(withAlpha(accentCol, 28)); cornerRadius = context.sdpF(6f, sf) }
+            background = idle
+            isClickable = true
+            setOnHoverListener { _, e ->
+                when (e.actionMasked) {
+                    MotionEvent.ACTION_HOVER_ENTER -> background = hover
+                    MotionEvent.ACTION_HOVER_EXIT -> background = idle
+                }
+                false
+            }
+            setOnClickListener {
+                hardware.refreshCatalogAndLinuxAsync()
+                Toast.makeText(context, "Syncing EntropicLinux…", Toast.LENGTH_SHORT).show()
+                dismiss()
+            }
         })
         box.addView(header)
 
         if (distros.isEmpty()) {
             box.addView(TextView(context).apply {
-                text = "No deployed Linux distributions detected yet. Deploy a system inside EntropicLinux and it will appear here automatically."
-                textSize = 12f
-                setTextColor(safeColor(theme.textMuted))
-                setPadding(0, context.dp(12), 0, context.dp(10))
+                text = "No deployed Linux distributions detected yet."
+                textSize = context.ssp(11.5f, sf)
+                setTextColor(mutedCol)
+                setPadding(0, context.sdp(10, sf), 0, context.sdp(8, sf))
             })
         } else {
             val listCol = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
             distros.forEach { d ->
-                val row = LinearLayout(context).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    setPadding(context.dp(9), context.dp(8), context.dp(8), context.dp(8))
+                val isPaused = d.sessionPhase.equals("PAUSED", ignoreCase = true) ||
+                    d.sessionPhase.equals("SUSPENDED", ignoreCase = true)
+                val statusLabel = when {
+                    d.isRunning -> "LIVE"
+                    isPaused -> "PAUSED"
+                    d.isDeployed -> "STOPPED"
+                    else -> ""
+                }
+                val statusColor = when {
+                    d.isRunning -> greenCol
+                    isPaused -> amberCol
+                    else -> mutedCol
+                }
+
+                val card = LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(context.sdp(9, sf), context.sdp(7, sf), context.sdp(9, sf), context.sdp(7, sf))
                     val idleBg = GradientDrawable().apply {
-                        setColor(withAlpha(safeColor(theme.canvasBg), 175))
-                        cornerRadius = context.dpF(10f)
-                        setStroke(
-                            context.dp(1),
-                            if (d.isRunning) withAlpha(greenCol, 180) else withAlpha(safeColor(theme.border), 170)
-                        )
+                        setColor(withAlpha(safeColor(theme.canvasBg), 130))
+                        cornerRadius = context.sdpF(9f, sf)
+                        setStroke(1, if (d.isRunning) withAlpha(greenCol, 150) else withAlpha(safeColor(theme.border), 120))
                     }
                     val hoverBg = GradientDrawable().apply {
-                        setColor(withAlpha(accentCol, 34))
-                        cornerRadius = context.dpF(10f)
-                        setStroke(context.dp(1), accentCol)
+                        setColor(withAlpha(accentCol, 26))
+                        cornerRadius = context.sdpF(9f, sf)
+                        setStroke(1, withAlpha(accentCol, 150))
                     }
                     background = idleBg
                     setOnHoverListener { _, e ->
@@ -882,18 +914,22 @@ object DesktopPopovers {
                     }
                     layoutParams = LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply { topMargin = context.dp(7) }
+                    ).apply { topMargin = context.sdp(6, sf) }
                     setOnClickListener {
                         dismiss()
                         EntropicLinuxBridge.launchDistro(context, d.id)
                     }
                 }
 
-                row.addView(ImageView(context).apply {
+                val topRow = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                topRow.addView(ImageView(context).apply {
                     setImageDrawable(EntropicLinuxBridge.loadDistroIcon(context, d))
                     scaleType = ImageView.ScaleType.FIT_CENTER
-                    layoutParams = LinearLayout.LayoutParams(context.dp(30), context.dp(30)).apply {
-                        marginEnd = context.dp(10)
+                    layoutParams = LinearLayout.LayoutParams(context.sdp(26, sf), context.sdp(26, sf)).apply {
+                        marginEnd = context.sdp(9, sf)
                     }
                 })
 
@@ -907,101 +943,173 @@ object DesktopPopovers {
                 }
                 nameRow.addView(TextView(context).apply {
                     text = d.effectiveLabel
-                    textSize = 13f
+                    textSize = context.ssp(12f, sf)
                     typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
                     setTextColor(safeColor(theme.textPrimary))
                     maxLines = 1
                     ellipsize = TextUtils.TruncateAt.END
                 })
-                if (d.statusBadge.isNotBlank()) {
-                    val badgeCol = if (d.isRunning) greenCol else accentCol
+                if (statusLabel.isNotBlank()) {
                     nameRow.addView(TextView(context).apply {
-                        text = d.statusBadge
-                        textSize = 9.5f
+                        text = statusLabel
+                        textSize = context.ssp(8.5f, sf)
                         typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                        setTextColor(badgeCol)
-                        setPadding(context.dp(5), context.dp(1), context.dp(5), context.dp(1))
+                        setTextColor(statusColor)
+                        setPadding(context.sdp(5, sf), context.sdp(1, sf), context.sdp(5, sf), context.sdp(1, sf))
                         background = GradientDrawable().apply {
-                            setColor(withAlpha(badgeCol, 34))
-                            cornerRadius = context.dpF(5f)
+                            setColor(withAlpha(statusColor, 28))
+                            cornerRadius = context.sdpF(4f, sf)
                         }
                         layoutParams = LinearLayout.LayoutParams(
                             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-                        ).apply { marginStart = context.dp(6) }
+                        ).apply { marginStart = context.sdp(6, sf) }
                     })
                 }
                 infoCol.addView(nameRow)
+
                 val subParts = buildList {
+                    if (d.guiTier.isNotBlank()) add(d.guiTier.uppercase(Locale.getDefault()))
                     if (d.gpuBackend.isNotBlank()) add(d.gpuBackend)
                     if (d.deFlavor.isNotBlank()) add(d.deFlavor.uppercase(Locale.getDefault()))
-                    if (d.isRunning && d.rssMb > 0) add("${d.rssMb} MB")
+                    if (d.adapterScore >= 0) add("score ${d.adapterScore}%")
+                    if ((d.isRunning || isPaused) && d.rssMb > 0) add("${d.rssMb} MB")
+                    if ((d.isRunning || isPaused) && d.pidCount > 0) add("${d.pidCount} PIDs")
                 }
                 infoCol.addView(TextView(context).apply {
-                    text = if (subParts.isNotEmpty()) subParts.joinToString(" • ") else d.id
-                    textSize = 10.5f
-                    setTextColor(safeColor(theme.textMuted))
+                    text = if (subParts.isNotEmpty()) subParts.joinToString(" · ") else d.id
+                    textSize = context.ssp(9.5f, sf)
+                    setTextColor(mutedCol)
                     maxLines = 1
                     ellipsize = TextUtils.TruncateAt.END
                 })
-                row.addView(infoCol)
+                topRow.addView(infoCol)
+                card.addView(topRow)
 
+                // Compact inline actions row (Launch/Resume, Safe 2D, Suspend/Stop when live, Pin)
+                val actionsRow = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = context.sdp(5, sf) }
+                }
+
+                fun inlineAction(label: String, tint: Int, onTap: () -> Unit): TextView = TextView(context).apply {
+                    text = label
+                    textSize = context.ssp(10f, sf)
+                    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                    setTextColor(tint)
+                    isClickable = true
+                    setPadding(context.sdp(7, sf), context.sdp(3, sf), context.sdp(7, sf), context.sdp(3, sf))
+                    val idle = GradientDrawable().apply {
+                        setColor(withAlpha(tint, 20))
+                        cornerRadius = context.sdpF(5f, sf)
+                    }
+                    val hover = GradientDrawable().apply {
+                        setColor(withAlpha(tint, 44))
+                        cornerRadius = context.sdpF(5f, sf)
+                    }
+                    background = idle
+                    setOnHoverListener { _, e ->
+                        when (e.actionMasked) {
+                            MotionEvent.ACTION_HOVER_ENTER -> background = hover
+                            MotionEvent.ACTION_HOVER_EXIT -> background = idle
+                        }
+                        false
+                    }
+                    setOnClickListener { onTap() }
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { marginEnd = context.sdp(5, sf) }
+                }
+
+                actionsRow.addView(inlineAction(if (d.isRunning) "Open" else if (isPaused) "Resume" else "Launch", accentCol) {
+                    dismiss()
+                    EntropicLinuxBridge.launchDistro(context, d.id)
+                })
+                actionsRow.addView(inlineAction("Safe 2D", mutedCol) {
+                    dismiss()
+                    EntropicLinuxBridge.launchDistro(context, d.id, safe2d = true)
+                })
+                if (d.isRunning) {
+                    actionsRow.addView(inlineAction("Suspend", amberCol) {
+                        dismiss()
+                        EntropicLinuxBridge.sendDistroAction(context, d.id, EntropicLinuxBridge.UI_ACTION_SUSPEND)
+                    })
+                }
+                if (d.isRunning || isPaused) {
+                    actionsRow.addView(inlineAction("Stop", dangerCol) {
+                        dismiss()
+                        EntropicLinuxBridge.sendDistroAction(context, d.id, EntropicLinuxBridge.UI_ACTION_STOP)
+                    })
+                }
+                actionsRow.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
                 val pinned = store.layout.dockPackages.contains(d.launchKey) ||
                     (d.launchComponent.isNotBlank() && store.layout.dockPackages.contains("${EntropicLinuxBridge.PACKAGE_NAME}/${d.launchComponent}"))
-                row.addView(makeChipBtn(context, theme, if (pinned) "Pinned" else "Pin", accent = pinned) {
+                actionsRow.addView(inlineAction(if (pinned) "Pinned" else "Pin", if (pinned) accentCol else mutedCol) {
                     val added = store.toggleDockPin(d.launchKey)
                     Toast.makeText(
                         context,
-                        if (added) "${d.effectiveLabel} pinned to Dock" else "${d.effectiveLabel} removed from Dock",
+                        if (added) "${d.effectiveLabel} pinned to Dock" else "${d.effectiveLabel} unpinned",
                         Toast.LENGTH_SHORT
                     ).show()
                     dismiss()
-                }.apply {
-                    textSize = 11f
-                    setPadding(context.dp(8), context.dp(5), context.dp(8), context.dp(5))
-                    layoutParams = LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply { marginStart = context.dp(6) }
-                })
+                }.apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = 0 })
 
-                row.addView(makeChipBtn(context, theme, if (d.isRunning) "Open" else "Launch", accent = true) {
-                    dismiss()
-                    EntropicLinuxBridge.launchDistro(context, d.id)
-                }.apply {
-                    textSize = 11f
-                    setPadding(context.dp(9), context.dp(5), context.dp(9), context.dp(5))
-                    layoutParams = LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply { marginStart = context.dp(5) }
-                })
+                card.addView(actionsRow)
+                listCol.addView(card)
+            }
 
-                listCol.addView(row)
+            // Wrap content naturally (zero dead void); only cap height when many distros exist
+            val maxSafeH = (context.resources.displayMetrics.heightPixels * 0.56f).toInt().coerceAtMost(context.dp(340))
+            if (distros.size > 3) {
+                val scroller = ScrollView(context).apply {
+                    addView(listCol)
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, maxSafeH
+                    ).apply { topMargin = context.sdp(4, sf) }
+                }
+                box.addView(scroller)
+            } else {
+                box.addView(listCol, LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = context.sdp(2, sf) })
             }
-            val scroller = ScrollView(context).apply {
-                addView(listCol)
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    (context.resources.displayMetrics.heightPixels * 0.44f).toInt().coerceAtMost(context.dp(320))
-                ).apply { topMargin = context.dp(4) }
-            }
-            box.addView(scroller)
         }
 
-        val footer = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = context.dp(12) }
-        }
-        footer.addView(makeChipBtn(context, theme, "Open EntropicLinux Console", accent = true) {
-            dismiss()
-            EntropicLinuxBridge.openConsole(context)
-        }.apply {
-            gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        // Quiet hairline footer link instead of loud full-width cyan banner
+        box.addView(View(context).apply {
+            setBackgroundColor(withAlpha(safeColor(theme.border), 110))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1).apply {
+                topMargin = context.sdp(8, sf)
+                bottomMargin = context.sdp(4, sf)
+            }
         })
-        box.addView(footer)
+        box.addView(TextView(context).apply {
+            text = "Open EntropicLinux Console ↗"
+            textSize = context.ssp(11f, sf)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setTextColor(withAlpha(accentCol, 220))
+            gravity = Gravity.CENTER
+            isClickable = true
+            setPadding(context.sdp(8, sf), context.sdp(5, sf), context.sdp(8, sf), context.sdp(4, sf))
+            val idle = GradientDrawable().apply { setColor(Color.TRANSPARENT); cornerRadius = context.sdpF(6f, sf) }
+            val hover = GradientDrawable().apply { setColor(withAlpha(accentCol, 28)); cornerRadius = context.sdpF(6f, sf) }
+            background = idle
+            setOnHoverListener { _, e ->
+                when (e.actionMasked) {
+                    MotionEvent.ACTION_HOVER_ENTER -> background = hover
+                    MotionEvent.ACTION_HOVER_EXIT -> background = idle
+                }
+                false
+            }
+            setOnClickListener {
+                dismiss()
+                EntropicLinuxBridge.openConsole(context)
+            }
+        })
 
-        showAnchored(context, anchorRoot, anchorView, theme, widthDp = 360, content = box)
+        showAnchored(context, anchorRoot, anchorView, theme, widthDp = 350, content = box)
     }
 
     fun showPowerPopover(
@@ -1228,23 +1336,17 @@ object DesktopPopovers {
         val theme = store.theme
         val box = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
 
-        box.addView(TextView(context).apply {
-            text = "Session"
-            textSize = 14.5f
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            setTextColor(safeColor(theme.textPrimary))
-            setPadding(context.dp(4), 0, 0, context.dp(6))
-        })
-
         val rows = listOf(
-            "App Drawer" to { onOpenAllApps() },
             "Recents" to {
                 hardware.openRecents { DesktopDialogs.showAccessibilityPrompt(context, theme, hardware) }
             },
+            (if (store.runtime.touchEditMode) "Done Editing Layout" else "Edit Layout") to {
+                store.updateRuntime { it.copy(touchEditMode = !it.touchEditMode) }
+            },
             "Audio Setup" to { onOpenAudioWizard() },
             "Default Home" to { hardware.openHomeSettings() },
-            "Reload Apps & Linux Sync" to {
-                hardware.refreshAll()
+            "Reload Apps & Sync" to {
+                hardware.refreshCatalogAndLinuxAsync()
                 Toast.makeText(context, "Refreshing apps & telemetry…", Toast.LENGTH_SHORT).show()
             }
         )
@@ -1255,21 +1357,10 @@ object DesktopPopovers {
                 action()
             }, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { if (idx > 0) topMargin = context.dp(3) })
+            ).apply { if (idx > 0) topMargin = context.dp(1) })
         }
 
-        // Touch Edit toggle tucked inside Session for handheld A27 testing without cluttering Top Bar
-        box.addView(View(context).apply {
-            setBackgroundColor(withAlpha(safeColor(theme.border), 150))
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, context.dp(1)
-            ).apply { topMargin = context.dp(8); bottomMargin = context.dp(6) }
-        })
-        box.addView(EntropicSwitch(context, theme, "Touch Edit Mode", store.runtime.touchEditMode) { checked ->
-            store.updateRuntime { it.copy(touchEditMode = checked) }
-        })
-
-        showAnchored(context, anchorRoot, anchorView, theme, widthDp = 240, content = box)
+        showAnchored(context, anchorRoot, anchorView, theme, widthDp = 210, content = box)
     }
 
     private fun makePopoverRow(
@@ -1280,21 +1371,21 @@ object DesktopPopovers {
         onClick: () -> Unit
     ): TextView = TextView(context).apply {
         text = label
-        textSize = 13.5f
+        textSize = 12f
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         val danger = Color.parseColor("#FF5C6C")
         val accent = safeColor(theme.accent)
+        minimumHeight = context.dp(30)
+        gravity = Gravity.CENTER_VERTICAL
         setTextColor(if (destructive) danger else safeColor(theme.textPrimary))
-        setPadding(context.dp(12), context.dp(9), context.dp(12), context.dp(9))
+        setPadding(context.dp(10), context.dp(5), context.dp(10), context.dp(5))
         val idleBg = GradientDrawable().apply {
-            setColor(withAlpha(safeColor(theme.canvasBg), 140))
-            cornerRadius = context.dpF(9f)
-            setStroke(context.dp(1), withAlpha(safeColor(theme.border), 120))
+            setColor(Color.TRANSPARENT)
+            cornerRadius = context.dpF(7f)
         }
         val hoverBg = GradientDrawable().apply {
-            setColor(withAlpha(if (destructive) danger else accent, 42))
-            cornerRadius = context.dpF(9f)
-            setStroke(context.dp(1), if (destructive) danger else accent)
+            setColor(withAlpha(if (destructive) danger else accent, 32))
+            cornerRadius = context.dpF(7f)
         }
         background = idleBg
         setOnHoverListener { _, e ->

@@ -140,10 +140,11 @@ class TileCardView(
         val hasBinding = spec.packageName.isNotBlank()
         val hasCustomVector = spec.iconKey.isNotBlank()
 
+        val sf = scales.scaleFactor
         val rawIconDp = (if (isSubCell) scales.quadrantIconDp else scales.heroIconDp).toFloat()
-        val iconPx = context.dp((rawIconDp * densityScale.coerceIn(0.38f, 1.0f)).coerceAtLeast(18f).toInt())
+        val iconPx = context.sdp((rawIconDp * densityScale.coerceIn(0.45f, 1.0f)).coerceAtLeast(18f).toInt(), sf)
         val rawTextSp = (if (isSubCell) scales.quadrantTextSp else scales.heroTextSp).toFloat()
-        val textSizeSp = (rawTextSp * densityScale.coerceIn(0.55f, 1.0f)).coerceIn(9f, 44f)
+        val textSizeSp = context.ssp((rawTextSp * densityScale.coerceIn(0.62f, 1.0f)).coerceIn(9.5f, 44f), sf)
 
         val primaryFg = when {
             isTransparent && theme.canvasImageFile.isNotBlank() -> Color.parseColor("#F5F8FC")
@@ -181,13 +182,13 @@ class TileCardView(
                 }
                 content.addView(svgView)
             } else if (boundApp?.icon != null) {
-                val framePad = context.dp(if (densityScale < 0.65f) 2 else if (isSubCell) 4 else 8)
+                val framePad = context.sdp(if (densityScale < 0.65f) 2 else if (isSubCell) 3 else 6, sf)
                 val iconHolder = FrameLayout(context).apply {
                     setPadding(framePad, framePad, framePad, framePad)
                     background = GradientDrawable().apply {
-                        setColor(Color.argb(if (darkCard) 34 else 24, 255, 255, 255))
-                        cornerRadius = context.dpF(if (isSubCell) 10f else 18f)
-                        setStroke(context.dp(1), Color.argb(if (darkCard) 42 else 30, 255, 255, 255))
+                        setColor(Color.argb(if (darkCard) 20 else 16, 255, 255, 255))
+                        cornerRadius = context.sdpF(if (isSubCell) 8f else 12f, sf)
+                        setStroke(1, Color.argb(if (darkCard) 28 else 22, 255, 255, 255))
                     }
                     layoutParams = LinearLayout.LayoutParams(iconPx + framePad * 2, iconPx + framePad * 2)
                 }
@@ -282,20 +283,20 @@ class TileCardView(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
         ))
 
-        // Layer 3: Subtle Keyboard Shortcut Index (1-9)
-        if (slotBadge.isNotBlank() && densityScale >= 0.55f) {
+        // Layer 3: Corner Index Badge (shown ONLY while editing/reordering layout)
+        if (touchEditMode && slotBadge.isNotBlank() && densityScale >= 0.50f) {
             val badge = TextView(context).apply {
                 text = slotBadge
                 textSize = 9.5f
                 typeface = Typeface.MONOSPACE
-                setTextColor(withAlpha(primaryFg, 165))
-                setPadding(context.dp(6), context.dp(1), context.dp(6), context.dp(1))
+                setTextColor(withAlpha(primaryFg, 195))
+                setPadding(context.dp(5), context.dp(1), context.dp(5), context.dp(1))
                 background = GradientDrawable().apply {
-                    setColor(Color.argb(if (darkCard) 92 else 45, 0, 0, 0))
-                    cornerRadius = context.dpF(5f)
+                    setColor(Color.argb(if (darkCard) 128 else 65, 0, 0, 0))
+                    cornerRadius = context.dpF(4f)
                 }
             }
-            val inset = context.dp(if (isSubCell) 5 else 10)
+            val inset = context.dp(if (isSubCell) 5 else 9)
             addView(badge, FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP or Gravity.START
@@ -471,6 +472,7 @@ class FloatingDockView(
 ) : LinearLayout(context) {
 
     init {
+        val sf = dockConfig.scales.scaleFactor
         val isVertical = dockConfig.dockPosition != DockPosition.BOTTOM
         orientation = if (isVertical) VERTICAL else HORIZONTAL
         gravity = Gravity.CENTER
@@ -479,21 +481,21 @@ class FloatingDockView(
         clipToPadding = false
 
         val padBase = dockConfig.scales.dockPaddingDp
-        val padH = context.dp(if (isVertical) (padBase * 0.85f).toInt().coerceAtLeast(6) else padBase + 4)
-        val padV = context.dp(if (isVertical) padBase + 4 else (padBase * 0.85f).toInt().coerceAtLeast(6))
-        setPadding(padH, padV, padH, padV)
+        val padPx = context.sdp(padBase.coerceAtLeast(5), sf)
+        setPadding(padPx, padPx, padPx, padPx)
 
+        val dockCornerPx = context.sdpF(theme.dockCornerDp.coerceAtMost(18).toFloat(), sf)
         background = GradientDrawable().apply {
-            setColor(withAlpha(safeColor(theme.dockBg), theme.dockAlpha))
-            cornerRadius = context.dpF(theme.dockCornerDp.toFloat())
-            setStroke(context.dp(1), withAlpha(safeColor(theme.border), 215))
+            setColor(withAlpha(safeColor(theme.dockBg), (theme.dockAlpha * 0.88f).toInt().coerceIn(120, 235)))
+            cornerRadius = dockCornerPx
+            setStroke(1, withAlpha(safeColor(theme.border), 170))
         }
-        elevation = context.dpF(10f)
+        elevation = context.dpF(8f)
 
-        val iconPx = context.dp(dockConfig.scales.dockIconDp)
+        val iconPx = context.sdp(dockConfig.scales.dockIconDp, sf)
         val hoverFactor = dockConfig.scales.dockHoverScalePct / 100f
-        val gap = context.dp(10)
-        val inwardShiftPx = context.dpF(((hoverFactor - 1f) * 26f).coerceIn(0f, 12f))
+        val gap = context.sdp(6, sf)
+        val inwardShiftPx = context.sdpF(((hoverFactor - 1f) * 20f).coerceIn(0f, 8f), sf)
         val accentCol = safeColor(theme.accent)
 
         dockConfig.dockPackages.forEachIndexed { idx, pkg ->
@@ -517,8 +519,8 @@ class FloatingDockView(
                     setImageDrawable(app.icon)
                 } else {
                     background = GradientDrawable().apply {
-                        setColor(withAlpha(safeColor(theme.border), 140))
-                        cornerRadius = context.dpF(10f)
+                        setColor(withAlpha(safeColor(theme.border), 120))
+                        cornerRadius = context.sdpF(8f, sf)
                     }
                 }
                 scaleType = ImageView.ScaleType.FIT_CENTER
@@ -529,7 +531,7 @@ class FloatingDockView(
             ))
 
             val isLiveDistro = app?.isRunning == true
-            val dotSize = context.dp(if (isLiveDistro) 6 else 4)
+            val dotSize = context.sdp(if (isLiveDistro) 5 else 4, sf)
             val dotView = View(context).apply {
                 alpha = if (isLiveDistro) 1f else 0f
                 background = GradientDrawable().apply {
@@ -554,15 +556,15 @@ class FloatingDockView(
                         }
                         val ty = if (dockConfig.dockPosition == DockPosition.BOTTOM) -inwardShiftPx else 0f
                         v.animate().scaleX(hoverFactor).scaleY(hoverFactor)
-                            .translationX(tx).translationY(ty).setDuration(105L).start()
-                        dotView.animate().alpha(1f).setDuration(105L).start()
+                            .translationX(tx).translationY(ty).setDuration(95L).start()
+                        dotView.animate().alpha(1f).setDuration(95L).start()
                         if (dockConfig.dockShowLabelsOnHover) onHoverAppLabel(appName)
                     }
                     MotionEvent.ACTION_HOVER_EXIT -> {
                         v.animate().scaleX(1f).scaleY(1f)
-                            .translationX(0f).translationY(0f).setDuration(110L).start()
+                            .translationX(0f).translationY(0f).setDuration(105L).start()
                         if (!isLiveDistro) {
-                            dotView.animate().alpha(0f).setDuration(110L).start()
+                            dotView.animate().alpha(0f).setDuration(105L).start()
                         }
                         onHoverAppLabel(null)
                     }
@@ -588,16 +590,18 @@ class FloatingDockView(
             orientation = HORIZONTAL
             gravity = Gravity.CENTER
             isClickable = true
+            isFocusable = true
             isLongClickable = false
+            alpha = if (isDockEmpty) 0.9f else 0.45f
             val idleBg = GradientDrawable().apply {
-                setColor(withAlpha(safeColor(theme.surfaceBg), 175))
-                cornerRadius = context.dpF(12f)
-                setStroke(context.dp(1), safeColor(theme.border))
+                setColor(if (isDockEmpty) withAlpha(safeColor(theme.surfaceBg), 150) else Color.TRANSPARENT)
+                cornerRadius = context.sdpF(9f, sf)
+                if (isDockEmpty) setStroke(1, withAlpha(safeColor(theme.border), 150))
             }
             val hoverBg = GradientDrawable().apply {
-                setColor(withAlpha(accentCol, 36))
-                cornerRadius = context.dpF(12f)
-                setStroke(context.dp(1), accentCol)
+                setColor(withAlpha(accentCol, 32))
+                cornerRadius = context.sdpF(9f, sf)
+                setStroke(1, withAlpha(accentCol, 190))
             }
             background = idleBg
 
@@ -608,19 +612,19 @@ class FloatingDockView(
                     glyph.draw(canvas)
                 }
             }
-            val glyphPx = context.dp(18)
+            val glyphPx = context.sdp(15, sf)
             addView(plusIcon, LinearLayout.LayoutParams(glyphPx, glyphPx))
 
             if (isDockEmpty && !isVertical) {
-                setPadding(context.dp(14), 0, context.dp(14), 0)
+                setPadding(context.sdp(12, sf), 0, context.sdp(12, sf), 0)
                 addView(TextView(context).apply {
                     text = "Add Apps"
-                    textSize = 13f
+                    textSize = context.ssp(11.5f, sf)
                     typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                     setTextColor(safeColor(theme.textMuted))
                     layoutParams = LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply { marginStart = context.dp(6) }
+                    ).apply { marginStart = context.sdp(5, sf) }
                 })
             }
 
@@ -631,10 +635,16 @@ class FloatingDockView(
                 }
             }
 
-            setOnHoverListener { _, e ->
+            setOnHoverListener { v, e ->
                 when (e.actionMasked) {
-                    MotionEvent.ACTION_HOVER_ENTER -> background = hoverBg
-                    MotionEvent.ACTION_HOVER_EXIT -> background = idleBg
+                    MotionEvent.ACTION_HOVER_ENTER -> {
+                        v.background = hoverBg
+                        v.animate().alpha(1f).setDuration(90L).start()
+                    }
+                    MotionEvent.ACTION_HOVER_EXIT -> {
+                        v.background = idleBg
+                        v.animate().alpha(if (isDockEmpty) 0.9f else 0.45f).setDuration(110L).start()
+                    }
                 }
                 false
             }

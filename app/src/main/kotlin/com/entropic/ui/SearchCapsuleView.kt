@@ -251,7 +251,8 @@ class SearchCapsuleOverlay(
     private val onOpenSettingsSection: (String) -> Unit,
     private val onOpenAudioWizard: () -> Unit,
     private val onRequestIconPicker: () -> Unit,
-    private val onOpenAllApps: () -> Unit
+    private val onOpenAllApps: () -> Unit,
+    private val onOpenThemeStudio: () -> Unit = {}
 ) : FrameLayout(context) {
 
     private var topBarRect = Rect()
@@ -441,9 +442,14 @@ class SearchCapsuleOverlay(
         val theme = store.theme
         val rt = store.runtime
 
-        if (!layoutState.searchEnabled) {
+        if (layoutState.searchPlacement == SearchPlacement.HIDDEN) {
             visibility = GONE
             collapseAndClear()
+            return
+        }
+        val showFloatingIdle = layoutState.searchPlacement == SearchPlacement.FLOATING
+        if (!showFloatingIdle && !isResultsVisible && !isIconModeExpanded && !rt.capsuleMoveMode && searchInput?.hasFocus() != true) {
+            visibility = GONE
             return
         }
         visibility = VISIBLE
@@ -497,12 +503,14 @@ class SearchCapsuleOverlay(
     }
 
     fun focusAndOpen() {
-        if (!store.layout.searchEnabled || store.runtime.capsuleMoveMode) return
+        if (store.layout.searchPlacement == SearchPlacement.HIDDEN || store.runtime.capsuleMoveMode) return
+        visibility = VISIBLE
         if (store.layout.search.mode == SearchCapsuleMode.ICON_ONLY && !isIconModeExpanded) {
             isIconModeExpanded = true
             lastBuildSignature = ""
-            syncWithState(topBarRect, dockRect)
         }
+        isResultsVisible = true
+        syncWithState(topBarRect, dockRect)
         dismissScrim.visibility = VISIBLE
         searchInput?.let { et ->
             et.requestFocus()
@@ -579,13 +587,14 @@ class SearchCapsuleOverlay(
 
     private fun computeTargetCapsuleWidthPx(): Int {
         val cfg = store.layout.search
+        val sf = store.layout.scales.scaleFactor
         val showPill = cfg.mode == SearchCapsuleMode.PILL || isIconModeExpanded || store.runtime.capsuleMoveMode
-        return if (showPill) context.dp(cfg.widthDp) else context.dp(cfg.iconDp + 22)
+        return if (showPill) context.sdp(cfg.widthDp, sf) else context.sdp(cfg.iconDp + 18, sf)
     }
 
     private fun computeTargetCapsuleHeightPx(): Int {
-        val cfg = store.layout.search
-        return max(context.dp(cfg.iconDp + 20), context.dp(42))
+        val sf = store.layout.scales.scaleFactor
+        return max(context.sdp(32, sf), context.dp(30))
     }
 
     private fun rebuildCapsuleView(showPill: Boolean, expandLeft: Boolean) {
@@ -768,6 +777,14 @@ class SearchCapsuleOverlay(
         }
     }
 
+    fun getReservedBottomInsetPx(dockRect: Rect?): Int {
+        if (store.layout.searchPlacement != SearchPlacement.FLOATING || store.runtime.capsuleMoveMode) return 0
+        if (store.layout.search.pinnedAboveDockLeft) return 0
+        val capH = computeTargetCapsuleHeightPx()
+        val clearance = context.dp(12)
+        return capH + clearance * 2
+    }
+
     private fun positionCapsule() {
         if (width <= 0 || height <= 0) return
         val layoutState = store.layout
@@ -775,17 +792,30 @@ class SearchCapsuleOverlay(
         val safePx = context.dp(layoutState.scales.tvSafeMarginDp)
         val capW = computeTargetCapsuleWidthPx().coerceAtMost(max(120, width - safePx * 2))
         val capH = computeTargetCapsuleHeightPx()
+        val clearancePx = context.dp(12)
         val safeTop = max(safePx, topBarRect.bottom + context.dp(8))
         val maxLeft = max(safePx, width - safePx - capW)
-        val maxTop = max(safeTop, height - safePx - capH)
+        val safeBottomLimit = if (layoutState.dockEnabled && dockRect != null && !dockRect!!.isEmpty && layoutState.dockPosition == DockPosition.BOTTOM) {
+            min(height - safePx - capH, dockRect!!.top - clearancePx - capH)
+        } else {
+            height - safePx - capH
+        }
+        val maxTop = max(safeTop, safeBottomLimit)
 
-        val (left, top) = if (store.runtime.capsuleMoveMode) {
+        val isTopBarTriggered = layoutState.searchPlacement == SearchPlacement.TOP_BAR
+        val (left, top) = if (isTopBarTriggered) {
+            // Command palette mode triggered from Top Bar: centered cleanly right below Top Bar
+            ((width - capW) / 2).coerceIn(safePx, maxLeft) to safeTop
+        } else if (store.runtime.capsuleMoveMode) {
             moveLeft.coerceIn(safePx, maxLeft) to moveTop.coerceIn(safeTop, maxTop)
         } else if (cfg.pinnedAboveDockLeft) {
             SearchGeometrySolver.computeDockLeftAnchor(
                 width, height, capW, capH, safePx, topBarRect, dockRect,
-                layoutState.dockEnabled, layoutState.dockPosition, context.dp(10)
+                layoutState.dockEnabled, layoutState.dockPosition, clearancePx
             )
+        } else if (abs(cfg.xFrac - 0.50f) < 0.015f && abs(cfg.yFrac - 0.84f) < 0.03f) {
+            // Default centered workstation placement with strict >=12dp clearance above dock
+            ((width - capW) / 2).coerceIn(safePx, maxLeft) to maxTop
         } else {
             val usableW = max(1, width - capW)
             val usableH = max(1, height - capH)
@@ -979,11 +1009,11 @@ class SearchCapsuleOverlay(
             ContextAction("Search Settings", dividerAbove = true) { onOpenSettingsSection("search") },
             ContextAction("Reset Position") {
                 store.updateLayout { st ->
-                    st.copy(search = st.search.copy(pinnedAboveDockLeft = true, widthDp = 224))
+                    st.copy(search = st.search.copy(pinnedAboveDockLeft = false, xFrac = 0.50f, yFrac = 0.84f, widthDp = 260))
                 }
             },
             ContextAction("Hide Search Capsule", destructive = true, dividerAbove = true) {
-                store.updateLayout { it.copy(searchEnabled = false) }
+                store.updateLayout { it.copy(searchPlacement = SearchPlacement.HIDDEN, searchEnabled = false) }
             }
         )
         DesktopContextMenu.show(context, this, store.theme, rawX, rawY, actions)
@@ -992,21 +1022,19 @@ class SearchCapsuleOverlay(
     private fun runQuery(rawQuery: String) {
         val q = rawQuery.trim().lowercase(Locale.getDefault())
         val items = ArrayList<SearchResultItem>()
-
-        val settingsIndex = listOf(
-            Triple("grid", "Grid & Tiles", "grid 4x8 rows cols padding radius subgrid"),
-            Triple("search", "Search", "search pill icon width expand left position"),
-            Triple("tray", "Status Tray", "status tray clock wifi bluetooth power gear reorder"),
-            Triple("dock", "Dock", "dock bottom left right hover zoom opacity"),
-            Triple("theme", "Theme & System", "theme studio palette randomizer wallpaper audio json drop folder")
+        val linuxInstalled = store.runtime.entropicLinuxInstalled
+        val callbacks = SettingsCallbacks(
+            openSection = onOpenSettingsSection,
+            openThemeStudio = onOpenThemeStudio,
+            openAudioWizard = onOpenAudioWizard
         )
 
         val systemActions = buildList {
-            if (store.runtime.entropicLinuxInstalled) {
+            if (linuxInstalled) {
                 add(SearchResultItem(
                     "act_linux_console",
                     "EntropicLinux Console",
-                    "Linux Hypervisor • ${store.runtime.entropicDistros.size} deployed",
+                    "Linux • ${store.runtime.entropicDistros.size} deployed",
                     SearchResultKind.SYSTEM_ACTION,
                     0,
                     glyph = TrayGlyph.LINUX
@@ -1017,7 +1045,7 @@ class SearchCapsuleOverlay(
             add(SearchResultItem("act_bt", "Bluetooth & Peripherals", "System Action", SearchResultKind.SYSTEM_ACTION, 0, glyph = TrayGlyph.BLUETOOTH) { hardware.openBluetoothSettings() })
             add(SearchResultItem("act_audio_setup", "Audio Routing Setup Wizard", "System Action", SearchResultKind.SYSTEM_ACTION, 0, glyph = TrayGlyph.VOLUME) { onOpenAudioWizard() })
             add(SearchResultItem("act_audio_reset", "Reset Audio Route", "System Action", SearchResultKind.SYSTEM_ACTION, 0, glyph = TrayGlyph.RESET) { hardware.resetAudioRoute() })
-            add(SearchResultItem("act_all_apps", "App Drawer (Start / Ubuntu)", "System Action", SearchResultKind.SYSTEM_ACTION, 0, glyph = TrayGlyph.APP_GRID) { onOpenAllApps() })
+            add(SearchResultItem("act_all_apps", "App Drawer (Index / Grid)", "System Action", SearchResultKind.SYSTEM_ACTION, 0, glyph = TrayGlyph.APP_GRID) { onOpenAllApps() })
             add(SearchResultItem("act_home", "Default Home App", "System Action", SearchResultKind.SYSTEM_ACTION, 0, glyph = TrayGlyph.GEAR) { hardware.openHomeSettings() })
             add(SearchResultItem("act_sleep", "Sleep Display", "Power Action", SearchResultKind.SYSTEM_ACTION, 0, glyph = TrayGlyph.POWER) {
                 hardware.executePower(PowerAction.SLEEP) {
@@ -1057,13 +1085,14 @@ class SearchCapsuleOverlay(
                 }
             }
         } else {
+            // 1. Apps & Linux distros
             allApps.forEach { app ->
                 val meta = if (app.isEntropicDistro) "linux distro ${app.distroId} ${app.badgeText}" else app.packageName
                 val s = fuzzyScore(q, app.label, meta)
                 if (s > 0) {
                     val subtitle = when {
-                        app.isEntropicDistro && app.isRunning -> "EntropicLinux • LIVE"
-                        app.isEntropicDistro -> "EntropicLinux • ${app.distroId}"
+                        app.isEntropicDistro && app.isRunning -> "Linux • LIVE"
+                        app.isEntropicDistro -> "Linux • ${app.distroId}"
                         app.badgeText.isNotBlank() -> "App • ${app.badgeText}"
                         else -> "App • ${app.packageName}"
                     }
@@ -1072,12 +1101,30 @@ class SearchCapsuleOverlay(
                     })
                 }
             }
-            settingsIndex.forEach { (secId, title, keywords) ->
-                val s = fuzzyScore(q, title, keywords)
-                if (s > 0) items.add(SearchResultItem("set_$secId", title, "Setting", SearchResultKind.SETTING, s + 8, glyph = TrayGlyph.GEAR) {
-                    onOpenSettingsSection(secId)
-                })
+            // 2. Canonical SettingsRegistry (inline toggle or jump straight to section)
+            SettingsRegistry.search(q, linuxInstalled).forEachIndexed { idx, reg ->
+                val summary = reg.stateSummary(store, store.runtime)
+                val subtitle = if (reg.isToggle) "${reg.sectionTitle} • $summary (click to toggle)" else "${reg.sectionTitle} • $summary"
+                val baseScore = (92 - idx * 3).coerceAtLeast(45)
+                items.add(
+                    SearchResultItem(
+                        id = "set_${reg.id}",
+                        title = reg.title,
+                        subtitle = subtitle,
+                        kind = SearchResultKind.SETTING,
+                        score = baseScore,
+                        glyph = if (reg.requiresLinux) TrayGlyph.LINUX else TrayGlyph.GEAR
+                    ) {
+                        val action = reg.directAction
+                        if (action != null) {
+                            action(context, store, hardware, callbacks)
+                        } else {
+                            onOpenSettingsSection(reg.sectionId)
+                        }
+                    }
+                )
             }
+            // 3. System actions
             systemActions.forEach { act ->
                 val s = fuzzyScore(q, act.title, act.subtitle)
                 if (s > 0) items.add(act.copy(score = s + 6))
