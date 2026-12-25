@@ -155,6 +155,7 @@ class SettingsDrawerOverlay(
             append(ls.trayEnabled).append('|').append(ls.trayItems.joinToString(",") { "${it.id.name}:${it.enabled}" }).append('|')
             append(ls.dockPosition.name).append('|')
             append(ls.dockEnabled).append('|').append(ls.searchEnabled).append('|')
+            append(ls.appDrawerEnabled).append('|').append(ls.appDrawerStyle.name).append('|')
             append(ls.search.mode.name).append('|').append(ls.search.expandLeftOnRight).append('|')
             append(ls.audioMode.name).append('|')
             append(ls.activeProfile.name).append('|').append(ls.autoSwitchProfiles).append('|')
@@ -162,6 +163,7 @@ class SettingsDrawerOverlay(
             append(ls.dockShowLabelsOnHover).append('|').append(ls.dropFolderUri).append('|')
             append(rt.userAudioGranted).append('|').append(rt.audioFailSafeTriggered).append('|')
             append(rt.isProjecting).append('|').append(rt.accessibilityActive).append('|')
+            append(rt.entropicLinuxInstalled).append('|').append(rt.entropicDistroSignature).append('|')
             append(store.canUndo()).append('|')
             append(expandedSections.joinToString(",")).append('|')
             append(fineTuneSections.joinToString(","))
@@ -275,6 +277,25 @@ class SettingsDrawerOverlay(
         masterCard.addView(EntropicSwitch(context, theme, "Search", layoutState.searchEnabled) { checked ->
             store.updateLayout { it.copy(searchEnabled = checked) }
         })
+        masterCard.addView(EntropicSwitch(context, theme, "Corner App Drawer", layoutState.appDrawerEnabled) { checked ->
+            store.updateLayout { it.copy(appDrawerEnabled = checked) }
+        })
+        if (layoutState.appDrawerEnabled) {
+            masterCard.addView(makeChoiceRow(
+                theme,
+                listOf(
+                    "Start Menu" to (layoutState.appDrawerStyle == AppDrawerStyle.START_MENU),
+                    "Ubuntu Grid" to (layoutState.appDrawerStyle == AppDrawerStyle.UBUNTU_GRID)
+                )
+            ) { idx ->
+                val style = if (idx == 0) AppDrawerStyle.START_MENU else AppDrawerStyle.UBUNTU_GRID
+                store.updateLayout(recordUndo = false) { it.copy(appDrawerStyle = style) }
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = context.dp(6); bottomMargin = context.dp(2) }
+            })
+        }
         pinnedHeader.addView(masterCard)
 
         pinnedHeader.addView(View(context).apply {
@@ -446,6 +467,61 @@ class SettingsDrawerOverlay(
     private fun renderGridAndTilesSection(body: LinearLayout, theme: ThemeState, layoutState: LayoutState) {
         val scales = layoutState.scales
         val grid = layoutState.grid
+
+        body.addView(makeSubLabel("1-CLICK DESKTOP PRESETS", theme))
+        val wsPresetRow1 = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = context.dp(6) }
+        }
+        listOf(
+            "Workstation" to "workstation",
+            "TV Cast" to "tv_cast",
+            "Ubuntu Deck" to "ubuntu_deck"
+        ).forEachIndexed { idx, (label, id) ->
+            wsPresetRow1.addView(makeChipBtn(context, theme, label, accent = false) {
+                store.applyWorkspacePreset(id)
+                Toast.makeText(context, "Applied $label layout (Undo available)", Toast.LENGTH_SHORT).show()
+            }.apply {
+                gravity = Gravity.CENTER
+                textSize = 11.5f
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (idx > 0) marginStart = context.dp(6)
+                }
+            })
+        }
+        body.addView(wsPresetRow1)
+
+        val wsPresetRow2 = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = context.dp(6) }
+        }
+        listOf(
+            "Dense 3×6" to "dense",
+            "Clean Canvas" to "clean"
+        ).forEachIndexed { idx, (label, id) ->
+            wsPresetRow2.addView(makeChipBtn(context, theme, label, accent = false) {
+                store.applyWorkspacePreset(id)
+                Toast.makeText(context, "Applied $label layout (Undo available)", Toast.LENGTH_SHORT).show()
+            }.apply {
+                gravity = Gravity.CENTER
+                textSize = 11.5f
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (idx > 0) marginStart = context.dp(6)
+                }
+            })
+        }
+        body.addView(wsPresetRow2)
+
+        body.addView(TextView(context).apply {
+            text = "Tip: Right-click or long-press any tile, dock icon, or empty wallpaper to customize it directly."
+            textSize = 11f
+            setTextColor(safeColor(theme.textMuted))
+            setPadding(context.dp(2), context.dp(2), context.dp(2), context.dp(4))
+        })
 
         body.addView(makeSubLabel("DIMENSIONS (1×1 → 4×8)", theme))
         body.addView(makeScaleSlider(
@@ -874,6 +950,68 @@ class SettingsDrawerOverlay(
             }
         })
         body.addView(audioRow)
+
+        // EntropicLinux Coexistence Status Card
+        val rt = store.runtime
+        body.addView(makeSubLabel("ENTROPICLINUX COEXISTENCE", theme))
+        val linuxCard = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(context.dp(12), context.dp(10), context.dp(12), context.dp(10))
+            background = GradientDrawable().apply {
+                setColor(withAlpha(safeColor(theme.surfaceBg), 205))
+                cornerRadius = context.dpF(10f)
+                setStroke(
+                    context.dp(1),
+                    if (rt.entropicLinuxInstalled) withAlpha(Color.parseColor("#22C55E"), 160)
+                    else withAlpha(safeColor(theme.border), 170)
+                )
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = context.dp(8) }
+        }
+        linuxCard.addView(TextView(context).apply {
+            text = if (rt.entropicLinuxInstalled) {
+                val ver = if (rt.entropicLinuxVersion.isNotBlank()) "v${rt.entropicLinuxVersion}" else "Detected"
+                "EntropicLinux Connected ($ver)"
+            } else {
+                "Standalone Mode (EntropicLinux Not Installed)"
+            }
+            textSize = 12.5f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setTextColor(if (rt.entropicLinuxInstalled) Color.parseColor("#22C55E") else safeColor(theme.textPrimary))
+        })
+        linuxCard.addView(TextView(context).apply {
+            text = if (rt.entropicLinuxInstalled) {
+                "${rt.entropicDistros.size} deployed system(s) • ${rt.runningDistroCount} live • Distro aliases & provider synced automatically."
+            } else {
+                "EntropicUI runs 100% standalone. Install EntropicLinux alongside it to unlock the live Linux systems dropdown & direct distro launching."
+            }
+            textSize = 11f
+            setTextColor(safeColor(theme.textMuted))
+            setPadding(0, context.dp(3), 0, if (rt.entropicLinuxInstalled) context.dp(8) else 0)
+        })
+        if (rt.entropicLinuxInstalled) {
+            val lBtns = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+            lBtns.addView(makeChipBtn(context, theme, "Open Console", accent = true) {
+                close()
+                EntropicLinuxBridge.openConsole(context)
+            }.apply {
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            lBtns.addView(makeChipBtn(context, theme, "Sync Distros", accent = false) {
+                hardware.refreshCatalogAndLinuxAsync()
+                Toast.makeText(context, "Refreshing EntropicLinux systems…", Toast.LENGTH_SHORT).show()
+            }.apply {
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginStart = context.dp(8)
+                }
+            })
+            linuxCard.addView(lBtns)
+        }
+        body.addView(linuxCard)
 
         addFineTuneBlock("theme", theme, body) { sub ->
             sub.addView(makeScaleSlider(

@@ -11,9 +11,12 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
+import android.database.ContentObserver
 import android.hardware.display.DisplayManager
 import android.hardware.input.InputManager
+import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.MediaRoute2Info
@@ -28,6 +31,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
+import android.os.UserHandle
 import android.provider.DocumentsContract
 import android.provider.Settings
 import android.view.Display
@@ -113,10 +117,94 @@ class HardwareBridge(
     private val connectivityManager = appCtx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
     private val wifiManager = appCtx.getSystemService(Context.WIFI_SERVICE) as? WifiManager
     private val bluetoothManager = appCtx.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+    private val launcherApps = appCtx.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
     private val mediaRouter2: MediaRouter2? = runCatching { MediaRouter2.getInstance(appCtx) }.getOrNull()
 
     private var started = false
+    private var foregroundActive = false
+    private var pulseTickCount = 0
     private var dismissedDropName: String = ""
+    private var linuxObserverRegistered = false
+
+    private val catalogRefreshRunnable = Runnable { refreshCatalogAndLinuxAsync() }
+
+    private val foregroundPulseRunnable = object : Runnable {
+        override fun run() {
+            if (!foregroundActive || !started) return
+            pulseTickCount++
+            refreshWifi()
+            refreshBatterySticky()
+            refreshAudioState()
+            refreshLinuxBridgeAsync(forceCatalogRefresh = false)
+            if (pulseTickCount % 3 == 0) {
+                scanIncomingDropFolder()
+            }
+            mainHandler.postDelayed(this, LIVE_PULSE_MS)
+        }
+    }
+
+    private val launcherAppsCallback = object : LauncherApps.Callback() {
+        override fun onPackageRemoved(packageName: String?, user: UserHandle?) {
+            scheduleCatalogRefresh()
+        }
+
+        override fun onPackageAdded(packageName: String?, user: UserHandle?) {
+            scheduleCatalogRefresh()
+        }
+
+        override fun onPackageChanged(packageName: String?, user: UserHandle?) {
+            scheduleCatalogRefresh()
+        }
+
+        override fun onPackagesAvailable(packageNames: Array<out String>?, user: UserHandle?, replacing: Boolean) {
+            scheduleCatalogRefresh()
+        }
+
+        override fun onPackagesUnavailable(packageNames: Array<out String>?, user: UserHandle?, replacing: Boolean) {
+            scheduleCatalogRefresh()
+        }
+    }
+
+    private val packageReceiver = object : BroadcastReceiver() {
+        override fun onReceive(ctx: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_PACKAGE_ADDED,
+                Intent.ACTION_PACKAGE_REMOVED,
+                Intent.ACTION_PACKAGE_CHANGED,
+                Intent.ACTION_PACKAGE_REPLACED -> {
+                    scheduleCatalogRefresh()
+                }
+            }
+        }
+    }
+
+    private val audioDeviceCallback = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+            mainHandler.post {
+                refreshAudioState()
+                refreshBluetooth()
+            }
+        }
+
+        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+            mainHandler.post {
+                refreshAudioState()
+                refreshBluetooth()
+            }
+        }
+    }
+
+    private val volumeSettingsObserver = object : ContentObserver(mainHandler) {
+        override fun onChange(selfChange: Boolean) {
+            refreshAudioState()
+        }
+    }
+
+    private val linuxProviderObserver = object : ContentObserver(mainHandler) {
+        override fun onChange(selfChange: Boolean) {
+            refreshLinuxBridgeAsync(forceCatalogRefresh = true)
+        }
+    }
 
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(displayId: Int) {
@@ -183,15 +271,19 @@ class HardwareBridge(
                 AudioManager.ACTION_AUDIO_BECOMING_NOISY -> {
                     refreshAudioState()
                 }
+                Intent.ACTION_TIME_TICK,
+                Intent.ACTION_TIME_CHANGED,
+                Intent.ACTION_TIMEZONE_CHANGED -> {
+                    store.updateRuntime {
+                        it.copy(clockTickEpochMin = System.currentTimeMillis() / 60_000L)
+                    }
+                }
             }
         }
     }
 
     fun start() {
-        if (started) {
-            refreshAll()
-            return
-        }
+        if (started) return
         started = true
 
         EntropicAccessibilityService.onConnectionChanged = { active ->
@@ -203,6 +295,15 @@ class HardwareBridge(
         displayManager.registerDisplayListener(displayListener, mainHandler)
         inputManager.registerInputDeviceListener(inputListener, mainHandler)
         runCatching { connectivityManager.registerDefaultNetworkCallback(networkCallback) }
+        runCatching { launcherApps?.registerCallback(launcherAppsCallback, mainHandler) }
+        runCatching { audioManager.registerAudioDeviceCallback(audioDeviceCallback, mainHandler) }
+        runCatching {
+            appCtx.contentResolver.registerContentObserver(
+                Settings.System.CONTENT_URI,
+                true,
+                volumeSettingsObserver
+            )
+        }
 
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_BATTERY_CHANGED)
@@ -211,24 +312,64 @@ class HardwareBridge(
             addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
             addAction("android.media.VOLUME_CHANGED_ACTION")
             addAction(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+            addAction(Intent.ACTION_TIME_TICK)
+            addAction(Intent.ACTION_TIME_CHANGED)
+            addAction(Intent.ACTION_TIMEZONE_CHANGED)
         }
         registerSafeReceiver(systemReceiver, filter)
 
-        refreshAll()
+        val pkgFilter = IntentFilter().apply {
+            addAction(Intent.ACTION_PACKAGE_ADDED)
+            addAction(Intent.ACTION_PACKAGE_REMOVED)
+            addAction(Intent.ACTION_PACKAGE_CHANGED)
+            addAction(Intent.ACTION_PACKAGE_REPLACED)
+            addDataScheme("package")
+        }
+        registerSafeReceiver(packageReceiver, pkgFilter)
+
+        ensureLinuxProviderObserver()
+        refreshAll(isInitial = true)
+    }
+
+    fun onForegroundResume() {
+        if (!started) {
+            start()
+        } else {
+            refreshAll(isInitial = false)
+        }
+        foregroundActive = true
+        mainHandler.removeCallbacks(foregroundPulseRunnable)
+        mainHandler.postDelayed(foregroundPulseRunnable, LIVE_PULSE_MS)
+    }
+
+    fun onForegroundPause() {
+        foregroundActive = false
+        mainHandler.removeCallbacks(foregroundPulseRunnable)
     }
 
     fun stop() {
         if (!started) return
         started = false
+        foregroundActive = false
+        mainHandler.removeCallbacks(foregroundPulseRunnable)
+        mainHandler.removeCallbacks(catalogRefreshRunnable)
         EntropicAccessibilityService.onConnectionChanged = null
         runCatching { displayManager.unregisterDisplayListener(displayListener) }
         runCatching { inputManager.unregisterInputDeviceListener(inputListener) }
         runCatching { connectivityManager.unregisterNetworkCallback(networkCallback) }
+        runCatching { launcherApps?.unregisterCallback(launcherAppsCallback) }
+        runCatching { audioManager.unregisterAudioDeviceCallback(audioDeviceCallback) }
+        runCatching { appCtx.contentResolver.unregisterContentObserver(volumeSettingsObserver) }
+        if (linuxObserverRegistered) {
+            runCatching { appCtx.contentResolver.unregisterContentObserver(linuxProviderObserver) }
+            linuxObserverRegistered = false
+        }
         runCatching { appCtx.unregisterReceiver(systemReceiver) }
+        runCatching { appCtx.unregisterReceiver(packageReceiver) }
     }
 
-    fun refreshAll() {
-        refreshDisplays()
+    fun refreshAll(isInitial: Boolean = false) {
+        refreshDisplays(isInitial = isInitial)
         refreshPeripherals()
         refreshWifi()
         refreshBluetooth()
@@ -236,27 +377,103 @@ class HardwareBridge(
         refreshPrivileges()
         refreshAudioState()
         scanIncomingDropFolder()
+        refreshCatalogAndLinuxAsync()
+    }
+
+    fun scheduleCatalogRefresh() {
+        mainHandler.removeCallbacks(catalogRefreshRunnable)
+        mainHandler.postDelayed(catalogRefreshRunnable, 180L)
+    }
+
+    fun refreshCatalogAndLinuxAsync() {
+        ioPool.execute {
+            val snap = EntropicLinuxBridge.probeSnapshot(appCtx)
+            if (snap.installed) {
+                mainHandler.post { ensureLinuxProviderObserver() }
+            }
+            AppCatalog.invalidate()
+            AppCatalog.loadLaunchableApps(appCtx, forceReload = true)
+            mainHandler.post {
+                store.updateRuntime {
+                    it.copy(
+                        appCatalogVersion = it.appCatalogVersion + 1,
+                        entropicLinuxInstalled = snap.installed,
+                        entropicLinuxVersion = snap.versionName,
+                        entropicDistros = snap.deployedDistros,
+                        runningDistroCount = snap.runningDistros.size,
+                        entropicDistroSignature = snap.signature
+                    )
+                }
+            }
+        }
+    }
+
+    fun refreshLinuxBridgeAsync(forceCatalogRefresh: Boolean = false) {
+        ioPool.execute {
+            val prevSig = EntropicLinuxBridge.latestSnapshot.signature
+            val snap = EntropicLinuxBridge.probeSnapshot(appCtx)
+            val changed = snap.signature != prevSig
+            if (snap.installed) {
+                mainHandler.post { ensureLinuxProviderObserver() }
+            }
+            if (forceCatalogRefresh || changed) {
+                AppCatalog.invalidate()
+                AppCatalog.loadLaunchableApps(appCtx, forceReload = true)
+            }
+            if (forceCatalogRefresh || changed || store.runtime.entropicLinuxInstalled != snap.installed) {
+                mainHandler.post {
+                    store.updateRuntime {
+                        it.copy(
+                            appCatalogVersion = if (forceCatalogRefresh || changed) it.appCatalogVersion + 1 else it.appCatalogVersion,
+                            entropicLinuxInstalled = snap.installed,
+                            entropicLinuxVersion = snap.versionName,
+                            entropicDistros = snap.deployedDistros,
+                            runningDistroCount = snap.runningDistros.size,
+                            entropicDistroSignature = snap.signature
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun ensureLinuxProviderObserver() {
+        if (linuxObserverRegistered) return
+        if (!EntropicLinuxBridge.isInstalled(appCtx)) return
+        val ok = runCatching {
+            appCtx.contentResolver.registerContentObserver(
+                EntropicLinuxBridge.PROVIDER_DISTROS_URI,
+                true,
+                linuxProviderObserver
+            )
+            true
+        }.getOrDefault(false)
+        if (ok) linuxObserverRegistered = true
     }
 
     // ========================================================================
     // DISPLAY & MIRACAST TV-FIRST PROFILE HOOK
     // ========================================================================
 
-    private fun refreshDisplays(justAttached: Boolean = false, justDetached: Boolean = false) {
+    private fun refreshDisplays(
+        justAttached: Boolean = false,
+        justDetached: Boolean = false,
+        isInitial: Boolean = false
+    ) {
         val external = displayManager.displays.firstOrNull {
             it.displayId != Display.DEFAULT_DISPLAY && it.state != Display.STATE_OFF
         }
         val projecting = external != null
         val displayName = external?.name ?: ""
 
-        if (justAttached && projecting) {
+        if ((justAttached || isInitial) && projecting) {
             // TV-first invariant: yield audio cleanly to Miracast on link-up
-            clearAudioOverridesInternal()
+            if (justAttached) clearAudioOverridesInternal()
             store.updateRuntime {
                 it.copy(
                     isProjecting = true,
                     externalDisplayName = displayName,
-                    activeAudioSink = AudioSink.TV,
+                    activeAudioSink = if (justAttached) AudioSink.TV else it.activeAudioSink,
                     audioFailSafeTriggered = false
                 )
             }
@@ -868,5 +1085,9 @@ class HardwareBridge(
             @Suppress("DEPRECATION")
             appCtx.registerReceiver(receiver, filter)
         }
+    }
+
+    companion object {
+        private const val LIVE_PULSE_MS = 4_000L
     }
 }

@@ -53,10 +53,11 @@ class MainActivity : Activity() {
     private lateinit var dockHoverLabel: TextView
 
     private lateinit var searchOverlay: SearchCapsuleOverlay
+    private lateinit var appDrawerOverlay: AppDrawerOverlay
     private lateinit var targetHighlightOverlay: TargetHighlightOverlay
     private lateinit var settingsOverlay: SettingsDrawerOverlay
 
-    // Live view references for target highlighting & Search AABB collision solver
+    // Live view references for target highlighting, in-place telemetry & Search AABB collision solver
     private var clockAnchorView: View? = null
     private var settingsGearView: View? = null
     private var activeDockView: View? = null
@@ -64,9 +65,22 @@ class MainActivity : Activity() {
     private val heroTileViews = ArrayList<View>()
     private val subTileViews = ArrayList<View>()
 
+    // Live in-place telemetry handles (prevents topBar flicker & preserves hover on sensor ticks)
+    private var volumeGlyphRef: GlyphDrawable? = null
+    private var volumeBtnRef: View? = null
+    private var btGlyphRef: GlyphDrawable? = null
+    private var btBtnRef: View? = null
+    private var wifiGlyphRef: GlyphDrawable? = null
+    private var wifiBtnRef: View? = null
+    private var batteryGlyphRef: GlyphDrawable? = null
+    private var batteryIconRef: View? = null
+    private var batteryTextRef: TextView? = null
+
     private var lastCanvasSig = ""
     private var lastTopBarSig = ""
     private var lastWorkspaceSig = ""
+    private var lastShellW = -1
+    private var lastShellH = -1
 
     private var pendingImageTarget: PendingImageTarget? = null
     private var firstLaunchChecked = false
@@ -75,8 +89,15 @@ class MainActivity : Activity() {
     private val clockTick = object : Runnable {
         override fun run() {
             updateClockText()
-            mainHandler.postDelayed(this, 15_000L)
+            scheduleNextClockTick()
         }
+    }
+
+    private fun scheduleNextClockTick() {
+        mainHandler.removeCallbacks(clockTick)
+        val now = System.currentTimeMillis()
+        val delayMs = (60_000L - (now % 60_000L) + 120L).coerceIn(250L, 60_200L)
+        mainHandler.postDelayed(clockTick, delayMs)
     }
 
     private val storeListener: () -> Unit = {
@@ -97,8 +118,6 @@ class MainActivity : Activity() {
         hardware.start()
         renderDirtyLayers(forceAll = true)
 
-        mainHandler.post { AppCatalog.loadLaunchableApps(this) }
-
         if (!store.layout.firstLaunchDone && !firstLaunchChecked) {
             firstLaunchChecked = true
             mainHandler.postDelayed({
@@ -112,16 +131,16 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         applyImmersiveMode()
-        hardware.start()
-        hardware.refreshAll()
-        mainHandler.removeCallbacks(clockTick)
-        mainHandler.post(clockTick)
+        hardware.onForegroundResume()
+        updateClockText()
+        scheduleNextClockTick()
         syncGeometryOverlays()
     }
 
     override fun onPause() {
         super.onPause()
         mainHandler.removeCallbacks(clockTick)
+        hardware.onForegroundPause()
         DesktopContextMenu.dismiss()
         DesktopPopovers.dismiss()
         store.flushNow()
@@ -181,6 +200,10 @@ class MainActivity : Activity() {
         if (searchOverlay.handleEscape()) {
             return
         }
+        if (appDrawerOverlay.isOpen) {
+            appDrawerOverlay.close()
+            return
+        }
         if (settingsOverlay.isDrawerOpen) {
             settingsOverlay.close()
             return
@@ -196,13 +219,21 @@ class MainActivity : Activity() {
                 handleEscapeStack()
                 return true
             }
+            if (event.keyCode == KeyEvent.KEYCODE_ALL_APPS ||
+                (event.keyCode == KeyEvent.KEYCODE_SPACE && event.isAltPressed)
+            ) {
+                if (store.layout.appDrawerEnabled) {
+                    appDrawerOverlay.toggle()
+                    return true
+                }
+            }
             if (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP || event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
                 mainHandler.postDelayed({ hardware.refreshAudioState() }, 120L)
                 return super.dispatchKeyEvent(event)
             }
 
             val typingFocused = currentFocus is EditText
-            if (!typingFocused && !settingsOverlay.isDrawerOpen && !searchOverlay.isExpandedOrMoving()) {
+            if (!typingFocused && !settingsOverlay.isDrawerOpen && !searchOverlay.isExpandedOrMoving() && !appDrawerOverlay.isOpen) {
                 when {
                     event.keyCode == KeyEvent.KEYCODE_SPACE && store.layout.searchEnabled -> {
                         searchOverlay.focusAndOpen()
@@ -308,6 +339,15 @@ class MainActivity : Activity() {
             onOpenAllApps = { openAllAppsModal() }
         )
 
+        appDrawerOverlay = AppDrawerOverlay(
+            context = this,
+            store = store,
+            hardware = hardware,
+            onOpenSettings = { settingsOverlay.open() },
+            onOpenThemeStudio = { openThemeStudio() },
+            onOpenAudioWizard = { openAudioWizard(isFirstLaunch = false) }
+        )
+
         targetHighlightOverlay = TargetHighlightOverlay(this)
 
         settingsOverlay = SettingsDrawerOverlay(
@@ -339,6 +379,9 @@ class MainActivity : Activity() {
         rootFrame.addView(searchOverlay, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
         ))
+        rootFrame.addView(appDrawerOverlay, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ))
         rootFrame.addView(targetHighlightOverlay, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
         ))
@@ -346,8 +389,12 @@ class MainActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
         ))
 
-        shellContainer.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-            syncGeometryOverlays()
+        shellContainer.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+            if (v.width != lastShellW || v.height != lastShellH) {
+                lastShellW = v.width
+                lastShellH = v.height
+                syncGeometryOverlays()
+            }
         }
 
         setContentView(rootFrame)
@@ -377,6 +424,8 @@ class MainActivity : Activity() {
         if (forceAll || topBarSig != lastTopBarSig) {
             lastTopBarSig = topBarSig
             renderTopBar(theme, layoutState, rt)
+        } else {
+            updateTopBarTelemetryInPlace(theme, rt)
         }
 
         val workspaceSig = buildWorkspaceSignature(theme, layoutState, rt)
@@ -385,6 +434,7 @@ class MainActivity : Activity() {
             renderWorkspaceAndDock(theme, layoutState, rt)
         }
 
+        appDrawerOverlay.syncWithState()
         settingsOverlay.syncWithState()
         rootFrame.post { syncGeometryOverlays() }
     }
@@ -397,12 +447,47 @@ class MainActivity : Activity() {
         append(ls.scales.traySpacingDp).append('|').append(ls.scales.settingsGearDp).append('|')
         append(ls.use24HourClock).append('|').append(ls.showDateInClock).append('|').append(ls.audioMode.name).append('|')
         append(rt.isProjecting).append('|').append(rt.externalDisplayName).append('|')
-        append(rt.wifiConnected).append('|').append(rt.wifiLevel).append('|')
-        append(rt.bluetoothEnabled).append('|').append(rt.connectedBtDevices.size).append('|')
-        append(rt.batteryPct).append('|').append(rt.isCharging).append('|').append(rt.batteryTempC.toInt()).append('|')
-        append(rt.volumePct).append('|').append(rt.isMuted).append('|')
-        append(rt.userAudioGranted).append('|').append(rt.audioFailSafeTriggered).append('|')
-        append(rt.latestDropApkName).append('|').append(rt.touchEditMode)
+        append(rt.latestDropApkName).append('|').append(rt.touchEditMode).append('|')
+        append(rt.entropicLinuxInstalled).append('|').append(rt.entropicDistros.size).append('|').append(rt.runningDistroCount)
+    }
+
+    private fun updateTopBarTelemetryInPlace(theme: ThemeState, rt: RuntimeState) {
+        updateClockText()
+        val fgColor = safeColor(theme.textPrimary)
+
+        volumeGlyphRef?.let { g ->
+            val volLevel = when {
+                rt.isMuted || rt.volumePct <= 0 -> 0
+                rt.volumePct < 45 -> 1
+                else -> 3
+            }
+            g.glyphLevel = volLevel
+            g.muted = rt.isMuted
+            g.audioBadge = hardware.currentAudioBadge()
+            volumeBtnRef?.invalidate()
+        }
+        btGlyphRef?.let { g ->
+            g.active = rt.bluetoothEnabled
+            g.glyphLevel = rt.connectedBtDevices.size
+            btBtnRef?.invalidate()
+        }
+        wifiGlyphRef?.let { g ->
+            g.active = rt.wifiConnected
+            g.glyphLevel = rt.wifiLevel
+            wifiBtnRef?.invalidate()
+        }
+        batteryGlyphRef?.let { g ->
+            g.glyphLevel = rt.batteryPct
+            g.charging = rt.isCharging
+            batteryIconRef?.invalidate()
+        }
+        batteryTextRef?.let { tv ->
+            val tempPart = if (rt.batteryTempC >= 15f) {
+                String.format(Locale.getDefault(), " · %.1f°C", rt.batteryTempC)
+            } else ""
+            tv.text = "${rt.batteryPct}%$tempPart"
+            tv.setTextColor(if (rt.batteryTempC >= 41f) Color.parseColor("#FF7A45") else fgColor)
+        }
     }
 
     private fun buildWorkspaceSignature(th: ThemeState, ls: LayoutState, rt: RuntimeState): String = buildString {
@@ -416,7 +501,8 @@ class MainActivity : Activity() {
         append(ls.dockPackages.joinToString(",")).append('|').append(ls.dockShowLabelsOnHover).append('|')
         append(ls.scales.heroPaddingDp).append('|').append(ls.scales.tileInsetDp).append('|')
         append(ls.scales.splitGapDp).append('|').append(ls.scales.quadrantGapDp).append('|')
-        append(ls.scales.hashCode()).append('|').append(rt.touchEditMode)
+        append(ls.scales.hashCode()).append('|').append(rt.touchEditMode).append('|')
+        append(rt.appCatalogVersion).append('|').append(rt.entropicDistroSignature)
     }
 
     private fun renderCanvas(theme: ThemeState) {
@@ -457,6 +543,15 @@ class MainActivity : Activity() {
         trayIconViews.clear()
         clockAnchorView = null
         settingsGearView = null
+        volumeGlyphRef = null
+        volumeBtnRef = null
+        btGlyphRef = null
+        btBtnRef = null
+        wifiGlyphRef = null
+        wifiBtnRef = null
+        batteryGlyphRef = null
+        batteryIconRef = null
+        batteryTextRef = null
 
         val scales = layoutState.scales
         val gap = dp(scales.traySpacingDp)
@@ -531,6 +626,83 @@ class MainActivity : Activity() {
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { marginStart = gap })
 
+        // Coexistence Hook: Top-bar EntropicLinux quick systems dropdown (only when EntropicLinux is installed)
+        if (rt.entropicLinuxInstalled) {
+            val greenCol = Color.parseColor("#22C55E")
+            val hasRunning = rt.runningDistroCount > 0
+            val linuxPill = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                isClickable = true
+                isFocusable = true
+                setPadding(dp(10), dp(6), dp(11), dp(6))
+                val idleFill = if (hasRunning) withAlpha(greenCol, 34) else withAlpha(safeColor(theme.surfaceBg), 185)
+                val idleStroke = if (hasRunning) greenCol else withAlpha(safeColor(theme.border), 195)
+                val idleBg = GradientDrawable().apply {
+                    setColor(idleFill); cornerRadius = dpF(10f); setStroke(dp(1), idleStroke)
+                }
+                val hoverBg = GradientDrawable().apply {
+                    setColor(withAlpha(accentColor, 48)); cornerRadius = dpF(10f); setStroke(dp(1), accentColor)
+                }
+                background = idleBg
+                setOnHoverListener { _, e ->
+                    when (e.actionMasked) {
+                        MotionEvent.ACTION_HOVER_ENTER -> background = hoverBg
+                        MotionEvent.ACTION_HOVER_EXIT -> background = idleBg
+                    }
+                    false
+                }
+                setOnClickListener { anchor ->
+                    DesktopPopovers.showEntropicLinuxPopover(
+                        this@MainActivity, rootFrame, anchor, store, hardware
+                    )
+                }
+                attachDesktopContextMenu { x, y ->
+                    DesktopContextMenu.show(
+                        this@MainActivity, rootFrame, store.theme, x, y,
+                        listOf(
+                            ContextAction("Open EntropicLinux Console") { EntropicLinuxBridge.openConsole(this@MainActivity) },
+                            ContextAction("Sync Linux Systems") {
+                                hardware.refreshCatalogAndLinuxAsync()
+                                Toast.makeText(this@MainActivity, "Syncing EntropicLinux…", Toast.LENGTH_SHORT).show()
+                            }
+                        )
+                    )
+                }
+
+                val glyphPx = dp(scales.trayIconDp)
+                addView(object : View(this@MainActivity) {
+                    private val d = GlyphDrawable(
+                        TrayGlyph.LINUX,
+                        if (hasRunning) greenCol else fgColor,
+                        accentColor,
+                        active = hasRunning
+                    )
+                    override fun onDraw(canvas: Canvas) {
+                        d.bounds = Rect(0, 0, width, height); d.draw(canvas)
+                    }
+                }, LinearLayout.LayoutParams(glyphPx, glyphPx))
+
+                val pillLabel = when {
+                    hasRunning -> "Linux · ${rt.runningDistroCount} Live"
+                    rt.entropicDistros.isNotEmpty() -> "Linux (${rt.entropicDistros.size})"
+                    else -> "Linux"
+                }
+                addView(TextView(this@MainActivity).apply {
+                    text = pillLabel
+                    textSize = (scales.trayIconDp * 0.60f).coerceIn(11f, 16.5f)
+                    typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                    setTextColor(if (hasRunning) greenCol else fgColor)
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { marginStart = dp(7) }
+                })
+            }
+            topBar.addView(linuxPill, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginStart = gap })
+        }
+
         if (rt.touchEditMode) {
             topBar.addView(makeChipBtn(this, theme, "Touch Edit: ON", accent = true) {
                 store.updateRuntime { it.copy(touchEditMode = false) }
@@ -600,16 +772,19 @@ class MainActivity : Activity() {
                     rt.volumePct < 45 -> 1
                     else -> 3
                 }
+                val g = GlyphDrawable(
+                    glyph = TrayGlyph.VOLUME, color = fgColor, accentColor = accentColor,
+                    level = volLevel, muted = rt.isMuted,
+                    audioBadge = hardware.currentAudioBadge(),
+                    badgeCutoutColor = safeColor(theme.surfaceBg)
+                )
+                volumeGlyphRef = g
                 GlyphButtonView(
                     context = this, theme = theme,
-                    drawable = GlyphDrawable(
-                        glyph = TrayGlyph.VOLUME, color = fgColor, accentColor = accentColor,
-                        level = volLevel, muted = rt.isMuted,
-                        audioBadge = hardware.currentAudioBadge(),
-                        badgeCutoutColor = safeColor(theme.surfaceBg)
-                    ),
+                    drawable = g,
                     iconSizeDp = scales.trayIconDp, padDp = 7
                 ).apply {
+                    volumeBtnRef = this
                     contentDescription = "Audio & Volume"
                     setOnClickListener { anchor ->
                         DesktopPopovers.showVolumePopover(
@@ -633,29 +808,39 @@ class MainActivity : Activity() {
                     }
                 }
             }
-            TrayItemId.BLUETOOTH -> GlyphButtonView(
-                context = this, theme = theme,
-                drawable = GlyphDrawable(
+            TrayItemId.BLUETOOTH -> {
+                val g = GlyphDrawable(
                     glyph = TrayGlyph.BLUETOOTH, color = fgColor, accentColor = accentColor,
                     active = rt.bluetoothEnabled, level = rt.connectedBtDevices.size
-                ),
-                iconSizeDp = scales.trayIconDp, padDp = 7
-            ).apply {
-                contentDescription = "Bluetooth"
-                setOnClickListener { anchor ->
-                    DesktopPopovers.showBluetoothPopover(this@MainActivity, rootFrame, anchor, store, hardware)
+                )
+                btGlyphRef = g
+                GlyphButtonView(
+                    context = this, theme = theme,
+                    drawable = g,
+                    iconSizeDp = scales.trayIconDp, padDp = 7
+                ).apply {
+                    btBtnRef = this
+                    contentDescription = "Bluetooth"
+                    setOnClickListener { anchor ->
+                        DesktopPopovers.showBluetoothPopover(this@MainActivity, rootFrame, anchor, store, hardware)
+                    }
                 }
             }
-            TrayItemId.WIFI -> GlyphButtonView(
-                context = this, theme = theme,
-                drawable = GlyphDrawable(
+            TrayItemId.WIFI -> {
+                val g = GlyphDrawable(
                     glyph = TrayGlyph.WIFI, color = fgColor, accentColor = accentColor,
                     active = rt.wifiConnected, level = rt.wifiLevel
-                ),
-                iconSizeDp = scales.trayIconDp, padDp = 7
-            ).apply {
-                contentDescription = "Wi-Fi"
-                setOnClickListener { hardware.openInternetPanel() }
+                )
+                wifiGlyphRef = g
+                GlyphButtonView(
+                    context = this, theme = theme,
+                    drawable = g,
+                    iconSizeDp = scales.trayIconDp, padDp = 7
+                ).apply {
+                    wifiBtnRef = this
+                    contentDescription = "Wi-Fi"
+                    setOnClickListener { hardware.openInternetPanel() }
+                }
             }
             TrayItemId.BATTERY -> LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -668,16 +853,21 @@ class MainActivity : Activity() {
                     setStroke(dp(1), withAlpha(safeColor(theme.border), 190))
                 }
                 val batIconPx = dp(scales.trayIconDp)
-                addView(object : View(this@MainActivity) {
-                    private val d = GlyphDrawable(
-                        glyph = TrayGlyph.BATTERY, color = fgColor, accentColor = accentColor,
-                        level = rt.batteryPct, charging = rt.isCharging
-                    )
-                    override fun onDraw(canvas: Canvas) { d.bounds = Rect(0, 0, width, height); d.draw(canvas) }
-                }, LinearLayout.LayoutParams(batIconPx, batIconPx))
+                val g = GlyphDrawable(
+                    glyph = TrayGlyph.BATTERY, color = fgColor, accentColor = accentColor,
+                    level = rt.batteryPct, charging = rt.isCharging
+                )
+                batteryGlyphRef = g
+                val batIcon = object : View(this@MainActivity) {
+                    override fun onDraw(canvas: Canvas) { g.bounds = Rect(0, 0, width, height); g.draw(canvas) }
+                }
+                batteryIconRef = batIcon
+                addView(batIcon, LinearLayout.LayoutParams(batIconPx, batIconPx))
 
-                val tempPart = if (rt.batteryTempC >= 15f) " · ${rt.batteryTempC.toInt()}°C" else ""
-                addView(TextView(this@MainActivity).apply {
+                val tempPart = if (rt.batteryTempC >= 15f) {
+                    String.format(Locale.getDefault(), " · %.1f°C", rt.batteryTempC)
+                } else ""
+                val batTv = TextView(this@MainActivity).apply {
                     text = "${rt.batteryPct}%$tempPart"
                     textSize = (scales.trayIconDp * 0.56f).coerceIn(10.5f, 16f)
                     typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
@@ -685,7 +875,9 @@ class MainActivity : Activity() {
                     layoutParams = LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
                     ).apply { marginStart = dp(6) }
-                })
+                }
+                batteryTextRef = batTv
+                addView(batTv)
                 setOnClickListener {
                     val stateStr = if (rt.isCharging) "Charging" else "Battery"
                     val tStr = String.format(Locale.getDefault(), "%.1f°C", rt.batteryTempC)
@@ -1007,7 +1199,7 @@ class MainActivity : Activity() {
 
     private fun assignTileApp(r: Int, c: Int, sr: Int?, sc: Int?) {
         DesktopDialogs.showSingleAppPicker(this, store.theme, "Assign App") { app ->
-            updateTile(r, c, sr, sc) { it.copy(packageName = app.packageName, title = app.label) }
+            updateTile(r, c, sr, sc) { it.copy(packageName = app.launchKey, title = app.label) }
         }
     }
 
@@ -1026,9 +1218,18 @@ class MainActivity : Activity() {
         val cell = store.layout.grid.cellAt(r, c)
         val tile = if (sr == null || sc == null) cell.hero else cell.tileAt(sr, sc)
 
+        val boundApp = if (tile.packageName.isNotBlank()) AppCatalog.getApp(this, tile.packageName) else null
         val actions = buildList {
             if (tile.packageName.isNotBlank()) {
                 add(ContextAction("Launch") { AppCatalog.launch(this@MainActivity, tile.packageName) })
+                if (boundApp != null && boundApp.isEntropicDistro && boundApp.distroId.isNotBlank()) {
+                    add(ContextAction("Launch in Safe 2D") {
+                        EntropicLinuxBridge.launchDistro(this@MainActivity, boundApp.distroId, safe2d = true)
+                    })
+                    add(ContextAction("Manage in EntropicLinux") {
+                        EntropicLinuxBridge.openConsole(this@MainActivity, focusDistroId = boundApp.distroId)
+                    })
+                }
             }
             add(ContextAction("App") { assignTileApp(r, c, sr, sc) })
             add(ContextAction("Vector Icon (Iconify)") {
@@ -1096,10 +1297,14 @@ class MainActivity : Activity() {
     private fun showDesktopCanvasMenu(x: Float, y: Float) {
         val ls = store.layout
         val actions = listOf(
+            ContextAction("Open App Drawer") { appDrawerOverlay.open() },
             ContextAction("Theme Studio") { openThemeStudio() },
             ContextAction("Open Settings") { settingsOverlay.open() },
-            ContextAction("Grid → 1×2 (Default)") {
+            ContextAction("Grid → 1×2 (Default)", dividerAbove = true) {
                 store.updateLayout { st -> st.copy(grid = st.grid.copy(rows = 1, cols = 2)) }
+            },
+            ContextAction("Grid → 2×3 (Workstation)") {
+                store.applyWorkspacePreset("workstation")
             },
             ContextAction("Grid → 2×4") {
                 store.updateLayout { st -> st.copy(grid = st.grid.copy(rows = 2, cols = 4)) }
@@ -1116,6 +1321,9 @@ class MainActivity : Activity() {
             ContextAction(if (ls.searchEnabled) "Hide Search" else "Show Search") {
                 store.updateLayout { it.copy(searchEnabled = !it.searchEnabled) }
             },
+            ContextAction(if (ls.appDrawerEnabled) "Hide Corner App Drawer" else "Show Corner App Drawer") {
+                store.updateLayout { it.copy(appDrawerEnabled = !it.appDrawerEnabled) }
+            },
             ContextAction("Audio Setup Wizard", dividerAbove = true) { openAudioWizard(isFirstLaunch = false) }
         )
         DesktopContextMenu.show(this, rootFrame, store.theme, x, y, actions)
@@ -1129,8 +1337,17 @@ class MainActivity : Activity() {
 
     private fun showDockIconMenu(index: Int, pkg: String, x: Float, y: Float) {
         val vertical = store.layout.dockPosition != DockPosition.BOTTOM
+        val boundApp = AppCatalog.getApp(this, pkg)
         val actions = buildList {
             add(ContextAction("Launch") { AppCatalog.launch(this@MainActivity, pkg) })
+            if (boundApp != null && boundApp.isEntropicDistro && boundApp.distroId.isNotBlank()) {
+                add(ContextAction("Launch in Safe 2D") {
+                    EntropicLinuxBridge.launchDistro(this@MainActivity, boundApp.distroId, safe2d = true)
+                })
+                add(ContextAction("Manage in EntropicLinux") {
+                    EntropicLinuxBridge.openConsole(this@MainActivity, focusDistroId = boundApp.distroId)
+                })
+            }
             if (index > 0) {
                 add(ContextAction(if (vertical) "Move Up" else "Move Left") {
                     store.updateLayout { st ->
@@ -1186,8 +1403,12 @@ class MainActivity : Activity() {
     }
 
     private fun openAllAppsModal() {
-        DesktopDialogs.showSingleAppPicker(this, store.theme, "All Apps") { app ->
-            AppCatalog.launch(this, app.packageName)
+        if (store.layout.appDrawerEnabled) {
+            appDrawerOverlay.open()
+        } else {
+            DesktopDialogs.showSingleAppPicker(this, store.theme, "All Apps") { app ->
+                AppCatalog.launch(this, app.launchKey)
+            }
         }
     }
 

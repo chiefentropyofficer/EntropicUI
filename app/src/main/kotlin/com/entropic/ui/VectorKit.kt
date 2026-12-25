@@ -56,7 +56,9 @@ enum class TrayGlyph {
     UNLOCK,
     SHUFFLE,
     PALETTE,
-    DRAG_HANDLE
+    DRAG_HANDLE,
+    APP_GRID,
+    LINUX
 }
 
 enum class AudioBadgeState {
@@ -136,6 +138,8 @@ class GlyphDrawable(
             TrayGlyph.SHUFFLE -> drawShuffle(canvas, u)
             TrayGlyph.PALETTE -> drawPalette(canvas, u)
             TrayGlyph.DRAG_HANDLE -> drawDragHandle(canvas, u)
+            TrayGlyph.APP_GRID -> drawAppGrid(canvas, u)
+            TrayGlyph.LINUX -> drawLinuxTerminal(canvas, u)
         }
 
         canvas.restore()
@@ -477,6 +481,29 @@ class GlyphDrawable(
                 c.drawCircle(x, y, 1.45f * u, fillPaint)
             }
         }
+    }
+
+    private fun drawAppGrid(c: Canvas, u: Float) {
+        // Modern 3x3 Ubuntu / Start Menu rounded-dot app launcher glyph
+        val coords = floatArrayOf(5.8f * u, 12f * u, 18.2f * u)
+        val r = 1.85f * u
+        for (y in coords) {
+            for (x in coords) {
+                c.drawCircle(x, y, r, fillPaint)
+            }
+        }
+    }
+
+    private fun drawLinuxTerminal(c: Canvas, u: Float) {
+        // Clean desktop Linux console / hypervisor window emblem
+        workRect.set(3.2f * u, 4.4f * u, 20.8f * u, 19.6f * u)
+        c.drawRoundRect(workRect, 2.4f * u, 2.4f * u, strokePaint)
+        workPath.reset()
+        workPath.moveTo(7.2f * u, 9.2f * u)
+        workPath.lineTo(10.6f * u, 12.2f * u)
+        workPath.lineTo(7.2f * u, 15.2f * u)
+        c.drawPath(workPath, strokePaint)
+        c.drawLine(12.2f * u, 15.2f * u, 16.8f * u, 15.2f * u, strokePaint)
     }
 
     override fun setAlpha(alpha: Int) {

@@ -15,6 +15,7 @@ enum class AudioRoutingMode { WIRELESS_PROJECTION, USER_ROUTES }
 enum class AudioSink { TV, BT, PC }
 enum class ScaleProfileMode { PHONE, TV }
 enum class BackdropType { THEME_SURFACE, SOLID_COLOR, GRADIENT, IMAGE_FILE, TRANSPARENT }
+enum class AppDrawerStyle { START_MENU, UBUNTU_GRID }
 
 enum class TrayItemId(val displayName: String) {
     VOLUME("Volume & Audio"),
@@ -565,7 +566,9 @@ data class LayoutState(
     val activeProfile: ScaleProfileMode = ScaleProfileMode.PHONE,
     val phoneScales: ScaleConfig = ScaleConfig.defaultPhone(),
     val tvScales: ScaleConfig = ScaleConfig.defaultTv(),
-    val dropFolderUri: String = ""
+    val dropFolderUri: String = "",
+    val appDrawerEnabled: Boolean = true,
+    val appDrawerStyle: AppDrawerStyle = AppDrawerStyle.START_MENU
 ) {
     val scales: ScaleConfig
         get() = if (activeProfile == ScaleProfileMode.TV) tvScales else phoneScales
@@ -597,6 +600,8 @@ data class LayoutState(
         put("phoneScales", phoneScales.toJson())
         put("tvScales", tvScales.toJson())
         put("dropFolderUri", dropFolderUri)
+        put("appDrawerEnabled", appDrawerEnabled)
+        put("appDrawerStyle", appDrawerStyle.name)
     }
 
     companion object {
@@ -637,6 +642,9 @@ data class LayoutState(
                 ?: legacyScales ?: ScaleConfig.defaultPhone()
             val tScales = o.optJSONObject("tvScales")?.let { ScaleConfig.fromJson(it) }
                 ?: ScaleConfig.defaultTv()
+            val drawerStyle = runCatching {
+                AppDrawerStyle.valueOf(o.optString("appDrawerStyle", "START_MENU"))
+            }.getOrDefault(AppDrawerStyle.START_MENU)
 
             return LayoutState(
                 firstLaunchDone = o.optBoolean("firstLaunchDone", false),
@@ -656,7 +664,9 @@ data class LayoutState(
                 activeProfile = activeProf,
                 phoneScales = pScales,
                 tvScales = tScales,
-                dropFolderUri = o.optString("dropFolderUri", "")
+                dropFolderUri = o.optString("dropFolderUri", ""),
+                appDrawerEnabled = o.optBoolean("appDrawerEnabled", true),
+                appDrawerStyle = drawerStyle
             )
         }
     }
@@ -687,7 +697,14 @@ data class RuntimeState(
     val highlightTarget: HighlightTarget = HighlightTarget.NONE,
     val highlightBadgeText: String = "",
     val capsuleMoveMode: Boolean = false,
-    val touchEditMode: Boolean = false
+    val touchEditMode: Boolean = false,
+    val appCatalogVersion: Int = 0,
+    val entropicLinuxInstalled: Boolean = false,
+    val entropicLinuxVersion: String = "",
+    val entropicDistros: List<EntropicDistroEntry> = emptyList(),
+    val runningDistroCount: Int = 0,
+    val entropicDistroSignature: String = "",
+    val clockTickEpochMin: Long = 0L
 )
 
 class EntropicStore(context: Context) {
@@ -834,6 +851,108 @@ class EntropicStore(context: Context) {
 
     fun resetTrayItems() {
         updateLayout { it.copy(trayEnabled = true, trayItems = TrayItemConfig.defaults()) }
+    }
+
+    /**
+     * 1-click desktop workspace presets so customization takes one tap instead of tweaking 15 sliders.
+     * Always pushes an undo snapshot so users can experiment fearlessly.
+     */
+    fun applyWorkspacePreset(presetId: String) {
+        updateLayout(recordUndo = true) { st ->
+            when (presetId) {
+                "workstation" -> st.copy(
+                    grid = st.grid.copy(rows = 2, cols = 3),
+                    trayEnabled = true,
+                    dockEnabled = true,
+                    dockPosition = DockPosition.BOTTOM,
+                    searchEnabled = true,
+                    appDrawerEnabled = true,
+                    appDrawerStyle = AppDrawerStyle.START_MENU
+                ).withScales { it.copy(heroPaddingDp = 12, splitGapDp = 12, tileInsetDp = 10) }
+                "tv_cast" -> st.copy(
+                    grid = st.grid.copy(rows = 1, cols = 2),
+                    trayEnabled = true,
+                    dockEnabled = true,
+                    dockPosition = DockPosition.BOTTOM,
+                    searchEnabled = true,
+                    appDrawerEnabled = true,
+                    appDrawerStyle = AppDrawerStyle.UBUNTU_GRID
+                ).withScales { it.copy(tvSafeMarginDp = 24, heroPaddingDp = 16, splitGapDp = 16) }
+                "ubuntu_deck" -> st.copy(
+                    grid = st.grid.copy(rows = 2, cols = 4),
+                    trayEnabled = true,
+                    dockEnabled = true,
+                    dockPosition = DockPosition.LEFT,
+                    searchEnabled = true,
+                    appDrawerEnabled = true,
+                    appDrawerStyle = AppDrawerStyle.UBUNTU_GRID
+                ).withScales { it.copy(heroPaddingDp = 10, splitGapDp = 10, tileInsetDp = 8) }
+                "dense" -> st.copy(
+                    grid = st.grid.copy(rows = 3, cols = 6),
+                    trayEnabled = true,
+                    dockEnabled = true,
+                    dockPosition = DockPosition.BOTTOM,
+                    searchEnabled = true,
+                    appDrawerEnabled = true
+                ).withScales { it.copy(heroPaddingDp = 8, splitGapDp = 8, tileInsetDp = 6) }
+                "clean" -> st.copy(
+                    grid = st.grid.copy(rows = 1, cols = 1),
+                    trayEnabled = true,
+                    dockEnabled = true,
+                    dockPosition = DockPosition.BOTTOM,
+                    searchEnabled = false,
+                    appDrawerEnabled = true
+                ).withScales { it.copy(heroPaddingDp = 24, splitGapDp = 16) }
+                else -> st
+            }
+        }
+    }
+
+    /**
+     * Finds the first unbound slot in the active workspace grid and binds [launchKey].
+     * Returns true if a free slot was assigned, false if every tile is already occupied.
+     */
+    fun assignToFirstEmptySlot(launchKey: String, label: String): Boolean {
+        val g = layout.grid
+        for (r in 0 until g.rows) {
+            for (c in 0 until g.cols) {
+                val cell = g.cellAt(r, c)
+                if (!cell.isSubdivided) {
+                    if (cell.hero.packageName.isBlank()) {
+                        updateLayout(recordUndo = true) { st ->
+                            st.copy(grid = st.grid.updateTile(r, c, null, null) {
+                                it.copy(packageName = launchKey, title = label)
+                            })
+                        }
+                        return true
+                    }
+                } else {
+                    for (sr in 0 until cell.subRows) {
+                        for (sc in 0 until cell.subCols) {
+                            if (cell.tileAt(sr, sc).packageName.isBlank()) {
+                                updateLayout(recordUndo = true) { st ->
+                                    st.copy(grid = st.grid.updateTile(r, c, sr, sc) {
+                                        it.copy(packageName = launchKey, title = label)
+                                    })
+                                }
+                                return true
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return false
+    }
+
+    fun toggleDockPin(launchKey: String): Boolean {
+        val currentlyPinned = layout.dockPackages.contains(launchKey)
+        updateLayout(recordUndo = true) { st ->
+            val next = st.dockPackages.toMutableList()
+            if (currentlyPinned) next.remove(launchKey) else next.add(launchKey)
+            st.copy(dockPackages = next, dockEnabled = true)
+        }
+        return !currentlyPinned
     }
 
     fun resetSectionScales(section: String) {

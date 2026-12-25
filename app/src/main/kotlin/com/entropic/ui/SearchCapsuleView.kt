@@ -1001,42 +1001,76 @@ class SearchCapsuleOverlay(
             Triple("theme", "Theme & System", "theme studio palette randomizer wallpaper audio json drop folder")
         )
 
-        val systemActions = listOf(
-            SearchResultItem("act_cast", "Wireless Projection / Cast", "System Action", SearchResultKind.SYSTEM_ACTION, 0, glyph = TrayGlyph.CAST) { hardware.openCastSettings() },
-            SearchResultItem("act_wifi", "Wi-Fi & Internet Panel", "System Action", SearchResultKind.SYSTEM_ACTION, 0, glyph = TrayGlyph.WIFI) { hardware.openInternetPanel() },
-            SearchResultItem("act_bt", "Bluetooth & Peripherals", "System Action", SearchResultKind.SYSTEM_ACTION, 0, glyph = TrayGlyph.BLUETOOTH) { hardware.openBluetoothSettings() },
-            SearchResultItem("act_audio_setup", "Audio Routing Setup Wizard", "System Action", SearchResultKind.SYSTEM_ACTION, 0, glyph = TrayGlyph.VOLUME) { onOpenAudioWizard() },
-            SearchResultItem("act_audio_reset", "Reset Audio Route", "System Action", SearchResultKind.SYSTEM_ACTION, 0, glyph = TrayGlyph.RESET) { hardware.resetAudioRoute() },
-            SearchResultItem("act_all_apps", "All Apps", "System Action", SearchResultKind.SYSTEM_ACTION, 0, glyph = TrayGlyph.SESSION) { onOpenAllApps() },
-            SearchResultItem("act_home", "Default Home App", "System Action", SearchResultKind.SYSTEM_ACTION, 0, glyph = TrayGlyph.GEAR) { hardware.openHomeSettings() },
-            SearchResultItem("act_sleep", "Sleep Display", "Power Action", SearchResultKind.SYSTEM_ACTION, 0, glyph = TrayGlyph.POWER) {
+        val systemActions = buildList {
+            if (store.runtime.entropicLinuxInstalled) {
+                add(SearchResultItem(
+                    "act_linux_console",
+                    "EntropicLinux Console",
+                    "Linux Hypervisor • ${store.runtime.entropicDistros.size} deployed",
+                    SearchResultKind.SYSTEM_ACTION,
+                    0,
+                    glyph = TrayGlyph.LINUX
+                ) { EntropicLinuxBridge.openConsole(context) })
+            }
+            add(SearchResultItem("act_cast", "Wireless Projection / Cast", "System Action", SearchResultKind.SYSTEM_ACTION, 0, glyph = TrayGlyph.CAST) { hardware.openCastSettings() })
+            add(SearchResultItem("act_wifi", "Wi-Fi & Internet Panel", "System Action", SearchResultKind.SYSTEM_ACTION, 0, glyph = TrayGlyph.WIFI) { hardware.openInternetPanel() })
+            add(SearchResultItem("act_bt", "Bluetooth & Peripherals", "System Action", SearchResultKind.SYSTEM_ACTION, 0, glyph = TrayGlyph.BLUETOOTH) { hardware.openBluetoothSettings() })
+            add(SearchResultItem("act_audio_setup", "Audio Routing Setup Wizard", "System Action", SearchResultKind.SYSTEM_ACTION, 0, glyph = TrayGlyph.VOLUME) { onOpenAudioWizard() })
+            add(SearchResultItem("act_audio_reset", "Reset Audio Route", "System Action", SearchResultKind.SYSTEM_ACTION, 0, glyph = TrayGlyph.RESET) { hardware.resetAudioRoute() })
+            add(SearchResultItem("act_all_apps", "App Drawer (Start / Ubuntu)", "System Action", SearchResultKind.SYSTEM_ACTION, 0, glyph = TrayGlyph.APP_GRID) { onOpenAllApps() })
+            add(SearchResultItem("act_home", "Default Home App", "System Action", SearchResultKind.SYSTEM_ACTION, 0, glyph = TrayGlyph.GEAR) { hardware.openHomeSettings() })
+            add(SearchResultItem("act_sleep", "Sleep Display", "Power Action", SearchResultKind.SYSTEM_ACTION, 0, glyph = TrayGlyph.POWER) {
                 hardware.executePower(PowerAction.SLEEP) {
                     DesktopDialogs.showAccessibilityPrompt(context, store.theme, hardware)
                 }
-            }
-        )
+            })
+        }
+
+        val allApps = AppCatalog.loadLaunchableApps(context)
 
         if (q.isEmpty()) {
             items.addAll(systemActions.take(4))
             val dockSet = store.layout.dockPackages
-            AppCatalog.loadLaunchableApps(context).filter { dockSet.contains(it.packageName) }.take(4).forEach { app ->
-                items.add(SearchResultItem("app_${app.packageName}", app.label, "App • Dock", SearchResultKind.APP, 10, appIcon = app.icon) {
-                    AppCatalog.launch(context, app.packageName)
+            allApps.filter { dockSet.contains(it.launchKey) || dockSet.contains(it.packageName) }.take(4).forEach { app ->
+                val sub = if (app.isEntropicDistro) "Linux • Dock" else "App • Dock"
+                items.add(SearchResultItem("app_${app.launchKey}", app.label, sub, SearchResultKind.APP, 10, appIcon = app.icon) {
+                    AppCatalog.launch(context, app.launchKey)
                 })
             }
-            if (items.size < 6) {
-                AppCatalog.loadLaunchableApps(context).take(6 - items.size).forEach { app ->
-                    items.add(SearchResultItem("app_${app.packageName}", app.label, "App", SearchResultKind.APP, 5, appIcon = app.icon) {
-                        AppCatalog.launch(context, app.packageName)
-                    })
+            if (items.size < 8) {
+                allApps.filter { it.isEntropicDistro }.take(3).forEach { app ->
+                    if (items.none { it.id == "app_${app.launchKey}" }) {
+                        val tag = if (app.isRunning) "Linux • LIVE" else "Linux System"
+                        items.add(SearchResultItem("app_${app.launchKey}", app.label, tag, SearchResultKind.APP, 9, appIcon = app.icon) {
+                            AppCatalog.launch(context, app.launchKey)
+                        })
+                    }
+                }
+            }
+            if (items.size < 8) {
+                allApps.take(8 - items.size).forEach { app ->
+                    if (items.none { it.id == "app_${app.launchKey}" }) {
+                        items.add(SearchResultItem("app_${app.launchKey}", app.label, "App", SearchResultKind.APP, 5, appIcon = app.icon) {
+                            AppCatalog.launch(context, app.launchKey)
+                        })
+                    }
                 }
             }
         } else {
-            AppCatalog.loadLaunchableApps(context).forEach { app ->
-                val s = fuzzyScore(q, app.label, app.packageName)
-                if (s > 0) items.add(SearchResultItem("app_${app.packageName}", app.label, "App • ${app.packageName}", SearchResultKind.APP, s + 12, appIcon = app.icon) {
-                    AppCatalog.launch(context, app.packageName)
-                })
+            allApps.forEach { app ->
+                val meta = if (app.isEntropicDistro) "linux distro ${app.distroId} ${app.badgeText}" else app.packageName
+                val s = fuzzyScore(q, app.label, meta)
+                if (s > 0) {
+                    val subtitle = when {
+                        app.isEntropicDistro && app.isRunning -> "EntropicLinux • LIVE"
+                        app.isEntropicDistro -> "EntropicLinux • ${app.distroId}"
+                        app.badgeText.isNotBlank() -> "App • ${app.badgeText}"
+                        else -> "App • ${app.packageName}"
+                    }
+                    items.add(SearchResultItem("app_${app.launchKey}", app.label, subtitle, SearchResultKind.APP, s + 12, appIcon = app.icon) {
+                        AppCatalog.launch(context, app.launchKey)
+                    })
+                }
             }
             settingsIndex.forEach { (secId, title, keywords) ->
                 val s = fuzzyScore(q, title, keywords)

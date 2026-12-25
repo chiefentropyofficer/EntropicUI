@@ -40,6 +40,8 @@
         <package android:name="com.thedjchi.shizuku" />
         <package android:name="com.termux" />
         <package android:name="in.sunilpaulmathew.ashell" />
+        <package android:name="com.entropic.linux" />
+        <provider android:authorities="com.entropic.linux.provider" />
     </queries>
 
     <application

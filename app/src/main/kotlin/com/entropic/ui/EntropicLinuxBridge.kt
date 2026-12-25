@@ -1,0 +1,488 @@
+package com.entropic.ui
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.database.Cursor
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.ColorFilter
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.PixelFormat
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.Typeface
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
+import android.net.Uri
+import android.os.Build
+import android.widget.Toast
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.min
+
+/**
+ * Coexistence bridge between standalone EntropicUI and EntropicLinux (`com.entropic.linux`).
+ *
+ * Design invariant:
+ * - Zero hard coupling: when EntropicLinux is not installed, `isInstalled()` returns false in O(1)
+ *   and zero Linux UI chrome is rendered.
+ * - When installed together, EntropicUI discovers all deployed distros via `DistroContentProvider`,
+ *   reconciles them cleanly with enabled `<activity-alias>` launcher icons (zero duplicates),
+ *   observes live state updates, and provides 1-click desktop launch & control hooks.
+ */
+data class EntropicDistroEntry(
+    val id: String,
+    val displayName: String,
+    val tier: String = "",
+    val deFlavor: String = "",
+    val isDeployed: Boolean = false,
+    val runtimeEngine: String = "",
+    val gpuBackend: String = "",
+    val launchPackage: String = EntropicLinuxBridge.PACKAGE_NAME,
+    val launchComponent: String = "",
+    val summary: String = "",
+    // Forward-compatible EntropicLinux v1.0.0 live telemetry columns (default gracefully on older builds)
+    val isRunning: Boolean = false,
+    val sessionPhase: String = "",
+    val guiTier: String = "",
+    val displaySlot: Int = -1,
+    val adapterScore: Int = -1,
+    val customLabel: String = "",
+    val customIconUri: String = "",
+    val drawerPinned: Boolean = false,
+    val pidCount: Int = 0,
+    val rssMb: Int = 0
+) {
+    val effectiveLabel: String
+        get() = customLabel.ifBlank { displayName }
+
+    val launchKey: String
+        get() = "${EntropicLinuxBridge.DISTRO_KEY_PREFIX}$id"
+
+    val statusBadge: String
+        get() = when {
+            isRunning -> "LIVE"
+            guiTier.equals("fat", ignoreCase = true) -> "FAT"
+            guiTier.equals("thin", ignoreCase = true) -> "THIN"
+            isDeployed -> "READY"
+            else -> ""
+        }
+}
+
+data class EntropicLinuxSnapshot(
+    val installed: Boolean = false,
+    val versionName: String = "",
+    val distros: List<EntropicDistroEntry> = emptyList()
+) {
+    val deployedDistros: List<EntropicDistroEntry>
+        get() = distros.filter { it.isDeployed }
+
+    val runningDistros: List<EntropicDistroEntry>
+        get() = distros.filter { it.isRunning }
+
+    val signature: String
+        get() = buildString {
+            append(installed).append('|').append(versionName).append('|')
+            deployedDistros.forEach { d ->
+                append(d.id).append(':').append(d.isRunning).append(':')
+                    .append(d.guiTier).append(':').append(d.effectiveLabel)
+                    .append(':').append(d.customIconUri).append(';')
+            }
+        }
+}
+
+object EntropicLinuxBridge {
+
+    const val PACKAGE_NAME = "com.entropic.linux"
+    const val PROVIDER_AUTHORITY = "com.entropic.linux.provider"
+    val PROVIDER_DISTROS_URI: Uri = Uri.parse("content://$PROVIDER_AUTHORITY/distros")
+
+    const val TRAMPOLINE_CLASS = "com.entropic.linux.ui.trampoline.DistroLaunchTrampolineActivity"
+    const val EXTRA_DISTRO_ID = "com.entropic.linux.DISTRO_ID"
+    const val EXTRA_SAFE_GRAPHICS = "com.entropic.linux.SAFE_GRAPHICS"
+    const val EXTRA_UI_ACTION = "com.entropic.linux.UI_ACTION"
+    const val META_DISTRO_ID = "com.entropic.linux.DISTRO_ID"
+    const val DISTRO_KEY_PREFIX = "entropic-distro:"
+
+    const val UI_ACTION_LAUNCH = "LAUNCH"
+    const val UI_ACTION_SAFE_2D = "SAFE_2D"
+    const val UI_ACTION_SUSPEND = "SUSPEND"
+    const val UI_ACTION_STOP = "STOP"
+    const val UI_ACTION_OPEN_CONSOLE = "OPEN_CONSOLE"
+
+    private val knownAliasToDistroId = mapOf(
+        "com.entropic.linux.alias.DevuanExcaliburAlias" to "devuan_excalibur",
+        "com.entropic.linux.alias.DebianTrixieAlias" to "debian_trixie",
+        "com.entropic.linux.alias.UbuntuLtsAlias" to "ubuntu_lts",
+        "com.entropic.linux.alias.DebianTestingAlias" to "debian_testing",
+        "com.entropic.linux.alias.KaliArm64Alias" to "kali_arm64",
+        "com.entropic.linux.alias.UbuntuRollingAlias" to "ubuntu_rolling"
+    )
+
+    private val knownDistroIdToAlias = knownAliasToDistroId.entries.associate { (k, v) -> v to k }
+
+    @Volatile
+    var latestSnapshot: EntropicLinuxSnapshot = EntropicLinuxSnapshot()
+        private set
+
+    private val customIconCache = ConcurrentHashMap<String, Bitmap>()
+
+    fun isDistroLaunchKey(key: String): Boolean = key.startsWith(DISTRO_KEY_PREFIX)
+
+    fun extractDistroId(key: String): String =
+        if (key.startsWith(DISTRO_KEY_PREFIX)) key.removePrefix(DISTRO_KEY_PREFIX) else ""
+
+    fun isInstalled(context: Context): Boolean = getVersionName(context) != null
+
+    fun getVersionName(context: Context): String? = runCatching {
+        val pm = context.packageManager
+        val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.getPackageInfo(PACKAGE_NAME, PackageManager.PackageInfoFlags.of(0L))
+        } else {
+            @Suppress("DEPRECATION")
+            pm.getPackageInfo(PACKAGE_NAME, 0)
+        }
+        info.versionName ?: "installed"
+    }.getOrNull()
+
+    /**
+     * Resolves an EntropicLinux `<activity-alias>` class name to its canonical `distro_id`.
+     * Checks known alias map, live `DistroContentProvider` snapshot, and ActivityInfo meta-data.
+     */
+    fun resolveDistroIdForComponent(context: Context, packageName: String, activityName: String): String? {
+        if (packageName != PACKAGE_NAME || activityName.isBlank()) return null
+        val normalized = if (activityName.startsWith(".")) "$PACKAGE_NAME$activityName" else activityName
+        knownAliasToDistroId[normalized]?.let { return it }
+
+        latestSnapshot.distros.firstOrNull { d ->
+            d.launchComponent.isNotBlank() &&
+                (d.launchComponent == normalized || normalized.endsWith(d.launchComponent))
+        }?.let { return it.id }
+
+        // Read manifest <meta-data android:name="com.entropic.linux.DISTRO_ID" /> defensively
+        val metaId = runCatching {
+            val pm = context.packageManager
+            val cn = ComponentName(packageName, normalized)
+            val ai = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getActivityInfo(cn, PackageManager.ComponentInfoFlags.of(PackageManager.GET_META_DATA.toLong()))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getActivityInfo(cn, PackageManager.GET_META_DATA)
+            }
+            ai.metaData?.getString(META_DISTRO_ID)
+        }.getOrNull()
+        if (!metaId.isNullOrBlank()) return metaId
+
+        return null
+    }
+
+    /**
+     * Queries `content://com.entropic.linux.provider/distros` safely on a background thread.
+     * Supports both current EntropicLinux schema and extended v1.0.0 live telemetry columns.
+     */
+    fun probeSnapshot(context: Context): EntropicLinuxSnapshot {
+        val version = getVersionName(context)
+        if (version == null) {
+            val empty = EntropicLinuxSnapshot(installed = false)
+            latestSnapshot = empty
+            return empty
+        }
+
+        val entries = ArrayList<EntropicDistroEntry>()
+        runCatching {
+            context.contentResolver.query(PROVIDER_DISTROS_URI, null, null, null, null)?.use { c ->
+                val idxId = c.getColumnIndex("distro_id")
+                val idxName = c.getColumnIndex("display_name")
+                val idxTier = c.getColumnIndex("tier")
+                val idxDe = c.getColumnIndex("de_flavor")
+                val idxDeployed = c.getColumnIndex("is_deployed")
+                val idxEngine = c.getColumnIndex("runtime_engine")
+                val idxGpu = c.getColumnIndex("gpu_backend")
+                val idxPkg = c.getColumnIndex("launch_package")
+                val idxComp = c.getColumnIndex("launch_component")
+                val idxSummary = c.getColumnIndex("summary")
+                // Extended EntropicLinux v1.0.0 optional columns
+                val idxRunning = c.getColumnIndex("is_running")
+                val idxPhase = c.getColumnIndex("session_phase")
+                val idxGuiTier = c.getColumnIndex("gui_tier")
+                val idxSlot = c.getColumnIndex("display_slot")
+                val idxScore = c.getColumnIndex("adapter_score")
+                val idxCustomLabel = c.getColumnIndex("custom_label")
+                val idxCustomIcon = c.getColumnIndex("custom_icon_uri")
+                val idxDrawerPinned = c.getColumnIndex("drawer_pinned")
+                val idxPidCount = c.getColumnIndex("pid_count")
+                val idxRssMb = c.getColumnIndex("rss_mb")
+
+                while (c.moveToNext()) {
+                    val id = c.optStr(idxId)
+                    if (id.isBlank()) continue
+                    val rawComp = c.optStr(idxComp)
+                    val fullComp = when {
+                        rawComp.isBlank() -> knownDistroIdToAlias[id].orEmpty()
+                        rawComp.startsWith(".") -> "$PACKAGE_NAME$rawComp"
+                        else -> rawComp
+                    }
+                    val phase = c.optStr(idxPhase)
+                    val running = c.optBool(idxRunning) ||
+                        phase.equals("RUNNING", ignoreCase = true) ||
+                        phase.equals("LIVE", ignoreCase = true)
+
+                    entries.add(
+                        EntropicDistroEntry(
+                            id = id,
+                            displayName = c.optStr(idxName).ifBlank { id },
+                            tier = c.optStr(idxTier),
+                            deFlavor = c.optStr(idxDe),
+                            isDeployed = c.optBool(idxDeployed),
+                            runtimeEngine = c.optStr(idxEngine),
+                            gpuBackend = c.optStr(idxGpu),
+                            launchPackage = c.optStr(idxPkg).ifBlank { PACKAGE_NAME },
+                            launchComponent = fullComp,
+                            summary = c.optStr(idxSummary),
+                            isRunning = running,
+                            sessionPhase = phase,
+                            guiTier = c.optStr(idxGuiTier),
+                            displaySlot = c.optInt(idxSlot, -1),
+                            adapterScore = c.optInt(idxScore, -1),
+                            customLabel = c.optStr(idxCustomLabel),
+                            customIconUri = c.optStr(idxCustomIcon),
+                            drawerPinned = c.optBool(idxDrawerPinned),
+                            pidCount = c.optInt(idxPidCount, 0),
+                            rssMb = c.optInt(idxRssMb, 0)
+                        )
+                    )
+                }
+            }
+        }
+
+        val snap = EntropicLinuxSnapshot(
+            installed = true,
+            versionName = version,
+            distros = entries
+        )
+        latestSnapshot = snap
+        return snap
+    }
+
+    fun findDistro(distroId: String): EntropicDistroEntry? =
+        latestSnapshot.distros.firstOrNull { it.id == distroId }
+
+    fun loadDistroIcon(context: Context, distro: EntropicDistroEntry): Drawable {
+        // 1. Custom icon URI served by EntropicLinux v1.0.0 provider (if configured)
+        if (distro.customIconUri.isNotBlank()) {
+            customIconCache[distro.customIconUri]?.let { bmp ->
+                if (!bmp.isRecycled) return BitmapDrawable(context.resources, bmp)
+            }
+            val decoded = runCatching {
+                context.contentResolver.openInputStream(Uri.parse(distro.customIconUri))?.use { stream ->
+                    BitmapFactory.decodeStream(stream)
+                }
+            }.getOrNull()
+            if (decoded != null) {
+                customIconCache[distro.customIconUri] = decoded
+                return BitmapDrawable(context.resources, decoded)
+            }
+        }
+
+        // 2. Exact `<activity-alias>` launcher icon if this distro has one declared in EntropicLinux
+        val aliasClass = distro.launchComponent.ifBlank { knownDistroIdToAlias[distro.id].orEmpty() }
+        if (aliasClass.isNotBlank()) {
+            val aliasIcon = runCatching {
+                context.packageManager.getActivityIcon(ComponentName(PACKAGE_NAME, aliasClass))
+            }.getOrNull()
+            if (aliasIcon != null) return aliasIcon
+        }
+
+        // 3. Crisp custom monogram badge themed to the Linux distribution family
+        return DistroMonogramDrawable(distro.id, distro.effectiveLabel, distro.isRunning)
+    }
+
+    fun launchDistro(context: Context, distroId: String, safe2d: Boolean = false) {
+        if (distroId.isBlank()) {
+            openConsole(context)
+            return
+        }
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            component = ComponentName(PACKAGE_NAME, TRAMPOLINE_CLASS)
+            putExtra(EXTRA_DISTRO_ID, distroId)
+            putExtra(EXTRA_SAFE_GRAPHICS, safe2d)
+            putExtra(EXTRA_UI_ACTION, if (safe2d) UI_ACTION_SAFE_2D else UI_ACTION_LAUNCH)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        }
+        val started = runCatching {
+            context.startActivity(intent)
+            true
+        }.getOrDefault(false)
+        if (started) return
+
+        // Fallback: try launching via enabled activity-alias if trampoline direct call failed
+        val aliasClass = findDistro(distroId)?.launchComponent?.ifBlank { knownDistroIdToAlias[distroId].orEmpty() }
+            ?: knownDistroIdToAlias[distroId].orEmpty()
+        if (aliasClass.isNotBlank()) {
+            val aliasIntent = Intent(Intent.ACTION_MAIN).apply {
+                addCategory(Intent.CATEGORY_LAUNCHER)
+                component = ComponentName(PACKAGE_NAME, aliasClass)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (runCatching { context.startActivity(aliasIntent); true }.getOrDefault(false)) return
+        }
+
+        openConsole(context)
+    }
+
+    fun sendDistroAction(context: Context, distroId: String, action: String) {
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            component = ComponentName(PACKAGE_NAME, TRAMPOLINE_CLASS)
+            putExtra(EXTRA_DISTRO_ID, distroId)
+            putExtra(EXTRA_UI_ACTION, action)
+            if (action == UI_ACTION_SAFE_2D) {
+                putExtra(EXTRA_SAFE_GRAPHICS, true)
+            }
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        }
+        runCatching { context.startActivity(intent) }.onFailure {
+            openConsole(context)
+        }
+    }
+
+    fun openConsole(context: Context, focusDistroId: String? = null) {
+        val launchIntent = context.packageManager.getLaunchIntentForPackage(PACKAGE_NAME)
+        if (launchIntent != null) {
+            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (!focusDistroId.isNullOrBlank()) {
+                launchIntent.putExtra(EXTRA_DISTRO_ID, focusDistroId)
+                launchIntent.putExtra(EXTRA_UI_ACTION, UI_ACTION_OPEN_CONSOLE)
+            }
+            runCatching { context.startActivity(launchIntent) }.onFailure {
+                Toast.makeText(context, "Unable to open EntropicLinux", Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            Toast.makeText(context, "EntropicLinux is not installed", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun clearIconCache() {
+        customIconCache.clear()
+    }
+
+    private fun Cursor.optStr(idx: Int): String =
+        if (idx >= 0 && !isNull(idx)) runCatching { getString(idx) }.getOrNull().orEmpty() else ""
+
+    private fun Cursor.optInt(idx: Int, fallback: Int): Int =
+        if (idx >= 0 && !isNull(idx)) runCatching { getInt(idx) }.getOrDefault(fallback) else fallback
+
+    private fun Cursor.optBool(idx: Int): Boolean =
+        if (idx >= 0 && !isNull(idx)) runCatching { getInt(idx) != 0 }.getOrDefault(false) else false
+}
+
+/**
+ * Vector monogram fallback drawable for EntropicLinux distributions that do not declare a static
+ * Android `<activity-alias>` icon resource. Renders cleanly at any tile/dock/drawer size.
+ */
+class DistroMonogramDrawable(
+    distroId: String,
+    label: String,
+    private val isRunning: Boolean = false
+) : Drawable() {
+
+    private val palette: Pair<Int, Int> = pickPalette(distroId, label)
+    private val monogram: String = buildMonogram(distroId, label)
+
+    private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+    }
+    private val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val rect = RectF()
+
+    override fun draw(canvas: Canvas) {
+        val b = bounds
+        if (b.width() <= 0 || b.height() <= 0) return
+        val size = min(b.width(), b.height()).toFloat()
+        val ox = b.left + (b.width() - size) * 0.5f
+        val oy = b.top + (b.height() - size) * 0.5f
+        val pad = size * 0.05f
+        rect.set(ox + pad, oy + pad, ox + size - pad, oy + size - pad)
+
+        bgPaint.shader = LinearGradient(
+            rect.left, rect.top, rect.right, rect.bottom,
+            palette.first, palette.second, Shader.TileMode.CLAMP
+        )
+        val corner = size * 0.24f
+        canvas.drawRoundRect(rect, corner, corner, bgPaint)
+        bgPaint.shader = null
+
+        ringPaint.color = Color.argb(85, 255, 255, 255)
+        ringPaint.strokeWidth = (size * 0.035f).coerceAtLeast(1.5f)
+        canvas.drawRoundRect(rect, corner, corner, ringPaint)
+
+        textPaint.textSize = size * 0.38f
+        val fm = textPaint.fontMetrics
+        val baseline = rect.centerY() - (fm.ascent + fm.descent) * 0.5f
+        canvas.drawText(monogram, rect.centerX(), baseline, textPaint)
+
+        if (isRunning) {
+            val dotR = size * 0.12f
+            val dx = rect.right - dotR * 1.1f
+            val dy = rect.bottom - dotR * 1.1f
+            badgePaint.color = Color.parseColor("#0B1117")
+            canvas.drawCircle(dx, dy, dotR * 1.32f, badgePaint)
+            badgePaint.color = Color.parseColor("#22C55E")
+            canvas.drawCircle(dx, dy, dotR, badgePaint)
+        }
+    }
+
+    override fun setAlpha(alpha: Int) {
+        bgPaint.alpha = alpha
+        ringPaint.alpha = alpha
+        textPaint.alpha = alpha
+    }
+
+    override fun setColorFilter(colorFilter: ColorFilter?) {
+        bgPaint.colorFilter = colorFilter
+        textPaint.colorFilter = colorFilter
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+
+    companion object {
+        private fun buildMonogram(id: String, label: String): String {
+            val clean = label.trim()
+            val words = clean.split(Regex("[\\s_-]+")).filter { it.isNotBlank() }
+            return when {
+                words.size >= 2 -> "${words[0].first()}${words[1].first()}".uppercase(Locale.getDefault())
+                clean.length >= 2 -> clean.take(2).uppercase(Locale.getDefault())
+                id.length >= 2 -> id.take(2).uppercase(Locale.getDefault())
+                else -> "LX"
+            }
+        }
+
+        private fun pickPalette(id: String, label: String): Pair<Int, Int> {
+            val key = "${id}_${label}".lowercase(Locale.getDefault())
+            return when {
+                key.contains("ubuntu") -> Color.parseColor("#E95420") to Color.parseColor("#77216F")
+                key.contains("devuan") -> Color.parseColor("#3B5B8A") to Color.parseColor("#1B2D48")
+                key.contains("debian") -> Color.parseColor("#D70A53") to Color.parseColor("#7B1037")
+                key.contains("kali") -> Color.parseColor("#268BEE") to Color.parseColor("#103B6B")
+                key.contains("arch") -> Color.parseColor("#1793D1") to Color.parseColor("#0C4C70")
+                key.contains("fedora") -> Color.parseColor("#3C6EB4") to Color.parseColor("#1F3B68")
+                key.contains("alpine") -> Color.parseColor("#0D597F") to Color.parseColor("#08334A")
+                key.contains("mint") -> Color.parseColor("#69B53E") to Color.parseColor("#2E641A")
+                key.contains("suse") -> Color.parseColor("#73BA25") to Color.parseColor("#2C5E12")
+                key.contains("void") -> Color.parseColor("#478061") to Color.parseColor("#1E3E2D")
+                key.contains("gentoo") -> Color.parseColor("#7A5FA8") to Color.parseColor("#3D2E5C")
+                key.contains("manjaro") -> Color.parseColor("#35BF5C") to Color.parseColor("#186230")
+                else -> Color.parseColor("#00B4D8") to Color.parseColor("#0D4B66")
+            }
+        }
+    }
+}

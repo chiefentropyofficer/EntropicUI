@@ -302,6 +302,48 @@ class TileCardView(
             ).apply { setMargins(inset, inset, 0, 0) })
         }
 
+        // Layer 3b: Live EntropicLinux status pill or Touch Edit badge in top-right
+        val linuxApp = boundApp?.takeIf { it.isEntropicDistro && densityScale >= 0.45f }
+        if (touchEditMode) {
+            val editChip = TextView(context).apply {
+                text = "EDIT"
+                textSize = 8.5f
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                setTextColor(safeColor(theme.accent))
+                setPadding(context.dp(5), context.dp(1), context.dp(5), context.dp(1))
+                background = GradientDrawable().apply {
+                    setColor(withAlpha(safeColor(theme.canvasBg), 220))
+                    cornerRadius = context.dpF(5f)
+                    setStroke(context.dp(1), safeColor(theme.accent))
+                }
+            }
+            val inset = context.dp(if (isSubCell) 5 else 10)
+            addView(editChip, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.END
+            ).apply { setMargins(0, inset, inset, 0) })
+        } else if (linuxApp != null) {
+            val live = linuxApp.isRunning
+            val badgeCol = if (live) Color.parseColor("#22C55E") else safeColor(theme.accent)
+            val linuxChip = TextView(context).apply {
+                text = if (live) "LIVE" else "LINUX"
+                textSize = 8.5f
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                setTextColor(badgeCol)
+                setPadding(context.dp(5), context.dp(1), context.dp(5), context.dp(1))
+                background = GradientDrawable().apply {
+                    setColor(withAlpha(safeColor(theme.canvasBg), 215))
+                    cornerRadius = context.dpF(5f)
+                    setStroke(context.dp(1), withAlpha(badgeCol, 175))
+                }
+            }
+            val inset = context.dp(if (isSubCell) 5 else 10)
+            addView(linuxChip, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.END
+            ).apply { setMargins(0, inset, inset, 0) })
+        }
+
         // Layer 4: Top Border & Accent Hover Glow Overlay
         borderOverlay.isClickable = false
         borderOverlay.isFocusable = false
@@ -486,12 +528,13 @@ class FloatingDockView(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
             ))
 
-            val dotSize = context.dp(4)
+            val isLiveDistro = app?.isRunning == true
+            val dotSize = context.dp(if (isLiveDistro) 6 else 4)
             val dotView = View(context).apply {
-                alpha = 0f
+                alpha = if (isLiveDistro) 1f else 0f
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
-                    setColor(accentCol)
+                    setColor(if (isLiveDistro) Color.parseColor("#22C55E") else accentCol)
                 }
             }
             val dotGravity = when (dockConfig.dockPosition) {
@@ -518,7 +561,9 @@ class FloatingDockView(
                     MotionEvent.ACTION_HOVER_EXIT -> {
                         v.animate().scaleX(1f).scaleY(1f)
                             .translationX(0f).translationY(0f).setDuration(110L).start()
-                        dotView.animate().alpha(0f).setDuration(110L).start()
+                        if (!isLiveDistro) {
+                            dotView.animate().alpha(0f).setDuration(110L).start()
+                        }
                         onHoverAppLabel(null)
                     }
                 }

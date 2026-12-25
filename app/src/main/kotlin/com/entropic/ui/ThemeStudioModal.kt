@@ -418,13 +418,17 @@ object ThemeStudioModal {
         var darkMode = !isLightColor(safeColor(draft.canvasBg))
         val lockedKeys = HashSet<String>()
 
+        val originalTheme = store.theme
+        var livePreviewDesktop = true
+        var appliedAndKept = false
+
         val chromeTheme = store.theme
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             val pad = context.dp(16)
             setPadding(pad, pad, pad, pad)
             background = GradientDrawable().apply {
-                setColor(withAlpha(safeColor(chromeTheme.surfaceBg), 250))
+                setColor(withAlpha(safeColor(chromeTheme.surfaceBg), 238))
                 cornerRadius = context.dpF(18f)
                 setStroke(context.dp(1), safeColor(chromeTheme.border))
             }
@@ -453,12 +457,40 @@ object ThemeStudioModal {
         titleCol.addView(draftNameTv)
         header.addView(titleCol)
 
+        var liveBtnRef: TextView? = null
+        val liveBtn = makeChipBtn(context, chromeTheme, "Live Preview: ON", accent = true) {
+            livePreviewDesktop = !livePreviewDesktop
+            liveBtnRef?.text = if (livePreviewDesktop) "Live Preview: ON" else "Live Preview: OFF"
+            liveBtnRef?.setTextColor(
+                if (livePreviewDesktop) safeColor(chromeTheme.accent) else safeColor(chromeTheme.textMuted)
+            )
+            if (livePreviewDesktop) {
+                store.updateTheme(recordUndo = false) { draft }
+            } else {
+                store.updateTheme(recordUndo = false) { originalTheme }
+            }
+        }.apply {
+            textSize = 11f
+            setPadding(context.dp(10), context.dp(5), context.dp(10), context.dp(5))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = context.dp(8) }
+        }
+        liveBtnRef = liveBtn
+        header.addView(liveBtn)
+
         header.addView(GlyphButtonView(
             context, chromeTheme,
             GlyphDrawable(TrayGlyph.CLOSE, safeColor(chromeTheme.textPrimary), safeColor(chromeTheme.accent)),
             iconSizeDp = 16, padDp = 6
         ).apply { setOnClickListener { dialog.dismiss() } })
         root.addView(header)
+
+        dialog.setOnDismissListener {
+            if (!appliedAndKept && store.theme != originalTheme) {
+                store.updateTheme(recordUndo = false) { originalTheme }
+            }
+        }
 
         // Main Split Body: Left = Live Skeleton Preview + Actions, Right = Tabs + Controls
         val splitBody = LinearLayout(context).apply {
@@ -531,6 +563,9 @@ object ThemeStudioModal {
         fun refreshPreview() {
             draftNameTv.text = "Draft: ${draft.name}"
             previewView.updateDraft(draft)
+            if (livePreviewDesktop) {
+                store.updateTheme(recordUndo = false) { draft }
+            }
         }
 
         lateinit var renderActiveTab: () -> Unit
@@ -588,7 +623,7 @@ object ThemeStudioModal {
 
             // Lockable & Editable Color Tokens
             tabContent.addView(TextView(context).apply {
-                text = "PALETTE TOKENS (TAP HEX TO EDIT • LOCK TO FREEZE)"
+                text = "PALETTE TOKENS (TAP SWATCH OR HEX • LOCK TO FREEZE)"
                 textSize = 10.5f
                 typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
                 setTextColor(safeColor(chromeTheme.textMuted))
@@ -606,6 +641,33 @@ object ThemeStudioModal {
 
             tokens.forEach { (key, label, hex) ->
                 val isLocked = key in lockedKeys
+                val openColorPicker: () -> Unit = {
+                    showSwatchColorPicker(
+                        context = context,
+                        theme = chromeTheme,
+                        title = "Pick $label Color",
+                        currentHex = hex
+                    ) { clean ->
+                        draft = when (key) {
+                            "canvasBg" -> draft.copy(canvasBg = clean)
+                            "canvasBgEnd" -> draft.copy(canvasBgEnd = clean)
+                            "surfaceBg" -> {
+                                val light = isLightColor(safeColor(clean))
+                                draft.copy(
+                                    surfaceBg = clean,
+                                    textPrimary = if (light) "#151921" else "#F2F6FA",
+                                    textMuted = if (light) "#556070" else "#8D9DB3"
+                                )
+                            }
+                            "accent" -> draft.copy(accent = clean)
+                            "accentSecondary" -> draft.copy(accentSecondary = clean)
+                            "border" -> draft.copy(border = clean)
+                            else -> draft
+                        }
+                        refreshPreview()
+                        renderActiveTab()
+                    }
+                }
                 val row = LinearLayout(context).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
@@ -626,9 +688,10 @@ object ThemeStudioModal {
                         cornerRadius = context.dpF(7f)
                         setStroke(context.dp(1), Color.argb(90, 255, 255, 255))
                     }
-                    layoutParams = LinearLayout.LayoutParams(context.dp(24), context.dp(24)).apply {
+                    layoutParams = LinearLayout.LayoutParams(context.dp(26), context.dp(26)).apply {
                         marginEnd = context.dp(10)
                     }
+                    setOnClickListener { openColorPicker() }
                 }
                 val labelTv = TextView(context).apply {
                     text = label
@@ -636,6 +699,7 @@ object ThemeStudioModal {
                     typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                     setTextColor(safeColor(chromeTheme.textPrimary))
                     layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    setOnClickListener { openColorPicker() }
                 }
                 val hexBtn = TextView(context).apply {
                     text = hex.uppercase()
@@ -647,39 +711,7 @@ object ThemeStudioModal {
                         setColor(withAlpha(safeColor(chromeTheme.surfaceBg), 200))
                         cornerRadius = context.dpF(7f)
                     }
-                    setOnClickListener {
-                        DesktopDialogs.showTextPrompt(
-                            context = context,
-                            theme = chromeTheme,
-                            title = "$label Hex",
-                            initial = hex,
-                            hint = "#RRGGBB"
-                        ) { raw ->
-                            val clean = if (raw.startsWith("#")) raw else "#$raw"
-                            if (runCatching { Color.parseColor(clean) }.isFailure) {
-                                Toast.makeText(context, "Invalid hex color", Toast.LENGTH_SHORT).show()
-                                return@showTextPrompt
-                            }
-                            draft = when (key) {
-                                "canvasBg" -> draft.copy(canvasBg = clean)
-                                "canvasBgEnd" -> draft.copy(canvasBgEnd = clean)
-                                "surfaceBg" -> {
-                                    val light = isLightColor(safeColor(clean))
-                                    draft.copy(
-                                        surfaceBg = clean,
-                                        textPrimary = if (light) "#151921" else "#F2F6FA",
-                                        textMuted = if (light) "#556070" else "#8D9DB3"
-                                    )
-                                }
-                                "accent" -> draft.copy(accent = clean)
-                                "accentSecondary" -> draft.copy(accentSecondary = clean)
-                                "border" -> draft.copy(border = clean)
-                                else -> draft
-                            }
-                            refreshPreview()
-                            renderActiveTab()
-                        }
-                    }
+                    setOnClickListener { openColorPicker() }
                 }
 
                 val lockBtn = GlyphButtonView(
@@ -881,6 +913,7 @@ object ThemeStudioModal {
             ) { name ->
                 val clean = name.ifBlank { "Custom Theme" }
                 draft = draft.copy(name = clean)
+                appliedAndKept = true
                 store.saveCustomTheme(draft)
                 store.updateTheme { draft }
                 refreshPreview()
@@ -890,7 +923,9 @@ object ThemeStudioModal {
         }
 
         applyBtn.setOnClickListener {
-            store.updateTheme { draft }
+            appliedAndKept = true
+            store.updateTheme(recordUndo = false) { originalTheme }
+            store.updateTheme(recordUndo = true) { draft }
             dialog.dismiss()
         }
 
@@ -900,6 +935,137 @@ object ThemeStudioModal {
         dialog.setContentView(root)
         val dm = context.resources.displayMetrics
         dialog.window?.setLayout((dm.widthPixels * 0.90f).toInt(), (dm.heightPixels * 0.88f).toInt())
+        dialog.show()
+    }
+
+    private fun showSwatchColorPicker(
+        context: Context,
+        theme: ThemeState,
+        title: String,
+        currentHex: String,
+        onPicked: (String) -> Unit
+    ) {
+        val swatches = listOf(
+            "#090D12", "#0E1621", "#131B26", "#1E293B", "#253345", "#334155",
+            "#111113", "#1D1C1E", "#2E3440", "#171C33", "#0B170D", "#22162B",
+            "#00E5FF", "#38BDF8", "#7C9CFF", "#88C0D0", "#22C55E", "#39FF14",
+            "#FFA726", "#FF8A2B", "#E95420", "#FF5C6C", "#E879F9", "#F5F1E8"
+        )
+        val dialog = Dialog(context, R.style.Theme_Entropic_Modal)
+        val root = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            val pad = context.dp(16)
+            setPadding(pad, pad, pad, pad)
+            background = GradientDrawable().apply {
+                setColor(withAlpha(safeColor(theme.surfaceBg), 250))
+                cornerRadius = context.dpF(16f)
+                setStroke(context.dp(1), safeColor(theme.border))
+            }
+        }
+
+        val header = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        header.addView(TextView(context).apply {
+            text = title
+            textSize = 16f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setTextColor(safeColor(theme.textPrimary))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        header.addView(GlyphButtonView(
+            context, theme,
+            GlyphDrawable(TrayGlyph.CLOSE, safeColor(theme.textPrimary), safeColor(theme.accent)),
+            iconSizeDp = 15, padDp = 6
+        ).apply { setOnClickListener { dialog.dismiss() } })
+        root.addView(header)
+
+        // 4x6 Visual Color Swatch Grid
+        val gridWrap = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = context.dp(12) }
+        }
+        val cols = 6
+        val gap = context.dp(8)
+        swatches.chunked(cols).forEachIndexed { rIdx, rowHexes ->
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { if (rIdx > 0) topMargin = gap }
+            }
+            rowHexes.forEachIndexed { cIdx, hex ->
+                val selected = hex.equals(currentHex, ignoreCase = true)
+                val sw = View(context).apply {
+                    background = GradientDrawable().apply {
+                        setColor(safeColor(hex))
+                        cornerRadius = context.dpF(10f)
+                        setStroke(
+                            context.dp(if (selected) 3 else 1),
+                            if (selected) safeColor(theme.accent) else Color.argb(95, 255, 255, 255)
+                        )
+                    }
+                    setOnClickListener {
+                        dialog.dismiss()
+                        onPicked(hex)
+                    }
+                }
+                row.addView(sw, LinearLayout.LayoutParams(0, context.dp(36), 1f).apply {
+                    if (cIdx > 0) marginStart = gap
+                })
+            }
+            gridWrap.addView(row)
+        }
+        root.addView(gridWrap)
+
+        // Custom Hex Input Row
+        val hexRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = context.dp(14) }
+        }
+        val hexInput = android.widget.EditText(context).apply {
+            setText(currentHex.uppercase())
+            setSelection(currentHex.length)
+            hint = "#RRGGBB"
+            textSize = 13.5f
+            typeface = Typeface.MONOSPACE
+            setSingleLine(true)
+            setTextColor(safeColor(theme.textPrimary))
+            setHintTextColor(safeColor(theme.textMuted))
+            setPadding(context.dp(10), context.dp(7), context.dp(10), context.dp(7))
+            background = GradientDrawable().apply {
+                setColor(withAlpha(safeColor(theme.canvasBg), 210))
+                cornerRadius = context.dpF(9f)
+                setStroke(context.dp(1), safeColor(theme.border))
+            }
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        hexRow.addView(hexInput)
+        hexRow.addView(makeChipBtn(context, theme, "Use Hex", accent = true) {
+            val raw = hexInput.text.toString().trim()
+            val clean = if (raw.startsWith("#")) raw else "#$raw"
+            if (runCatching { Color.parseColor(clean) }.isFailure) {
+                Toast.makeText(context, "Invalid hex color", Toast.LENGTH_SHORT).show()
+                return@makeChipBtn
+            }
+            dialog.dismiss()
+            onPicked(clean)
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginStart = context.dp(8) }
+        })
+        root.addView(hexRow)
+
+        dialog.setContentView(root)
+        val dm = context.resources.displayMetrics
+        dialog.window?.setLayout((dm.widthPixels * 0.56f).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
         dialog.show()
     }
 }

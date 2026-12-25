@@ -3,8 +3,11 @@ package com.entropic.ui
 import android.app.Dialog
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
@@ -13,6 +16,7 @@ import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
+import android.os.Process
 import android.provider.Settings
 import android.text.Editable
 import android.text.TextUtils
@@ -31,100 +35,448 @@ import android.widget.Toast
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+
+enum class AppCategory(val label: String) {
+    LINUX("Linux"),
+    MEDIA("Media"),
+    WEB("Web & Social"),
+    TOOLS("Tools"),
+    GAMES("Games"),
+    SYSTEM("System"),
+    OTHER("Apps")
+}
 
 data class InstalledApp(
     val label: String,
     val packageName: String,
-    val icon: Drawable?
+    val icon: Drawable?,
+    val activityName: String = "",
+    val launchKey: String = packageName,
+    val distroId: String = "",
+    val isEntropicDistro: Boolean = false,
+    val isRunning: Boolean = false,
+    val badgeText: String = "",
+    val category: AppCategory = AppCategory.OTHER
 )
 
 object AppCatalog {
+    private const val RECENT_PREFS = "entropic_recent_apps"
+    private const val RECENT_KEY = "recent_launch_keys"
+    private const val MAX_RECENT = 16
+
+    @Volatile
     private var cachedApps: List<InstalledApp>? = null
-    private val appByPkg = HashMap<String, InstalledApp>()
+    private val appByKey = ConcurrentHashMap<String, InstalledApp>()
 
     fun invalidate() {
         cachedApps = null
-        appByPkg.clear()
+        appByKey.clear()
     }
 
+    /**
+     * Component-aware Home Launcher catalog.
+     *
+     * Key fixes:
+     * 1. Enumerates via `LauncherApps.getActivityList` (with `queryIntentActivities` fallback)
+     *    and deduplicates by `ComponentName` (`pkg/cls`) instead of `packageName`, so ALL
+     *    enabled EntropicLinux `<activity-alias>` distro icons appear with their own label & icon.
+     * 2. Merges deployed EntropicLinux distros from `EntropicLinuxBridge` without creating
+     *    duplicates when an alias is already enabled, unlocking all 22 distros cleanly.
+     */
     fun loadLaunchableApps(context: Context, forceReload: Boolean = false): List<InstalledApp> {
         if (!forceReload) {
             cachedApps?.let { return it }
         }
-        val pm = context.packageManager
-        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0L))
-        } else {
-            @Suppress("DEPRECATION")
-            pm.queryIntentActivities(intent, 0)
-        }
-        val list = resolved
-            .filter { it.activityInfo.packageName != context.packageName }
-            .map { info ->
-                InstalledApp(
-                    label = info.loadLabel(pm)?.toString() ?: info.activityInfo.packageName,
-                    packageName = info.activityInfo.packageName,
-                    icon = runCatching { info.loadIcon(pm) }.getOrNull()
+        val appCtx = context.applicationContext
+        val pm = appCtx.packageManager
+        val rawEntries = ArrayList<RawActivityEntry>()
+        val seenComponents = HashSet<String>()
+
+        // Primary: official LauncherApps API (accurately surfaces enabled <activity-alias> items)
+        val la = appCtx.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
+        val laList = runCatching { la?.getActivityList(null, Process.myUserHandle()) }.getOrNull()
+        if (!laList.isNullOrEmpty()) {
+            for (info in laList) {
+                val cn = info.componentName
+                val pkg = cn.packageName
+                val cls = cn.className
+                if (pkg == appCtx.packageName) continue
+                val compKey = "$pkg/$cls"
+                if (!seenComponents.add(compKey)) continue
+                rawEntries.add(
+                    RawActivityEntry(
+                        label = info.label?.toString()?.ifBlank { pkg } ?: pkg,
+                        packageName = pkg,
+                        activityName = cls,
+                        icon = runCatching { info.getBadgedIcon(0) }.getOrNull()
+                            ?: runCatching { info.getIcon(0) }.getOrNull(),
+                        appInfo = info.applicationInfo
+                    )
                 )
             }
-            .distinctBy { it.packageName }
-            .sortedBy { it.label.lowercase(Locale.getDefault()) }
-
-        cachedApps = list
-        appByPkg.clear()
-        list.forEach { appByPkg[it.packageName] = it }
-        return list
-    }
-
-    fun getApp(context: Context, packageName: String): InstalledApp? {
-        if (packageName.isBlank()) return null
-        appByPkg[packageName]?.let { return it }
-        val pm = context.packageManager
-        return runCatching {
-            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                pm.getApplicationInfo(packageName, PackageManager.ApplicationInfoFlags.of(0L))
+        } else {
+            val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0L))
             } else {
                 @Suppress("DEPRECATION")
-                pm.getApplicationInfo(packageName, 0)
+                pm.queryIntentActivities(intent, 0)
+            }
+            for (info in resolved) {
+                val ai = info.activityInfo ?: continue
+                val pkg = ai.packageName
+                val cls = ai.name
+                if (pkg == appCtx.packageName) continue
+                val compKey = "$pkg/$cls"
+                if (!seenComponents.add(compKey)) continue
+                rawEntries.add(
+                    RawActivityEntry(
+                        label = info.loadLabel(pm)?.toString()?.ifBlank { pkg } ?: pkg,
+                        packageName = pkg,
+                        activityName = cls,
+                        icon = runCatching { info.loadIcon(pm) }.getOrNull(),
+                        appInfo = ai.applicationInfo
+                    )
+                )
+            }
+        }
+
+        // Count how many launcher entries belong to each package so single-activity apps keep
+        // clean backward-compatible `packageName` launch keys while aliases use `pkg/cls`.
+        val countByPkg = HashMap<String, Int>()
+        rawEntries.forEach { e -> countByPkg[e.packageName] = (countByPkg[e.packageName] ?: 0) + 1 }
+
+        val linuxSnap = EntropicLinuxBridge.latestSnapshot
+        val distroById = linuxSnap.distros.associateBy { it.id }
+        val coveredDistroIds = HashSet<String>()
+
+        val result = ArrayList<InstalledApp>(rawEntries.size + linuxSnap.deployedDistros.size)
+        val keyMap = HashMap<String, InstalledApp>()
+
+        for (e in rawEntries) {
+            val multiEntryPkg = (countByPkg[e.packageName] ?: 1) > 1
+            val resolvedDistroId = EntropicLinuxBridge.resolveDistroIdForComponent(
+                appCtx, e.packageName, e.activityName
+            ).orEmpty()
+            val isDistroAlias = resolvedDistroId.isNotBlank()
+            val matchedDistro = if (isDistroAlias) distroById[resolvedDistroId] else null
+
+            val launchKey = if (multiEntryPkg || isDistroAlias) {
+                "${e.packageName}/${e.activityName}"
+            } else {
+                e.packageName
+            }
+
+            val isRunning = matchedDistro?.isRunning == true
+            val badge = when {
+                isDistroAlias && isRunning -> "LIVE"
+                isDistroAlias -> "LINUX"
+                e.packageName == EntropicLinuxBridge.PACKAGE_NAME -> "HYPERVISOR"
+                multiEntryPkg -> "ALT"
+                else -> ""
+            }
+            val effectiveLabel = if (isDistroAlias && matchedDistro != null && matchedDistro.customLabel.isNotBlank()) {
+                matchedDistro.customLabel
+            } else {
+                e.label
+            }
+            val category = when {
+                isDistroAlias || e.packageName == EntropicLinuxBridge.PACKAGE_NAME -> AppCategory.LINUX
+                else -> classifyApp(e.packageName, e.appInfo)
+            }
+
+            val item = InstalledApp(
+                label = effectiveLabel,
+                packageName = e.packageName,
+                icon = e.icon,
+                activityName = e.activityName,
+                launchKey = launchKey,
+                distroId = resolvedDistroId,
+                isEntropicDistro = isDistroAlias,
+                isRunning = isRunning,
+                badgeText = badge,
+                category = category
+            )
+            result.add(item)
+            keyMap[launchKey] = item
+            keyMap["${e.packageName}/${e.activityName}"] = item
+            if (!isDistroAlias && !keyMap.containsKey(e.packageName)) {
+                keyMap[e.packageName] = item
+            }
+            if (isDistroAlias) {
+                coveredDistroIds.add(resolvedDistroId)
+                keyMap["${EntropicLinuxBridge.DISTRO_KEY_PREFIX}$resolvedDistroId"] = item
+            }
+        }
+
+        // Merge any additional deployed EntropicLinux distros (including the 16 distros without
+        // static manifest <activity-alias> declarations) without duplicating active aliases.
+        if (linuxSnap.installed) {
+            for (distro in linuxSnap.deployedDistros) {
+                if (coveredDistroIds.contains(distro.id)) continue
+                val icon = EntropicLinuxBridge.loadDistroIcon(appCtx, distro)
+                val item = InstalledApp(
+                    label = distro.effectiveLabel,
+                    packageName = EntropicLinuxBridge.PACKAGE_NAME,
+                    icon = icon,
+                    activityName = distro.launchComponent,
+                    launchKey = distro.launchKey,
+                    distroId = distro.id,
+                    isEntropicDistro = true,
+                    isRunning = distro.isRunning,
+                    badgeText = if (distro.isRunning) "LIVE" else "LINUX",
+                    category = AppCategory.LINUX
+                )
+                result.add(item)
+                keyMap[distro.launchKey] = item
+                if (distro.launchComponent.isNotBlank()) {
+                    keyMap["${EntropicLinuxBridge.PACKAGE_NAME}/${distro.launchComponent}"] = item
+                }
+            }
+        }
+
+        result.sortWith(
+            compareByDescending<InstalledApp> { it.isRunning }
+                .thenBy { it.label.lowercase(Locale.getDefault()) }
+        )
+
+        cachedApps = result
+        appByKey.clear()
+        appByKey.putAll(keyMap)
+        return result
+    }
+
+    fun getApp(context: Context, key: String): InstalledApp? {
+        if (key.isBlank()) return null
+        appByKey[key]?.let { return it }
+
+        // Handle EntropicLinux provider distro launch keys (`entropic-distro:<id>`)
+        if (EntropicLinuxBridge.isDistroLaunchKey(key)) {
+            val id = EntropicLinuxBridge.extractDistroId(key)
+            val distro = EntropicLinuxBridge.findDistro(id) ?: return null
+            return InstalledApp(
+                label = distro.effectiveLabel,
+                packageName = EntropicLinuxBridge.PACKAGE_NAME,
+                icon = EntropicLinuxBridge.loadDistroIcon(context, distro),
+                activityName = distro.launchComponent,
+                launchKey = distro.launchKey,
+                distroId = distro.id,
+                isEntropicDistro = true,
+                isRunning = distro.isRunning,
+                badgeText = if (distro.isRunning) "LIVE" else "LINUX",
+                category = AppCategory.LINUX
+            ).also { appByKey[key] = it }
+        }
+
+        val pm = context.packageManager
+        // Handle explicit component keys (`packageName/activityName`, including <activity-alias>)
+        if (key.contains("/")) {
+            val cn = ComponentName.unflattenFromString(key)
+            if (cn != null) {
+                val resolvedDistroId = EntropicLinuxBridge.resolveDistroIdForComponent(
+                    context, cn.packageName, cn.className
+                ).orEmpty()
+                val ai = runCatching {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        pm.getActivityInfo(cn, PackageManager.ComponentInfoFlags.of(0L))
+                    } else {
+                        @Suppress("DEPRECATION")
+                        pm.getActivityInfo(cn, 0)
+                    }
+                }.getOrNull()
+                if (ai != null) {
+                    val distro = if (resolvedDistroId.isNotBlank()) EntropicLinuxBridge.findDistro(resolvedDistroId) else null
+                    return InstalledApp(
+                        label = distro?.customLabel?.ifBlank { ai.loadLabel(pm).toString() }
+                            ?: ai.loadLabel(pm).toString(),
+                        packageName = cn.packageName,
+                        icon = runCatching { ai.loadIcon(pm) }.getOrNull(),
+                        activityName = cn.className,
+                        launchKey = key,
+                        distroId = resolvedDistroId,
+                        isEntropicDistro = resolvedDistroId.isNotBlank(),
+                        isRunning = distro?.isRunning == true,
+                        badgeText = when {
+                            distro?.isRunning == true -> "LIVE"
+                            resolvedDistroId.isNotBlank() -> "LINUX"
+                            else -> "ALT"
+                        },
+                        category = if (resolvedDistroId.isNotBlank()) AppCategory.LINUX else classifyApp(cn.packageName, ai.applicationInfo)
+                    ).also { appByKey[key] = it }
+                }
+                // Fallback: if alias was disabled but maps to a deployed EntropicLinux distro
+                if (resolvedDistroId.isNotBlank()) {
+                    return getApp(context, "${EntropicLinuxBridge.DISTRO_KEY_PREFIX}$resolvedDistroId")
+                }
+            }
+        }
+
+        val pkg = key.substringBefore("/")
+        return runCatching {
+            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getApplicationInfo(pkg, PackageManager.ApplicationInfoFlags.of(0L))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getApplicationInfo(pkg, 0)
             }
             InstalledApp(
                 label = pm.getApplicationLabel(info).toString(),
-                packageName = packageName,
-                icon = pm.getApplicationIcon(info)
-            ).also { appByPkg[packageName] = it }
+                packageName = pkg,
+                icon = pm.getApplicationIcon(info),
+                launchKey = pkg,
+                category = classifyApp(pkg, info)
+            ).also { appByKey[key] = it }
         }.getOrNull()
     }
 
-    fun launch(context: Context, packageName: String) {
-        if (packageName.isBlank()) return
-        val launchIntent = context.packageManager.getLaunchIntentForPackage(packageName)
+    fun launch(context: Context, launchKey: String) {
+        if (launchKey.isBlank()) return
+        recordRecent(context, launchKey)
+
+        // 1. Direct EntropicLinux distro launch key
+        if (EntropicLinuxBridge.isDistroLaunchKey(launchKey)) {
+            EntropicLinuxBridge.launchDistro(context, EntropicLinuxBridge.extractDistroId(launchKey))
+            return
+        }
+
+        // 2. Explicit component launch (e.g. EntropicLinux <activity-alias> or secondary launcher activity)
+        if (launchKey.contains("/")) {
+            val cn = ComponentName.unflattenFromString(launchKey)
+            if (cn != null) {
+                val explicit = Intent(Intent.ACTION_MAIN).apply {
+                    addCategory(Intent.CATEGORY_LAUNCHER)
+                    component = cn
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+                }
+                val launched = runCatching { context.startActivity(explicit); true }.getOrDefault(false)
+                if (launched) return
+
+                // If an EntropicLinux alias was toggled off, still launch via trampoline seamlessly
+                val distroId = EntropicLinuxBridge.resolveDistroIdForComponent(
+                    context, cn.packageName, cn.className
+                )
+                if (!distroId.isNullOrBlank()) {
+                    EntropicLinuxBridge.launchDistro(context, distroId)
+                    return
+                }
+            }
+        }
+
+        // 3. Standard single-launcher package launch
+        val pkg = launchKey.substringBefore("/")
+        val launchIntent = context.packageManager.getLaunchIntentForPackage(pkg)
         if (launchIntent != null) {
             launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             runCatching { context.startActivity(launchIntent) }.onFailure {
-                Toast.makeText(context, "Unable to launch $packageName", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "Unable to launch $pkg", Toast.LENGTH_SHORT).show()
             }
         } else {
-            Toast.makeText(context, "App unavailable: $packageName", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "App unavailable: $pkg", Toast.LENGTH_SHORT).show()
         }
     }
 
-    fun openAppInfo(context: Context, packageName: String) {
-        if (packageName.isBlank()) return
+    fun openAppInfo(context: Context, launchKey: String) {
+        if (launchKey.isBlank()) return
+        val pkg = when {
+            EntropicLinuxBridge.isDistroLaunchKey(launchKey) -> EntropicLinuxBridge.PACKAGE_NAME
+            launchKey.contains("/") -> launchKey.substringBefore("/")
+            else -> launchKey
+        }
         val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-            data = Uri.parse("package:$packageName")
+            data = Uri.parse("package:$pkg")
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         runCatching { context.startActivity(intent) }
     }
+
+    fun recordRecent(context: Context, launchKey: String) {
+        if (launchKey.isBlank()) return
+        val prefs = context.applicationContext.getSharedPreferences(RECENT_PREFS, Context.MODE_PRIVATE)
+        val current = getRecentKeys(context).toMutableList()
+        current.remove(launchKey)
+        current.add(0, launchKey)
+        val trimmed = current.take(MAX_RECENT)
+        prefs.edit().putString(RECENT_KEY, trimmed.joinToString("\n")).apply()
+    }
+
+    fun getRecentKeys(context: Context): List<String> {
+        val prefs = context.applicationContext.getSharedPreferences(RECENT_PREFS, Context.MODE_PRIVATE)
+        val raw = prefs.getString(RECENT_KEY, "").orEmpty()
+        if (raw.isBlank()) return emptyList()
+        return raw.split('\n').filter { it.isNotBlank() }
+    }
+
+    private fun classifyApp(pkg: String, appInfo: ApplicationInfo?): AppCategory {
+        val p = pkg.lowercase(Locale.getDefault())
+        if (p == EntropicLinuxBridge.PACKAGE_NAME || p.contains("termux") || p.contains("linux")) {
+            return AppCategory.LINUX
+        }
+        if (appInfo != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            when (appInfo.category) {
+                ApplicationInfo.CATEGORY_GAME -> return AppCategory.GAMES
+                ApplicationInfo.CATEGORY_AUDIO,
+                ApplicationInfo.CATEGORY_VIDEO,
+                ApplicationInfo.CATEGORY_IMAGE -> return AppCategory.MEDIA
+                ApplicationInfo.CATEGORY_SOCIAL,
+                ApplicationInfo.CATEGORY_NEWS -> return AppCategory.WEB
+                ApplicationInfo.CATEGORY_PRODUCTIVITY -> return AppCategory.TOOLS
+            }
+        }
+        return when {
+            p.contains("chrome") || p.contains("firefox") || p.contains("browser") ||
+                p.contains("brave") || p.contains("edge") || p.contains("telegram") ||
+                p.contains("whatsapp") || p.contains("discord") || p.contains("reddit") -> AppCategory.WEB
+            p.contains("youtube") || p.contains("spotify") || p.contains("vlc") ||
+                p.contains("plex") || p.contains("netflix") || p.contains("kodi") ||
+                p.contains("music") || p.contains("video") || p.contains("gallery") ||
+                p.contains("camera") || p.contains("photos") -> AppCategory.MEDIA
+            p.contains("settings") || p.contains("android.providers") ||
+                p.contains("systemui") || p.contains("vending") || p.contains("packageinstaller") -> AppCategory.SYSTEM
+            p.contains("file") || p.contains("code") || p.contains("editor") ||
+                p.contains("notes") || p.contains("calc") || p.contains("clock") ||
+                p.contains("shizuku") || p.contains("shell") || p.contains("ssh") -> AppCategory.TOOLS
+            else -> AppCategory.OTHER
+        }
+    }
+
+    private data class RawActivityEntry(
+        val label: String,
+        val packageName: String,
+        val activityName: String,
+        val icon: Drawable?,
+        val appInfo: ApplicationInfo?
+    )
 }
 
 /**
- * Intercepts Bluetooth mouse right-click without letting Android map it to Back
- * and disables Android long-press popups.
+ * Intercepts Bluetooth mouse right-click AND clean touch long-press so desktop customization
+ * works effortlessly with either pointer or finger without hunting for hidden edit switches.
  */
 fun View.attachDesktopContextMenu(onRightClick: (rawX: Float, rawY: Float) -> Unit) {
-    isLongClickable = false
+    var lastTouchX = 0f
+    var lastTouchY = 0f
+    var hasTouchPoint = false
+
+    isLongClickable = true
+    setOnTouchListener { _, event ->
+        if (event.actionMasked == MotionEvent.ACTION_DOWN || event.actionMasked == MotionEvent.ACTION_MOVE) {
+            lastTouchX = event.rawX
+            lastTouchY = event.rawY
+            hasTouchPoint = true
+        }
+        false
+    }
+    setOnLongClickListener { v ->
+        if (hasTouchPoint) {
+            onRightClick(lastTouchX, lastTouchY)
+        } else {
+            val loc = IntArray(2)
+            v.getLocationOnScreen(loc)
+            onRightClick(loc[0] + v.width / 2f, loc[1] + v.height / 2f)
+        }
+        true
+    }
     setOnGenericMotionListener { _, event ->
         if (event.actionMasked == MotionEvent.ACTION_BUTTON_PRESS &&
             event.actionButton == MotionEvent.BUTTON_SECONDARY
@@ -449,6 +801,209 @@ object DesktopPopovers {
         showAnchored(context, anchorRoot, anchorView, theme, widthDp = 300, content = box)
     }
 
+    fun showEntropicLinuxPopover(
+        context: Context,
+        anchorRoot: View,
+        anchorView: View,
+        store: EntropicStore,
+        hardware: HardwareBridge
+    ) {
+        val theme = store.theme
+        val rt = store.runtime
+        val accentCol = safeColor(theme.accent)
+        val greenCol = Color.parseColor("#22C55E")
+        val distros = rt.entropicDistros
+
+        val box = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+
+        val header = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val titleCol = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        titleCol.addView(TextView(context).apply {
+            text = "EntropicLinux Systems"
+            textSize = 15f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setTextColor(safeColor(theme.textPrimary))
+        })
+        titleCol.addView(TextView(context).apply {
+            val ver = if (rt.entropicLinuxVersion.isNotBlank()) "v${rt.entropicLinuxVersion}" else "Connected"
+            val livePart = if (rt.runningDistroCount > 0) " • ${rt.runningDistroCount} Live" else ""
+            text = "$ver • ${distros.size} deployed$livePart"
+            textSize = 11f
+            setTextColor(if (rt.runningDistroCount > 0) greenCol else safeColor(theme.textMuted))
+        })
+        header.addView(titleCol)
+        header.addView(makeChipBtn(context, theme, "Sync", accent = false) {
+            hardware.refreshCatalogAndLinuxAsync()
+            Toast.makeText(context, "Syncing EntropicLinux systems…", Toast.LENGTH_SHORT).show()
+            dismiss()
+        })
+        box.addView(header)
+
+        if (distros.isEmpty()) {
+            box.addView(TextView(context).apply {
+                text = "No deployed Linux distributions detected yet. Deploy a system inside EntropicLinux and it will appear here automatically."
+                textSize = 12f
+                setTextColor(safeColor(theme.textMuted))
+                setPadding(0, context.dp(12), 0, context.dp(10))
+            })
+        } else {
+            val listCol = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+            distros.forEach { d ->
+                val row = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(context.dp(9), context.dp(8), context.dp(8), context.dp(8))
+                    val idleBg = GradientDrawable().apply {
+                        setColor(withAlpha(safeColor(theme.canvasBg), 175))
+                        cornerRadius = context.dpF(10f)
+                        setStroke(
+                            context.dp(1),
+                            if (d.isRunning) withAlpha(greenCol, 180) else withAlpha(safeColor(theme.border), 170)
+                        )
+                    }
+                    val hoverBg = GradientDrawable().apply {
+                        setColor(withAlpha(accentCol, 34))
+                        cornerRadius = context.dpF(10f)
+                        setStroke(context.dp(1), accentCol)
+                    }
+                    background = idleBg
+                    setOnHoverListener { _, e ->
+                        when (e.actionMasked) {
+                            MotionEvent.ACTION_HOVER_ENTER -> background = hoverBg
+                            MotionEvent.ACTION_HOVER_EXIT -> background = idleBg
+                        }
+                        false
+                    }
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = context.dp(7) }
+                    setOnClickListener {
+                        dismiss()
+                        EntropicLinuxBridge.launchDistro(context, d.id)
+                    }
+                }
+
+                row.addView(ImageView(context).apply {
+                    setImageDrawable(EntropicLinuxBridge.loadDistroIcon(context, d))
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    layoutParams = LinearLayout.LayoutParams(context.dp(30), context.dp(30)).apply {
+                        marginEnd = context.dp(10)
+                    }
+                })
+
+                val infoCol = LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                val nameRow = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                nameRow.addView(TextView(context).apply {
+                    text = d.effectiveLabel
+                    textSize = 13f
+                    typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                    setTextColor(safeColor(theme.textPrimary))
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                })
+                if (d.statusBadge.isNotBlank()) {
+                    val badgeCol = if (d.isRunning) greenCol else accentCol
+                    nameRow.addView(TextView(context).apply {
+                        text = d.statusBadge
+                        textSize = 9.5f
+                        typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                        setTextColor(badgeCol)
+                        setPadding(context.dp(5), context.dp(1), context.dp(5), context.dp(1))
+                        background = GradientDrawable().apply {
+                            setColor(withAlpha(badgeCol, 34))
+                            cornerRadius = context.dpF(5f)
+                        }
+                        layoutParams = LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                        ).apply { marginStart = context.dp(6) }
+                    })
+                }
+                infoCol.addView(nameRow)
+                val subParts = buildList {
+                    if (d.gpuBackend.isNotBlank()) add(d.gpuBackend)
+                    if (d.deFlavor.isNotBlank()) add(d.deFlavor.uppercase(Locale.getDefault()))
+                    if (d.isRunning && d.rssMb > 0) add("${d.rssMb} MB")
+                }
+                infoCol.addView(TextView(context).apply {
+                    text = if (subParts.isNotEmpty()) subParts.joinToString(" • ") else d.id
+                    textSize = 10.5f
+                    setTextColor(safeColor(theme.textMuted))
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                })
+                row.addView(infoCol)
+
+                val pinned = store.layout.dockPackages.contains(d.launchKey) ||
+                    (d.launchComponent.isNotBlank() && store.layout.dockPackages.contains("${EntropicLinuxBridge.PACKAGE_NAME}/${d.launchComponent}"))
+                row.addView(makeChipBtn(context, theme, if (pinned) "Pinned" else "Pin", accent = pinned) {
+                    val added = store.toggleDockPin(d.launchKey)
+                    Toast.makeText(
+                        context,
+                        if (added) "${d.effectiveLabel} pinned to Dock" else "${d.effectiveLabel} removed from Dock",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    dismiss()
+                }.apply {
+                    textSize = 11f
+                    setPadding(context.dp(8), context.dp(5), context.dp(8), context.dp(5))
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { marginStart = context.dp(6) }
+                })
+
+                row.addView(makeChipBtn(context, theme, if (d.isRunning) "Open" else "Launch", accent = true) {
+                    dismiss()
+                    EntropicLinuxBridge.launchDistro(context, d.id)
+                }.apply {
+                    textSize = 11f
+                    setPadding(context.dp(9), context.dp(5), context.dp(9), context.dp(5))
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { marginStart = context.dp(5) }
+                })
+
+                listCol.addView(row)
+            }
+            val scroller = ScrollView(context).apply {
+                addView(listCol)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    (context.resources.displayMetrics.heightPixels * 0.44f).toInt().coerceAtMost(context.dp(320))
+                ).apply { topMargin = context.dp(4) }
+            }
+            box.addView(scroller)
+        }
+
+        val footer = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = context.dp(12) }
+        }
+        footer.addView(makeChipBtn(context, theme, "Open EntropicLinux Console", accent = true) {
+            dismiss()
+            EntropicLinuxBridge.openConsole(context)
+        }.apply {
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        box.addView(footer)
+
+        showAnchored(context, anchorRoot, anchorView, theme, widthDp = 360, content = box)
+    }
+
     fun showPowerPopover(
         context: Context,
         anchorRoot: View,
@@ -682,17 +1237,15 @@ object DesktopPopovers {
         })
 
         val rows = listOf(
-            "All Apps" to { onOpenAllApps() },
+            "App Drawer" to { onOpenAllApps() },
             "Recents" to {
                 hardware.openRecents { DesktopDialogs.showAccessibilityPrompt(context, theme, hardware) }
             },
             "Audio Setup" to { onOpenAudioWizard() },
             "Default Home" to { hardware.openHomeSettings() },
-            "Reload Apps" to {
-                AppCatalog.invalidate()
-                AppCatalog.loadLaunchableApps(context, forceReload = true)
+            "Reload Apps & Linux Sync" to {
                 hardware.refreshAll()
-                Toast.makeText(context, "App catalog refreshed", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "Refreshing apps & telemetry…", Toast.LENGTH_SHORT).show()
             }
         )
 
@@ -1121,7 +1674,9 @@ object DesktopDialogs {
             val q = query.trim().lowercase(Locale.getDefault())
             val filtered = if (q.isEmpty()) apps else apps.filter {
                 it.label.lowercase(Locale.getDefault()).contains(q) ||
-                    it.packageName.lowercase(Locale.getDefault()).contains(q)
+                    it.packageName.lowercase(Locale.getDefault()).contains(q) ||
+                    it.distroId.lowercase(Locale.getDefault()).contains(q) ||
+                    it.badgeText.lowercase(Locale.getDefault()).contains(q)
             }
             filtered.forEach { app ->
                 val row = LinearLayout(context).apply {
@@ -1168,7 +1723,7 @@ object DesktopDialogs {
                     ellipsize = TextUtils.TruncateAt.END
                 })
                 col.addView(TextView(context).apply {
-                    text = app.packageName
+                    text = if (app.isEntropicDistro) "EntropicLinux • ${app.distroId}" else app.packageName
                     textSize = 10.5f
                     setTextColor(safeColor(theme.textMuted))
                     maxLines = 1
@@ -1176,6 +1731,20 @@ object DesktopDialogs {
                 })
                 row.addView(iv)
                 row.addView(col)
+                if (app.badgeText.isNotBlank()) {
+                    val bCol = if (app.isRunning) Color.parseColor("#22C55E") else safeColor(theme.accent)
+                    row.addView(TextView(context).apply {
+                        text = app.badgeText
+                        textSize = 10f
+                        typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                        setTextColor(bCol)
+                        setPadding(context.dp(7), context.dp(2), context.dp(7), context.dp(2))
+                        background = GradientDrawable().apply {
+                            setColor(withAlpha(bCol, 34))
+                            cornerRadius = context.dpF(6f)
+                        }
+                    })
+                }
                 listLayout.addView(row)
             }
         }
@@ -1242,7 +1811,9 @@ object DesktopDialogs {
             listLayout.removeAllViews()
             val q = query.trim().lowercase(Locale.getDefault())
             val filtered = if (q.isEmpty()) apps else apps.filter {
-                it.label.lowercase(Locale.getDefault()).contains(q)
+                it.label.lowercase(Locale.getDefault()).contains(q) ||
+                    it.packageName.lowercase(Locale.getDefault()).contains(q) ||
+                    it.distroId.lowercase(Locale.getDefault()).contains(q)
             }
             filtered.forEach { app ->
                 val row = LinearLayout(context).apply {
@@ -1256,14 +1827,21 @@ object DesktopDialogs {
                         marginEnd = context.dp(8)
                     }
                 }
+                val displayLbl = if (app.badgeText.isNotBlank()) "${app.label} [${app.badgeText}]" else app.label
+                val isChecked = selected.contains(app.launchKey) ||
+                    (!app.isEntropicDistro && selected.contains(app.packageName))
                 val sw = EntropicSwitch(
                     context = context,
                     theme = theme,
-                    label = app.label,
-                    initialChecked = selected.contains(app.packageName)
+                    label = displayLbl,
+                    initialChecked = isChecked
                 ) { checked ->
-                    if (checked && !selected.contains(app.packageName)) selected.add(app.packageName)
-                    if (!checked) selected.remove(app.packageName)
+                    if (checked) {
+                        if (!selected.contains(app.launchKey)) selected.add(app.launchKey)
+                    } else {
+                        selected.remove(app.launchKey)
+                        if (!app.isEntropicDistro) selected.remove(app.packageName)
+                    }
                 }.apply {
                     layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                 }
