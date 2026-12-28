@@ -85,7 +85,7 @@ object DatumTokens {
         setColor(fillColor)
         cornerRadius = context.dpF(radiusDp)
         if (strokeDp > 0f && strokeColor != Color.TRANSPARENT) {
-            setStroke(context.dp(strokeDp).coerceAtLeast(1), strokeColor)
+            setStroke(context.dpF(strokeDp).toInt().coerceAtLeast(1), strokeColor)
         }
     }
 
