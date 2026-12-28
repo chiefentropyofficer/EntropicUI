@@ -750,7 +750,7 @@ class AppDrawerOverlay(
             close(); onOpenAudioWizard()
         })
         leftPane.addView(makeQuickPlaceRow("Cast Display", TrayGlyph.CAST, theme) {
-            close(); hardware.openCastSettings()
+            close(); hardware.openCastSurface()
         })
 
         parent.addView(leftScroll)

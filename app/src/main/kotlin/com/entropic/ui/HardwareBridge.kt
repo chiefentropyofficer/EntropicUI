@@ -125,6 +125,7 @@ class HardwareBridge(
     private var pulseTickCount = 0
     private var dismissedDropName: String = ""
     private var linuxObserverRegistered = false
+    private var castObserverRegistered = false
 
     private val catalogRefreshRunnable = Runnable { refreshCatalogAndLinuxAsync() }
 
@@ -136,6 +137,7 @@ class HardwareBridge(
             refreshBatterySticky()
             refreshAudioState()
             refreshLinuxBridgeAsync(forceCatalogRefresh = false)
+            refreshCastBridgeAsync()
             if (pulseTickCount % 3 == 0) {
                 scanIncomingDropFolder()
             }
@@ -203,6 +205,12 @@ class HardwareBridge(
     private val linuxProviderObserver = object : ContentObserver(mainHandler) {
         override fun onChange(selfChange: Boolean) {
             refreshLinuxBridgeAsync(forceCatalogRefresh = true)
+        }
+    }
+
+    private val castProviderObserver = object : ContentObserver(mainHandler) {
+        override fun onChange(selfChange: Boolean) {
+            refreshCastBridgeAsync()
         }
     }
 
@@ -364,6 +372,10 @@ class HardwareBridge(
             runCatching { appCtx.contentResolver.unregisterContentObserver(linuxProviderObserver) }
             linuxObserverRegistered = false
         }
+        if (castObserverRegistered) {
+            runCatching { appCtx.contentResolver.unregisterContentObserver(castProviderObserver) }
+            castObserverRegistered = false
+        }
         runCatching { appCtx.unregisterReceiver(systemReceiver) }
         runCatching { appCtx.unregisterReceiver(packageReceiver) }
     }
@@ -378,6 +390,7 @@ class HardwareBridge(
         refreshAudioState()
         scanIncomingDropFolder()
         refreshCatalogAndLinuxAsync()
+        refreshCastBridgeAsync()
     }
 
     fun scheduleCatalogRefresh() {
@@ -449,6 +462,44 @@ class HardwareBridge(
             true
         }.getOrDefault(false)
         if (ok) linuxObserverRegistered = true
+    }
+
+    fun refreshCastBridgeAsync() {
+        ioPool.execute {
+            val prevSig = EntropicCastBridge.latestSnapshot.signature
+            val snap = EntropicCastBridge.probeSnapshot(appCtx)
+            val changed = snap.signature != prevSig
+            if (snap.installed) {
+                mainHandler.post { ensureCastProviderObserver() }
+            }
+            if (changed || store.runtime.entropicCastInstalled != snap.installed) {
+                mainHandler.post {
+                    store.updateRuntime {
+                        it.copy(
+                            entropicCastInstalled = snap.installed,
+                            castPhase = snap.phase,
+                            castTargetName = snap.targetName,
+                            castSealed = snap.sealed,
+                            castSignature = snap.signature
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun ensureCastProviderObserver() {
+        if (castObserverRegistered) return
+        if (!EntropicCastBridge.isInstalled(appCtx)) return
+        val ok = runCatching {
+            appCtx.contentResolver.registerContentObserver(
+                EntropicCastBridge.PROVIDER_STATE_URI,
+                true,
+                castProviderObserver
+            )
+            true
+        }.getOrDefault(false)
+        if (ok) castObserverRegistered = true
     }
 
     // ========================================================================
@@ -903,6 +954,17 @@ class HardwareBridge(
     // ========================================================================
     // SYSTEM PANELS & POWER CONTROLLER (SLEEP / RESTART / SHUTDOWN)
     // ========================================================================
+
+    fun openCastSurface() {
+        if (!EntropicCastBridge.openPicker(appCtx)) {
+            openCastSettings()
+        }
+    }
+
+    fun stopActiveCast() {
+        EntropicCastBridge.stopActiveCast(appCtx)
+        mainHandler.postDelayed({ refreshCastBridgeAsync() }, 250L)
+    }
 
     fun openCastSettings() {
         launchFirstAvailable(

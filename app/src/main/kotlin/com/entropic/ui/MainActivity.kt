@@ -448,7 +448,8 @@ class MainActivity : Activity() {
         append(ls.use24HourClock).append('|').append(ls.showDateInClock).append('|').append(ls.audioMode.name).append('|')
         append(rt.isProjecting).append('|').append(rt.externalDisplayName).append('|')
         append(rt.latestDropApkName).append('|').append(rt.touchEditMode).append('|')
-        append(rt.entropicLinuxInstalled).append('|').append(rt.entropicDistros.size).append('|').append(rt.runningDistroCount)
+        append(rt.entropicLinuxInstalled).append('|').append(rt.entropicDistros.size).append('|').append(rt.runningDistroCount).append('|')
+        append(rt.castSignature)
     }
 
     private fun updateTopBarTelemetryInPlace(theme: ThemeState, rt: RuntimeState) {
@@ -486,7 +487,7 @@ class MainActivity : Activity() {
                 String.format(Locale.getDefault(), " · %.1f°C", rt.batteryTempC)
             } else ""
             tv.text = "${rt.batteryPct}%$tempPart"
-            tv.setTextColor(if (rt.batteryTempC >= 41f) Color.parseColor("#FF7A45") else fgColor)
+            tv.setTextColor(if (rt.batteryTempC >= 41f) DatumTokens.stopColor(theme) else fgColor)
         }
     }
 
@@ -508,10 +509,15 @@ class MainActivity : Activity() {
     private fun renderCanvas(theme: ThemeState) {
         val bgStart = safeColor(theme.canvasBg)
         val bgEnd = safeColor(theme.canvasBgEnd, bgStart)
-        rootFrame.background = GradientDrawable(
-            GradientDrawable.Orientation.TL_BR,
-            intArrayOf(bgStart, bgEnd)
-        )
+        if (bgStart == bgEnd) {
+            rootFrame.background = null
+            rootFrame.setBackgroundColor(bgStart)
+        } else {
+            rootFrame.background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(bgStart, bgEnd)
+            )
+        }
 
         if (theme.canvasImageFile.isNotBlank()) {
             canvasWallpaperView.visibility = View.VISIBLE
@@ -558,22 +564,31 @@ class MainActivity : Activity() {
         val fgColor = safeColor(theme.textPrimary)
         val mutedColor = safeColor(theme.textMuted)
         val accentColor = safeColor(theme.accent)
-        topBar.setPadding(0, 0, 0, dp(10))
+        val ruleColor = safeColor(theme.border)
+        val hoverFill = DatumTokens.hoverPlateColor(theme)
+        val provenColor = DatumTokens.provenColor(theme)
+        val cautionColor = DatumTokens.cautionColor(theme)
+        val stopColor = DatumTokens.stopColor(theme)
+        val railTextSp = (scales.trayIconDp * 0.62f).coerceIn(11.5f, 16.5f)
+        val railPadH = dp(12)
+        val railPadV = dp(8)
 
-        val castPill = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        fun makeHairlineV(): View = View(this).apply {
+            setBackgroundColor(ruleColor)
+            layoutParams = LinearLayout.LayoutParams(dp(1).coerceAtLeast(1), dp(22))
+        }
+
+        fun makeRailTextSegment(
+            label: String,
+            textColor: Int = fgColor,
+            activeUnderlineColor: Int? = null,
+            bold: Boolean = false,
+            onClick: (View) -> Unit
+        ): FrameLayout = FrameLayout(this).apply {
             isClickable = true
             isFocusable = true
-            setPadding(dp(10), dp(6), dp(12), dp(6))
-            val idleFill = if (rt.isProjecting) withAlpha(accentColor, 38) else withAlpha(safeColor(theme.surfaceBg), 185)
-            val idleStroke = if (rt.isProjecting) accentColor else withAlpha(safeColor(theme.border), 195)
-            val idleBg = GradientDrawable().apply {
-                setColor(idleFill); cornerRadius = dpF(10f); setStroke(dp(1), idleStroke)
-            }
-            val hoverBg = GradientDrawable().apply {
-                setColor(withAlpha(accentColor, 48)); cornerRadius = dpF(10f); setStroke(dp(1), accentColor)
-            }
+            val idleBg = DatumTokens.flatRect(this@MainActivity, Color.TRANSPARENT, radiusDp = 0f)
+            val hoverBg = DatumTokens.flatRect(this@MainActivity, hoverFill, radiusDp = 0f)
             background = idleBg
             setOnHoverListener { _, e ->
                 when (e.actionMasked) {
@@ -582,156 +597,130 @@ class MainActivity : Activity() {
                 }
                 false
             }
-            setOnClickListener { hardware.openCastSettings() }
+            setOnClickListener { onClick(this) }
 
-            val castGlyphSize = dp(scales.trayIconDp)
-            addView(object : View(this@MainActivity) {
-                private val d = GlyphDrawable(TrayGlyph.CAST, fgColor, accentColor, active = rt.isProjecting)
-                override fun onDraw(canvas: Canvas) {
-                    d.bounds = Rect(0, 0, width, height); d.draw(canvas)
-                }
-            }, LinearLayout.LayoutParams(castGlyphSize, castGlyphSize))
-
-            val castLabel = if (rt.isProjecting && rt.externalDisplayName.isNotBlank()) {
-                rt.externalDisplayName.take(18)
-            } else if (rt.isProjecting) "Projecting" else "Cast"
             addView(TextView(this@MainActivity).apply {
-                text = castLabel
-                textSize = (scales.trayIconDp * 0.62f).coerceIn(11f, 17f)
-                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                setTextColor(if (rt.isProjecting) accentColor else fgColor)
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { marginStart = dp(7) }
+                text = label
+                textSize = railTextSp
+                typeface = Typeface.create("sans-serif-medium", if (bold) Typeface.BOLD else Typeface.NORMAL)
+                setTextColor(textColor)
+                setPadding(railPadH, railPadV, railPadH, railPadV)
+                gravity = Gravity.CENTER_VERTICAL
+            }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_VERTICAL))
+
+            if (activeUnderlineColor != null) {
+                addView(View(this@MainActivity).apply {
+                    setBackgroundColor(activeUnderlineColor)
+                }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(2), Gravity.BOTTOM))
+            }
+        }
+
+        // Flush bottom hairline under the entire Datum rail
+        topBar.setPadding(0, 0, 0, dp(8))
+        topBar.gravity = Gravity.CENTER_VERTICAL
+
+        // 1. Cast segment (typography carries state; zero decorative LED dots or icons)
+        val castIsLive = rt.castPhase.equals(EntropicCastBridge.PHASE_CASTING, ignoreCase = true) || rt.isProjecting
+        val castIsProbing = rt.castPhase.equals(EntropicCastBridge.PHASE_PROBING, ignoreCase = true)
+        val castIsBlocked = rt.castPhase.equals(EntropicCastBridge.PHASE_ERROR, ignoreCase = true)
+        val castTarget = rt.castTargetName.ifBlank { rt.externalDisplayName }.take(18)
+        val castLabel = when {
+            castIsLive && castTarget.isNotBlank() -> "Cast · $castTarget"
+            castIsLive -> "Cast · Live"
+            castIsProbing -> "Cast · Probing"
+            castIsBlocked -> "Cast · Blocked"
+            else -> "Cast"
+        }
+        val castTextCol = when {
+            castIsLive -> accentColor
+            castIsProbing -> cautionColor
+            castIsBlocked -> stopColor
+            else -> fgColor
+        }
+        val castUnderline = when {
+            castIsLive -> accentColor
+            castIsProbing -> cautionColor
+            castIsBlocked -> stopColor
+            else -> null
+        }
+        topBar.addView(makeRailTextSegment(castLabel, castTextCol, castUnderline, bold = castIsLive) {
+            hardware.openCastSurface()
+        })
+
+        // 2. Conditional 1-tap Stop segment directly beside Cast when active
+        if (rt.entropicCastInstalled && (castIsLive || castIsProbing)) {
+            topBar.addView(makeHairlineV())
+            topBar.addView(makeRailTextSegment("Stop", accentColor, bold = true) {
+                hardware.stopActiveCast()
             })
         }
-        topBar.addView(castPill)
 
-        val sessionBtn = GlyphButtonView(
-            context = this, theme = theme,
-            drawable = GlyphDrawable(TrayGlyph.SESSION, fgColor, accentColor),
-            iconSizeDp = scales.trayIconDp, padDp = 7
-        ).apply {
-            contentDescription = "Session"
-            setOnClickListener { anchor ->
-                DesktopPopovers.showSessionPopover(
-                    context = this@MainActivity, anchorRoot = rootFrame, anchorView = anchor,
-                    store = store, hardware = hardware,
-                    onOpenAllApps = { openAllAppsModal() },
-                    onOpenAudioWizard = { openAudioWizard(isFirstLaunch = false) }
+        topBar.addView(makeHairlineV())
+
+        // 3. Session trigger (plain text, path of least resistance)
+        topBar.addView(makeRailTextSegment("Session", fgColor) { anchor ->
+            DesktopPopovers.showSessionPopover(
+                context = this@MainActivity, anchorRoot = rootFrame, anchorView = anchor,
+                store = store, hardware = hardware,
+                onOpenAllApps = { openAllAppsModal() },
+                onOpenAudioWizard = { openAudioWizard(isFirstLaunch = false) }
+            )
+        })
+
+        // 4. Coexistence Hook: EntropicLinux Systems segment (only when EntropicLinux is installed)
+        if (rt.entropicLinuxInstalled) {
+            topBar.addView(makeHairlineV())
+            val hasRunning = rt.runningDistroCount > 0
+            val systemsLabel = when {
+                hasRunning -> "Systems (${rt.runningDistroCount} live)"
+                rt.entropicDistros.isNotEmpty() -> "Systems (${rt.entropicDistros.size})"
+                else -> "Systems"
+            }
+            val systemsSeg = makeRailTextSegment(
+                label = systemsLabel,
+                textColor = if (hasRunning) provenColor else fgColor,
+                activeUnderlineColor = if (hasRunning) provenColor else null
+            ) { anchor ->
+                DesktopPopovers.showEntropicLinuxPopover(
+                    this@MainActivity, rootFrame, anchor, store, hardware
                 )
             }
-        }
-        topBar.addView(sessionBtn, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { marginStart = gap })
-
-        // Coexistence Hook: Top-bar EntropicLinux quick systems dropdown (only when EntropicLinux is installed)
-        if (rt.entropicLinuxInstalled) {
-            val greenCol = Color.parseColor("#22C55E")
-            val hasRunning = rt.runningDistroCount > 0
-            val linuxPill = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                isClickable = true
-                isFocusable = true
-                setPadding(dp(10), dp(6), dp(11), dp(6))
-                val idleFill = if (hasRunning) withAlpha(greenCol, 34) else withAlpha(safeColor(theme.surfaceBg), 185)
-                val idleStroke = if (hasRunning) greenCol else withAlpha(safeColor(theme.border), 195)
-                val idleBg = GradientDrawable().apply {
-                    setColor(idleFill); cornerRadius = dpF(10f); setStroke(dp(1), idleStroke)
-                }
-                val hoverBg = GradientDrawable().apply {
-                    setColor(withAlpha(accentColor, 48)); cornerRadius = dpF(10f); setStroke(dp(1), accentColor)
-                }
-                background = idleBg
-                setOnHoverListener { _, e ->
-                    when (e.actionMasked) {
-                        MotionEvent.ACTION_HOVER_ENTER -> background = hoverBg
-                        MotionEvent.ACTION_HOVER_EXIT -> background = idleBg
-                    }
-                    false
-                }
-                setOnClickListener { anchor ->
-                    DesktopPopovers.showEntropicLinuxPopover(
-                        this@MainActivity, rootFrame, anchor, store, hardware
+            systemsSeg.attachDesktopContextMenu { x, y ->
+                DesktopContextMenu.show(
+                    this@MainActivity, rootFrame, store.theme, x, y,
+                    listOf(
+                        ContextAction("Open EntropicLinux Console") { EntropicLinuxBridge.openConsole(this@MainActivity) },
+                        ContextAction("Sync Linux Systems") {
+                            hardware.refreshCatalogAndLinuxAsync()
+                            Toast.makeText(this@MainActivity, "Syncing EntropicLinux…", Toast.LENGTH_SHORT).show()
+                        }
                     )
-                }
-                attachDesktopContextMenu { x, y ->
-                    DesktopContextMenu.show(
-                        this@MainActivity, rootFrame, store.theme, x, y,
-                        listOf(
-                            ContextAction("Open EntropicLinux Console") { EntropicLinuxBridge.openConsole(this@MainActivity) },
-                            ContextAction("Sync Linux Systems") {
-                                hardware.refreshCatalogAndLinuxAsync()
-                                Toast.makeText(this@MainActivity, "Syncing EntropicLinux…", Toast.LENGTH_SHORT).show()
-                            }
-                        )
-                    )
-                }
-
-                val glyphPx = dp(scales.trayIconDp)
-                addView(object : View(this@MainActivity) {
-                    private val d = GlyphDrawable(
-                        TrayGlyph.LINUX,
-                        if (hasRunning) greenCol else fgColor,
-                        accentColor,
-                        active = hasRunning
-                    )
-                    override fun onDraw(canvas: Canvas) {
-                        d.bounds = Rect(0, 0, width, height); d.draw(canvas)
-                    }
-                }, LinearLayout.LayoutParams(glyphPx, glyphPx))
-
-                val pillLabel = when {
-                    hasRunning -> "Linux · ${rt.runningDistroCount} Live"
-                    rt.entropicDistros.isNotEmpty() -> "Linux (${rt.entropicDistros.size})"
-                    else -> "Linux"
-                }
-                addView(TextView(this@MainActivity).apply {
-                    text = pillLabel
-                    textSize = (scales.trayIconDp * 0.60f).coerceIn(11f, 16.5f)
-                    typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                    setTextColor(if (hasRunning) greenCol else fgColor)
-                    layoutParams = LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply { marginStart = dp(7) }
-                })
+                )
             }
-            topBar.addView(linuxPill, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { marginStart = gap })
+            topBar.addView(systemsSeg)
         }
 
         if (rt.touchEditMode) {
-            topBar.addView(makeChipBtn(this, theme, "Touch Edit: ON", accent = true) {
+            topBar.addView(makeHairlineV())
+            topBar.addView(makeRailTextSegment("Touch edit on", accentColor, accentColor) {
                 store.updateRuntime { it.copy(touchEditMode = false) }
-            }, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { marginStart = gap })
+            })
         }
 
         topBar.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
 
         if (rt.latestDropApkName.isNotBlank()) {
-            val dropPill = LinearLayout(this).apply {
+            val dropSeg = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(10), dp(5), dp(8), dp(5))
-                background = GradientDrawable().apply {
-                    setColor(withAlpha(accentColor, 38)); cornerRadius = dpF(10f); setStroke(dp(1), accentColor)
-                }
-                val iconSz = dp(16)
-                addView(object : View(this@MainActivity) {
-                    private val d = GlyphDrawable(TrayGlyph.DROP_APK, accentColor, accentColor)
-                    override fun onDraw(canvas: Canvas) { d.bounds = Rect(0, 0, width, height); d.draw(canvas) }
-                }, LinearLayout.LayoutParams(iconSz, iconSz))
+                setPadding(dp(10), dp(6), dp(8), dp(6))
+                background = DatumTokens.flatRect(this@MainActivity, withAlpha(accentColor, 34), accentColor, 1f, 2f)
                 addView(TextView(this@MainActivity).apply {
                     text = "Install ${rt.latestDropApkName.take(16)}"
                     textSize = 11.5f
-                    typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                     setTextColor(fgColor)
-                    setPadding(dp(6), 0, dp(8), 0)
+                    setPadding(0, 0, dp(8), 0)
                     setOnClickListener { hardware.installDropApk() }
                 })
                 addView(object : View(this@MainActivity) {
@@ -739,7 +728,7 @@ class MainActivity : Activity() {
                     override fun onDraw(canvas: Canvas) { d.bounds = Rect(0, 0, width, height); d.draw(canvas) }
                 }.apply { setOnClickListener { hardware.dismissCurrentDrop() } }, LinearLayout.LayoutParams(dp(14), dp(14)))
             }
-            topBar.addView(dropPill, LinearLayout.LayoutParams(
+            topBar.addView(dropSeg, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { marginEnd = gap })
         }
@@ -747,11 +736,14 @@ class MainActivity : Activity() {
         if (layoutState.trayEnabled) {
             val activeItems = layoutState.trayItems.filter { it.enabled }
             activeItems.forEachIndexed { idx, cfg ->
+                if (idx > 0 && (cfg.id == TrayItemId.CLOCK || cfg.id == TrayItemId.SETTINGS || cfg.id == TrayItemId.POWER)) {
+                    topBar.addView(makeHairlineV())
+                }
                 val itemView = buildTrayItemView(cfg.id, theme, layoutState, rt, fgColor, accentColor)
                 trayIconViews.add(itemView)
                 topBar.addView(itemView, LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { if (idx > 0) marginStart = gap })
+                ).apply { if (idx > 0) marginStart = dp(2) })
             }
         }
     }
@@ -847,11 +839,7 @@ class MainActivity : Activity() {
                 gravity = Gravity.CENTER_VERTICAL
                 isClickable = true
                 setPadding(dp(9), dp(6), dp(9), dp(6))
-                background = GradientDrawable().apply {
-                    setColor(withAlpha(safeColor(theme.surfaceBg), 175))
-                    cornerRadius = dpF(10f)
-                    setStroke(dp(1), withAlpha(safeColor(theme.border), 190))
-                }
+                background = DatumTokens.flatRect(this@MainActivity, Color.TRANSPARENT, radiusDp = 0f)
                 val batIconPx = dp(scales.trayIconDp)
                 val g = GlyphDrawable(
                     glyph = TrayGlyph.BATTERY, color = fgColor, accentColor = accentColor,
@@ -869,9 +857,9 @@ class MainActivity : Activity() {
                 } else ""
                 val batTv = TextView(this@MainActivity).apply {
                     text = "${rt.batteryPct}%$tempPart"
-                    textSize = (scales.trayIconDp * 0.56f).coerceIn(10.5f, 16f)
-                    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                    setTextColor(if (rt.batteryTempC >= 41f) Color.parseColor("#FF7A45") else fgColor)
+                    textSize = (scales.trayIconDp * 0.56f).coerceIn(10.5f, 15.5f)
+                    typeface = Typeface.MONOSPACE
+                    setTextColor(if (rt.batteryTempC >= 41f) DatumTokens.stopColor(theme) else fgColor)
                     layoutParams = LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
                     ).apply { marginStart = dp(6) }
@@ -881,20 +869,16 @@ class MainActivity : Activity() {
                 setOnClickListener {
                     val stateStr = if (rt.isCharging) "Charging" else "Battery"
                     val tStr = String.format(Locale.getDefault(), "%.1f°C", rt.batteryTempC)
-                    Toast.makeText(this@MainActivity, "$stateStr ${rt.batteryPct}% • Thermal $tStr", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@MainActivity, "$stateStr ${rt.batteryPct}% · $tStr", Toast.LENGTH_SHORT).show()
                 }
             }
             TrayItemId.CLOCK -> TextView(this).apply {
                 textSize = scales.clockScaleSp.toFloat()
-                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                typeface = Typeface.MONOSPACE
                 setTextColor(fgColor)
                 setPadding(dp(11), dp(5), dp(11), dp(5))
-                val idleBg = GradientDrawable().apply {
-                    setColor(withAlpha(safeColor(theme.surfaceBg), 175)); cornerRadius = dpF(10f); setStroke(dp(1), withAlpha(safeColor(theme.border), 190))
-                }
-                val hoverBg = GradientDrawable().apply {
-                    setColor(withAlpha(accentColor, 32)); cornerRadius = dpF(10f); setStroke(dp(1), accentColor)
-                }
+                val idleBg = DatumTokens.flatRect(this@MainActivity, Color.TRANSPARENT, radiusDp = 0f)
+                val hoverBg = DatumTokens.flatRect(this@MainActivity, DatumTokens.hoverPlateColor(theme), radiusDp = 0f)
                 background = idleBg
                 setOnHoverListener { _, e ->
                     when (e.actionMasked) {
@@ -1119,11 +1103,13 @@ class MainActivity : Activity() {
         val theme = store.theme
         dockHoverLabel.text = label
         dockHoverLabel.setTextColor(safeColor(theme.textPrimary))
-        dockHoverLabel.background = GradientDrawable().apply {
-            setColor(withAlpha(safeColor(theme.surfaceBg), 240))
-            cornerRadius = dpF(8f)
-            setStroke(dp(1), safeColor(theme.accent))
-        }
+        dockHoverLabel.background = DatumTokens.flatRect(
+            context = this,
+            fillColor = safeColor(theme.surfaceBg),
+            strokeColor = safeColor(theme.border),
+            strokeDp = 1f,
+            radiusDp = DatumTokens.RADIUS_WELL_DP
+        )
         val safeMargin = dp(store.layout.scales.tvSafeMarginDp)
         val lp = (dockHoverLabel.layoutParams as FrameLayout.LayoutParams).apply {
             gravity = when (store.layout.dockPosition) {

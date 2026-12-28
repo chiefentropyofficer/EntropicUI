@@ -946,10 +946,10 @@ object ThemeStudioModal {
         onPicked: (String) -> Unit
     ) {
         val swatches = listOf(
-            "#090D12", "#0E1621", "#131B26", "#1E293B", "#253345", "#334155",
-            "#111113", "#1D1C1E", "#2E3440", "#171C33", "#0B170D", "#22162B",
-            "#00E5FF", "#38BDF8", "#7C9CFF", "#88C0D0", "#22C55E", "#39FF14",
-            "#FFA726", "#FF8A2B", "#E95420", "#FF5C6C", "#E879F9", "#F5F1E8"
+            DatumTokens.HEX_GROUND, DatumTokens.HEX_WELL, DatumTokens.HEX_PLATE, DatumTokens.HEX_PLATE_HOVER, DatumTokens.HEX_RULE, DatumTokens.HEX_RULE_ACTIVE,
+            DatumTokens.HEX_PAPER_GROUND, DatumTokens.HEX_PAPER_PLATE, DatumTokens.HEX_PAPER_RULE, DatumTokens.HEX_INK, DatumTokens.HEX_INK_SECONDARY, DatumTokens.HEX_INK_MUTED,
+            DatumTokens.HEX_SIGNAL, DatumTokens.HEX_PAPER_SIGNAL, DatumTokens.HEX_PROVEN, DatumTokens.HEX_CAUTION, DatumTokens.HEX_STOP, DatumTokens.HEX_PAPER_PROVEN,
+            "#0E1621", "#2E3440", "#171C33", "#88C0D0", "#38BDF8", "#F5F1E8"
         )
         val dialog = Dialog(context, R.style.Theme_Entropic_Modal)
         val root = LinearLayout(context).apply {
@@ -957,9 +957,9 @@ object ThemeStudioModal {
             val pad = context.dp(16)
             setPadding(pad, pad, pad, pad)
             background = GradientDrawable().apply {
-                setColor(withAlpha(safeColor(theme.surfaceBg), 250))
-                cornerRadius = context.dpF(16f)
-                setStroke(context.dp(1), safeColor(theme.border))
+                setColor(safeColor(theme.surfaceBg))
+                cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
+                setStroke(context.dp(1).coerceAtLeast(1), safeColor(theme.border))
             }
         }
 

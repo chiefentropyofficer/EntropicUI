@@ -1,0 +1,106 @@
+package com.entropic.ui
+
+import android.content.Context
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+
+/**
+ * Canonical ENTROPIC // DATUM design language tokens.
+ *
+ * Pure Kotlin + Android SDK only. Shared verbatim across EntropicUI,
+ * EntropicLinux, and EntropicCast:
+ * - Flat matte grounds, zero blur, zero glow, zero decorative gradients.
+ * - 1dp hairline rules divide open fields; machined 0-4dp corners only.
+ * - Single signal accent (#E05A2B vermilion) reserved for live/active state.
+ * - Pinned dark HUD tokens keep Linux desktop overlays glare-free under Drafting Paper.
+ */
+object DatumTokens {
+
+    // Graphite Matte (default dark)
+    const val HEX_GROUND = "#111214"
+    const val HEX_WELL = "#0A0B0C"
+    const val HEX_PLATE = "#191B1E"
+    const val HEX_PLATE_HOVER = "#22252A"
+    const val HEX_RULE = "#2A2D32"
+    const val HEX_RULE_ACTIVE = "#474C54"
+    const val HEX_INK = "#ECEAE4"
+    const val HEX_INK_SECONDARY = "#9E9C94"
+    const val HEX_INK_MUTED = "#63615A"
+    const val HEX_SIGNAL = "#E05A2B"
+    const val HEX_SIGNAL_WASH = "#24E05A2B"
+    const val HEX_PROVEN = "#7DA678"
+    const val HEX_CAUTION = "#D4A14A"
+    const val HEX_STOP = "#C94A4A"
+
+    // Drafting Paper (optional light preset)
+    const val HEX_PAPER_GROUND = "#ECE9E2"
+    const val HEX_PAPER_WELL = "#E1DDD4"
+    const val HEX_PAPER_PLATE = "#F6F4EF"
+    const val HEX_PAPER_PLATE_HOVER = "#E5E1D7"
+    const val HEX_PAPER_RULE = "#C8C3B8"
+    const val HEX_PAPER_RULE_ACTIVE = "#8F8A7E"
+    const val HEX_PAPER_INK = "#17181A"
+    const val HEX_PAPER_INK_SECONDARY = "#52504A"
+    const val HEX_PAPER_INK_MUTED = "#8A867C"
+    const val HEX_PAPER_SIGNAL = "#C8431A"
+    const val HEX_PAPER_PROVEN = "#4B7546"
+    const val HEX_PAPER_CAUTION = "#9E6E1A"
+    const val HEX_PAPER_STOP = "#A62E2E"
+
+    // Pinned matte dark HUD tokens (never invert pale over live Wayland/Linux canvases)
+    const val HEX_HUD_GROUND = "#111214"
+    const val HEX_HUD_RULE = "#2A2D32"
+    const val HEX_HUD_INK = "#ECEAE4"
+
+    val GROUND: Int = Color.parseColor(HEX_GROUND)
+    val WELL: Int = Color.parseColor(HEX_WELL)
+    val PLATE: Int = Color.parseColor(HEX_PLATE)
+    val PLATE_HOVER: Int = Color.parseColor(HEX_PLATE_HOVER)
+    val RULE: Int = Color.parseColor(HEX_RULE)
+    val RULE_ACTIVE: Int = Color.parseColor(HEX_RULE_ACTIVE)
+    val INK: Int = Color.parseColor(HEX_INK)
+    val INK_SECONDARY: Int = Color.parseColor(HEX_INK_SECONDARY)
+    val INK_MUTED: Int = Color.parseColor(HEX_INK_MUTED)
+    val SIGNAL: Int = Color.parseColor(HEX_SIGNAL)
+    val SIGNAL_WASH: Int = Color.parseColor(HEX_SIGNAL_WASH)
+    val PROVEN: Int = Color.parseColor(HEX_PROVEN)
+    val CAUTION: Int = Color.parseColor(HEX_CAUTION)
+    val STOP: Int = Color.parseColor(HEX_STOP)
+
+    // Spatial constants (dp)
+    const val RAIL_HEIGHT_PHONE_DP = 40
+    const val RAIL_HEIGHT_TV_DP = 52
+    const val RADIUS_SEAM_DP = 0f
+    const val RADIUS_WELL_DP = 2f
+    const val RADIUS_BUTTON_DP = 4f
+
+    fun flatRect(
+        context: Context,
+        fillColor: Int,
+        strokeColor: Int = Color.TRANSPARENT,
+        strokeDp: Float = 0f,
+        radiusDp: Float = RADIUS_SEAM_DP
+    ): GradientDrawable = GradientDrawable().apply {
+        shape = GradientDrawable.RECTANGLE
+        setColor(fillColor)
+        cornerRadius = context.dpF(radiusDp)
+        if (strokeDp > 0f && strokeColor != Color.TRANSPARENT) {
+            setStroke(context.dp(strokeDp).coerceAtLeast(1), strokeColor)
+        }
+    }
+
+    /**
+     * Resolves a semantic status color that respects light ("Drafting Paper") vs dark polarity.
+     */
+    fun provenColor(theme: ThemeState): Int =
+        if (isLightColor(safeColor(theme.canvasBg))) Color.parseColor(HEX_PAPER_PROVEN) else PROVEN
+
+    fun cautionColor(theme: ThemeState): Int =
+        if (isLightColor(safeColor(theme.canvasBg))) Color.parseColor(HEX_PAPER_CAUTION) else CAUTION
+
+    fun stopColor(theme: ThemeState): Int =
+        if (isLightColor(safeColor(theme.canvasBg))) Color.parseColor(HEX_PAPER_STOP) else STOP
+
+    fun hoverPlateColor(theme: ThemeState): Int =
+        if (isLightColor(safeColor(theme.canvasBg))) Color.parseColor(HEX_PAPER_PLATE_HOVER) else PLATE_HOVER
+}

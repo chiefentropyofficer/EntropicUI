@@ -1012,7 +1012,7 @@ class SearchCapsuleOverlay(
                     glyph = TrayGlyph.LINUX
                 ) { EntropicLinuxBridge.openConsole(context) })
             }
-            add(SearchResultItem("act_cast", "Wireless Projection / Cast", "System Action", SearchResultKind.SYSTEM_ACTION, 0, glyph = TrayGlyph.CAST) { hardware.openCastSettings() })
+            add(SearchResultItem("act_cast", "Cast Display", "System Action", SearchResultKind.SYSTEM_ACTION, 0, glyph = TrayGlyph.CAST) { hardware.openCastSurface() })
             add(SearchResultItem("act_wifi", "Wi-Fi & Internet Panel", "System Action", SearchResultKind.SYSTEM_ACTION, 0, glyph = TrayGlyph.WIFI) { hardware.openInternetPanel() })
             add(SearchResultItem("act_bt", "Bluetooth & Peripherals", "System Action", SearchResultKind.SYSTEM_ACTION, 0, glyph = TrayGlyph.BLUETOOTH) { hardware.openBluetoothSettings() })
             add(SearchResultItem("act_audio_setup", "Audio Routing Setup Wizard", "System Action", SearchResultKind.SYSTEM_ACTION, 0, glyph = TrayGlyph.VOLUME) { onOpenAudioWizard() })

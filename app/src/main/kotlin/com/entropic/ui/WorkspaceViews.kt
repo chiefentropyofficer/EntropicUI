@@ -443,13 +443,13 @@ class TileCardView(
         val borderCol = when {
             active -> accent
             isTransparent -> withAlpha(safeColor(theme.border), 95)
-            else -> withAlpha(safeColor(theme.border), 210)
+            else -> safeColor(theme.border)
         }
-        val strokeW = context.dp(if (active) 2 else 1)
-        val glowFill = if (active) withAlpha(accent, 18) else Color.TRANSPARENT
+        val strokeW = context.dp(1).coerceAtLeast(1)
+        val tintFill = if (active) withAlpha(accent, 18) else Color.TRANSPARENT
 
         borderOverlay.background = GradientDrawable().apply {
-            setColor(glowFill)
+            setColor(tintFill)
             cornerRadius = radiusPx
             setStroke(strokeW, borderCol)
         }
@@ -457,7 +457,7 @@ class TileCardView(
 }
 
 /**
- * Repositionable floating desktop dock (Bottom, Left, or Right).
+ * Repositionable flat Datum edge dock (Bottom, Left, or Right).
  */
 class FloatingDockView(
     context: Context,
@@ -486,9 +486,9 @@ class FloatingDockView(
         background = GradientDrawable().apply {
             setColor(withAlpha(safeColor(theme.dockBg), theme.dockAlpha))
             cornerRadius = context.dpF(theme.dockCornerDp.toFloat())
-            setStroke(context.dp(1), withAlpha(safeColor(theme.border), 215))
+            setStroke(context.dp(1).coerceAtLeast(1), safeColor(theme.border))
         }
-        elevation = context.dpF(10f)
+        elevation = 0f
 
         val iconPx = context.dp(dockConfig.scales.dockIconDp)
         val hoverFactor = dockConfig.scales.dockHoverScalePct / 100f
@@ -529,20 +529,19 @@ class FloatingDockView(
             ))
 
             val isLiveDistro = app?.isRunning == true
-            val dotSize = context.dp(if (isLiveDistro) 6 else 4)
-            val dotView = View(context).apply {
+            val isVertDock = dockConfig.dockPosition != DockPosition.BOTTOM
+            val tickW = context.dp(if (isVertDock) 2 else 14)
+            val tickH = context.dp(if (isVertDock) 14 else 2)
+            val tickView = View(context).apply {
                 alpha = if (isLiveDistro) 1f else 0f
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(if (isLiveDistro) Color.parseColor("#22C55E") else accentCol)
-                }
+                setBackgroundColor(if (isLiveDistro) DatumTokens.provenColor(theme) else accentCol)
             }
             val dotGravity = when (dockConfig.dockPosition) {
                 DockPosition.BOTTOM -> Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
                 DockPosition.LEFT -> Gravity.START or Gravity.CENTER_VERTICAL
                 DockPosition.RIGHT -> Gravity.END or Gravity.CENTER_VERTICAL
             }
-            itemContainer.addView(dotView, FrameLayout.LayoutParams(dotSize, dotSize, dotGravity))
+            itemContainer.addView(tickView, FrameLayout.LayoutParams(tickW, tickH, dotGravity))
 
             itemContainer.setOnHoverListener { v, event ->
                 when (event.actionMasked) {
@@ -555,14 +554,14 @@ class FloatingDockView(
                         val ty = if (dockConfig.dockPosition == DockPosition.BOTTOM) -inwardShiftPx else 0f
                         v.animate().scaleX(hoverFactor).scaleY(hoverFactor)
                             .translationX(tx).translationY(ty).setDuration(105L).start()
-                        dotView.animate().alpha(1f).setDuration(105L).start()
+                        tickView.animate().alpha(1f).setDuration(105L).start()
                         if (dockConfig.dockShowLabelsOnHover) onHoverAppLabel(appName)
                     }
                     MotionEvent.ACTION_HOVER_EXIT -> {
                         v.animate().scaleX(1f).scaleY(1f)
                             .translationX(0f).translationY(0f).setDuration(110L).start()
                         if (!isLiveDistro) {
-                            dotView.animate().alpha(0f).setDuration(110L).start()
+                            tickView.animate().alpha(0f).setDuration(110L).start()
                         }
                         onHoverAppLabel(null)
                     }
@@ -589,16 +588,8 @@ class FloatingDockView(
             gravity = Gravity.CENTER
             isClickable = true
             isLongClickable = false
-            val idleBg = GradientDrawable().apply {
-                setColor(withAlpha(safeColor(theme.surfaceBg), 175))
-                cornerRadius = context.dpF(12f)
-                setStroke(context.dp(1), safeColor(theme.border))
-            }
-            val hoverBg = GradientDrawable().apply {
-                setColor(withAlpha(accentCol, 36))
-                cornerRadius = context.dpF(12f)
-                setStroke(context.dp(1), accentCol)
-            }
+            val idleBg = DatumTokens.flatRect(context, safeColor(theme.surfaceBg), safeColor(theme.border), 1f, DatumTokens.RADIUS_WELL_DP)
+            val hoverBg = DatumTokens.flatRect(context, DatumTokens.hoverPlateColor(theme), accentCol, 1f, DatumTokens.RADIUS_WELL_DP)
             background = idleBg
 
             val plusIcon = object : View(context) {
@@ -614,7 +605,7 @@ class FloatingDockView(
             if (isDockEmpty && !isVertical) {
                 setPadding(context.dp(14), 0, context.dp(14), 0)
                 addView(TextView(context).apply {
-                    text = "Add Apps"
+                    text = "Add apps"
                     textSize = 13f
                     typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                     setTextColor(safeColor(theme.textMuted))
@@ -653,9 +644,9 @@ class TargetHighlightOverlay(context: Context) : View(context) {
 
     private var targetRects: List<RectF> = emptyList()
     private var badgeText: String = ""
-    private var accentColor: Int = Color.parseColor("#00E5FF")
-    private var badgeBgColor: Int = Color.parseColor("#0E151E")
-    private var badgeTextColor: Int = Color.WHITE
+    private var accentColor: Int = DatumTokens.SIGNAL
+    private var badgeBgColor: Int = DatumTokens.PLATE
+    private var badgeTextColor: Int = DatumTokens.INK
 
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
@@ -673,7 +664,7 @@ class TargetHighlightOverlay(context: Context) : View(context) {
         targetRects = rects
         badgeText = label
         accentColor = safeColor(theme.accent)
-        badgeBgColor = withAlpha(safeColor(theme.surfaceBg), 245)
+        badgeBgColor = safeColor(theme.surfaceBg)
         badgeTextColor = safeColor(theme.textPrimary)
         visibility = if (rects.isEmpty()) GONE else VISIBLE
         invalidate()
@@ -682,7 +673,7 @@ class TargetHighlightOverlay(context: Context) : View(context) {
     override fun onDraw(canvas: Canvas) {
         if (targetRects.isEmpty()) return
 
-        val corner = context.dpF(12f)
+        val corner = context.dpF(2f)
         val inset = context.dpF(2f)
         strokePaint.color = accentColor
         strokePaint.strokeWidth = context.dpF(2.2f)

@@ -42,6 +42,11 @@
         <package android:name="in.sunilpaulmathew.ashell" />
         <package android:name="com.entropic.linux" />
         <provider android:authorities="com.entropic.linux.provider" />
+        <package android:name="com.entropic.cast" />
+        <provider android:authorities="com.entropic.cast.provider" />
+        <intent>
+            <action android:name="com.entropic.cast.action.OPEN_PICKER" />
+        </intent>
     </queries>
 
     <application

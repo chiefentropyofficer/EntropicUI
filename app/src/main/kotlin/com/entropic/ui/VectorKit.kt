@@ -76,7 +76,7 @@ class GlyphDrawable(
     var muted: Boolean = false,
     var charging: Boolean = false,
     var audioBadge: AudioBadgeState = AudioBadgeState.NONE,
-    var badgeCutoutColor: Int = Color.parseColor("#090D12"),
+    var badgeCutoutColor: Int = DatumTokens.GROUND,
     var mirrorHorizontal: Boolean = false
 ) : Drawable() {
 
@@ -1358,19 +1358,18 @@ class GlyphButtonView(
     private fun applyBg() {
         val accent = safeColor(theme.accent)
         val fill = when {
-            highlighted -> withAlpha(accent, 42)
-            hovered -> withAlpha(accent, 28)
-            else -> withAlpha(safeColor(theme.surfaceBg), 175)
+            highlighted -> withAlpha(accent, 36)
+            hovered -> DatumTokens.hoverPlateColor(theme)
+            else -> Color.TRANSPARENT
         }
-        val stroke = when {
-            highlighted || hovered -> accent
-            else -> withAlpha(safeColor(theme.border), 190)
-        }
-        background = GradientDrawable().apply {
-            setColor(fill)
-            cornerRadius = context.dpF(10f)
-            setStroke(context.dp(1), stroke)
-        }
+        val stroke = if (highlighted) accent else Color.TRANSPARENT
+        background = DatumTokens.flatRect(
+            context = context,
+            fillColor = fill,
+            strokeColor = stroke,
+            strokeDp = if (highlighted) 1f else 0f,
+            radiusDp = 0f
+        )
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
