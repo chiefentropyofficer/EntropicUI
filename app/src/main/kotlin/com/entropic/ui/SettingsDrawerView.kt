@@ -189,10 +189,13 @@ class SettingsDrawerOverlay(
         )
         val targetW = anchors.oneThirdWidthPx
         drawerShell.layoutParams = LayoutParams(targetW, LayoutParams.MATCH_PARENT, drawerGravity)
-        drawerShell.background = GradientDrawable().apply {
-            setColor(withAlpha(safeColor(theme.surfaceBg), 246))
-            setStroke(context.dp(1), safeColor(theme.border))
-        }
+        drawerShell.background = DatumDrawables.hairlineBorder(
+            context = context,
+            bgColor = DatumTokens.plateColor(theme),
+            left = drawerGravity == Gravity.END,
+            right = drawerGravity == Gravity.START,
+            ruleColor = DatumTokens.ruleActiveColor(theme)
+        )
 
         renderPinnedHeader(theme, layoutState)
         renderSections(theme, layoutState)
@@ -204,14 +207,19 @@ class SettingsDrawerOverlay(
     }
 
     // ========================================================================
-    // PINNED MASTER VISIBILITY HEADER
+    // COMPACT PINNED TITLE HEADER (100% of body below scrolls freely)
     // ========================================================================
 
     private fun renderPinnedHeader(theme: ThemeState, layoutState: LayoutState) {
         pinnedHeader.removeAllViews()
-        val padH = context.dp(18)
-        pinnedHeader.setPadding(padH, context.dp(16), padH, context.dp(12))
-        pinnedHeader.setBackgroundColor(withAlpha(safeColor(theme.canvasBg), 120))
+        val padH = context.dp(16)
+        pinnedHeader.setPadding(padH, context.dp(10), padH, context.dp(10))
+        pinnedHeader.background = DatumDrawables.hairlineBorder(
+            context = context,
+            bgColor = DatumTokens.groundColor(theme),
+            bottom = true,
+            ruleColor = DatumTokens.ruleColor(theme)
+        )
 
         val titleRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -223,15 +231,18 @@ class SettingsDrawerOverlay(
         }
         titleCol.addView(TextView(context).apply {
             text = "EntropicUI"
-            textSize = 19f
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            setTextColor(safeColor(theme.textPrimary))
+            textSize = 15f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setTextColor(DatumTokens.inkColor(theme))
         })
         titleCol.addView(TextView(context).apply {
-            val profTag = if (layoutState.activeProfile == ScaleProfileMode.TV) "TV" else "Phone"
-            text = "$profTag  •  ${layoutState.grid.rows}×${layoutState.grid.cols}  •  ${theme.name}"
-            textSize = 11.5f
-            setTextColor(safeColor(theme.accent))
+            val profTag = if (layoutState.activeProfile == ScaleProfileMode.TV) "TV 1.35×" else "Phone"
+            val gridTag = if (layoutState.grid.rows == 1 && layoutState.grid.cols == 2) "2:1" else "${layoutState.grid.rows}×${layoutState.grid.cols}"
+            text = "$profTag · $gridTag · ${theme.name}"
+            textSize = 11f
+            typeface = Typeface.MONOSPACE
+            fontFeatureSettings = "tnum"
+            setTextColor(DatumTokens.inkSecondaryColor(theme))
         })
         titleRow.addView(titleCol)
 
@@ -239,10 +250,10 @@ class SettingsDrawerOverlay(
             context, theme,
             GlyphDrawable(
                 TrayGlyph.UNDO,
-                if (store.canUndo()) safeColor(theme.textPrimary) else withAlpha(safeColor(theme.textMuted), 100),
-                safeColor(theme.accent)
+                if (store.canUndo()) DatumTokens.inkColor(theme) else DatumTokens.inkMutedColor(theme),
+                DatumTokens.signalColor(theme)
             ),
-            iconSizeDp = 16, padDp = 7
+            iconSizeDp = 15, padDp = 6
         ).apply {
             isEnabled = store.canUndo()
             setOnClickListener {
@@ -253,89 +264,96 @@ class SettingsDrawerOverlay(
         }
         titleRow.addView(undoBtn, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { marginEnd = context.dp(8) })
+        ).apply { marginEnd = context.dp(6) })
 
         val closeBtn = GlyphButtonView(
             context, theme,
-            GlyphDrawable(TrayGlyph.CLOSE, safeColor(theme.textPrimary), safeColor(theme.accent)),
-            iconSizeDp = 16, padDp = 7
+            GlyphDrawable(TrayGlyph.CLOSE, DatumTokens.inkColor(theme), DatumTokens.signalColor(theme)),
+            iconSizeDp = 15, padDp = 6
         ).apply { setOnClickListener { close() } }
         titleRow.addView(closeBtn)
         pinnedHeader.addView(titleRow)
-
-        val masterCard = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(context.dp(8), context.dp(6), context.dp(8), context.dp(6))
-            background = GradientDrawable().apply {
-                setColor(withAlpha(safeColor(theme.surfaceBg), 210))
-                cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
-                setStroke(context.dp(1), safeColor(theme.border))
-            }
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = context.dp(12) }
-        }
-        masterCard.addView(EntropicSwitch(context, theme, "Status Tray", layoutState.trayEnabled) { checked ->
-            store.updateLayout { it.copy(trayEnabled = checked) }
-        })
-        masterCard.addView(EntropicSwitch(context, theme, "Dock", layoutState.dockEnabled) { checked ->
-            store.updateLayout { it.copy(dockEnabled = checked) }
-        })
-        masterCard.addView(EntropicSwitch(context, theme, "Search", layoutState.searchEnabled) { checked ->
-            store.updateLayout { it.copy(searchEnabled = checked) }
-        })
-        masterCard.addView(EntropicSwitch(context, theme, "Corner App Drawer", layoutState.appDrawerEnabled) { checked ->
-            store.updateLayout { it.copy(appDrawerEnabled = checked) }
-        })
-        if (layoutState.appDrawerEnabled) {
-            masterCard.addView(makeChoiceRow(
-                theme,
-                listOf(
-                    "Start Menu" to (layoutState.appDrawerStyle == AppDrawerStyle.START_MENU),
-                    "Ubuntu Grid" to (layoutState.appDrawerStyle == AppDrawerStyle.UBUNTU_GRID)
-                )
-            ) { idx ->
-                val style = if (idx == 0) AppDrawerStyle.START_MENU else AppDrawerStyle.UBUNTU_GRID
-                store.updateLayout(recordUndo = false) { it.copy(appDrawerStyle = style) }
-            }.apply {
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { topMargin = context.dp(6); bottomMargin = context.dp(2) }
-            })
-        }
-        pinnedHeader.addView(masterCard)
-
-        pinnedHeader.addView(View(context).apply {
-            setBackgroundColor(withAlpha(safeColor(theme.border), 160))
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, context.dp(1)
-            ).apply { topMargin = context.dp(12) }
-        })
     }
 
     // ========================================================================
-    // 5 CONSOLIDATED INSPECTOR SECTIONS
+    // SCROLLABLE VISIBILITY TOGGLES + 5 CONSOLIDATED INSPECTOR SECTIONS
     // ========================================================================
 
     private fun renderSections(theme: ThemeState, layoutState: LayoutState) {
         sectionsContainer.removeAllViews()
         sectionAnchors.clear()
-        val padH = context.dp(16)
-        sectionsContainer.setPadding(padH, context.dp(12), padH, context.dp(28))
+        sectionsContainer.setPadding(0, 0, 0, context.dp(24))
 
-        addCollapsibleSection("grid", "Grid & Tiles", theme, hasReset = true) {
+        // Master visibility toggles live inside the scroll area so nothing crushes the bottom half
+        val ruleCol = DatumTokens.ruleColor(theme)
+        fun addHairlineRow(view: View) {
+            val rowWrap = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(context.dp(8), 0, context.dp(8), 0)
+                background = DatumDrawables.hairlineBorder(
+                    context = context,
+                    bgColor = Color.TRANSPARENT,
+                    bottom = true,
+                    ruleColor = ruleCol
+                )
+            }
+            rowWrap.addView(view)
+            sectionsContainer.addView(rowWrap, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ))
+        }
+
+        addHairlineRow(EntropicSwitch(context, theme, "Status tray", layoutState.trayEnabled) { checked ->
+            store.updateLayout { it.copy(trayEnabled = checked) }
+        })
+        addHairlineRow(EntropicSwitch(context, theme, "Dock strip", layoutState.dockEnabled) { checked ->
+            store.updateLayout { it.copy(dockEnabled = checked) }
+        })
+        addHairlineRow(EntropicSwitch(context, theme, "Search", layoutState.searchEnabled) { checked ->
+            store.updateLayout { it.copy(searchEnabled = checked) }
+        })
+        addHairlineRow(EntropicSwitch(context, theme, "App drawer", layoutState.appDrawerEnabled) { checked ->
+            store.updateLayout { it.copy(appDrawerEnabled = checked) }
+        })
+        if (layoutState.appDrawerEnabled) {
+            val styleWrap = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(context.dp(16), context.dp(8), context.dp(16), context.dp(10))
+                background = DatumDrawables.hairlineBorder(
+                    context = context,
+                    bgColor = Color.TRANSPARENT,
+                    bottom = true,
+                    ruleColor = ruleCol
+                )
+            }
+            styleWrap.addView(makeChoiceRow(
+                theme,
+                listOf(
+                    "Start menu" to (layoutState.appDrawerStyle == AppDrawerStyle.START_MENU),
+                    "Ubuntu grid" to (layoutState.appDrawerStyle == AppDrawerStyle.UBUNTU_GRID)
+                )
+            ) { idx ->
+                val style = if (idx == 0) AppDrawerStyle.START_MENU else AppDrawerStyle.UBUNTU_GRID
+                store.updateLayout(recordUndo = false) { it.copy(appDrawerStyle = style) }
+            })
+            sectionsContainer.addView(styleWrap, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ))
+        }
+
+        addCollapsibleSection("grid", "Grid & tiles", theme, hasReset = true) {
             renderGridAndTilesSection(it, theme, layoutState)
         }
         addCollapsibleSection("search", "Search", theme, hasReset = true) {
             renderSearchSection(it, theme, layoutState)
         }
-        addCollapsibleSection("tray", "Status Tray", theme, hasReset = true) {
+        addCollapsibleSection("tray", "Status tray", theme, hasReset = true) {
             renderTraySection(it, theme, layoutState)
         }
         addCollapsibleSection("dock", "Dock", theme, hasReset = true) {
             renderDockSection(it, theme, layoutState)
         }
-        addCollapsibleSection("theme", "Theme & System", theme, hasReset = true) {
+        addCollapsibleSection("theme", "Theme & system", theme, hasReset = true) {
             renderThemeAndSystemSection(it, theme, layoutState)
         }
     }
@@ -348,26 +366,34 @@ class SettingsDrawerOverlay(
         populateBody: (LinearLayout) -> Unit
     ) {
         val isOpen = expandedSections.contains(id)
-        val card = LinearLayout(context).apply {
+        val ruleCol = DatumTokens.ruleColor(theme)
+        val section = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            background = GradientDrawable().apply {
-                setColor(withAlpha(safeColor(theme.canvasBg), if (isOpen) 150 else 95))
-                cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
-                setStroke(
-                    context.dp(1),
-                    if (isOpen) withAlpha(safeColor(theme.accent), 120) else withAlpha(safeColor(theme.border), 150)
-                )
-            }
+            background = DatumDrawables.hairlineBorder(
+                context = context,
+                bgColor = if (isOpen) DatumTokens.groundColor(theme) else Color.TRANSPARENT,
+                bottom = true,
+                ruleColor = ruleCol
+            )
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = context.dp(10) }
+            )
         }
-        sectionAnchors[id] = card
+        sectionAnchors[id] = section
 
         val headerRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(context.dp(14), context.dp(12), context.dp(12), context.dp(12))
+            setPadding(context.dp(16), context.dp(11), context.dp(14), context.dp(11))
+            if (isOpen) {
+                background = DatumDrawables.selectionRow(
+                    context = context,
+                    bgColor = DatumTokens.groundColor(theme),
+                    signalWash = DatumTokens.signalWashColor(theme),
+                    signalColor = DatumTokens.signalColor(theme),
+                    bottomRuleColor = ruleCol
+                )
+            }
             setOnClickListener {
                 if (expandedSections.contains(id)) expandedSections.remove(id) else expandedSections.add(id)
                 rebuildDrawer(preserveScroll = true)
@@ -377,15 +403,15 @@ class SettingsDrawerOverlay(
         val chevron = object : View(context) {
             private val d = GlyphDrawable(
                 if (isOpen) TrayGlyph.CHEVRON_DOWN else TrayGlyph.CHEVRON_RIGHT,
-                if (isOpen) safeColor(theme.accent) else safeColor(theme.textMuted),
-                safeColor(theme.accent)
+                if (isOpen) DatumTokens.inkColor(theme) else DatumTokens.inkSecondaryColor(theme),
+                DatumTokens.signalColor(theme)
             )
             override fun onDraw(canvas: Canvas) {
                 d.bounds = Rect(0, 0, width, height)
                 d.draw(canvas)
             }
         }.apply {
-            layoutParams = LinearLayout.LayoutParams(context.dp(16), context.dp(16)).apply {
+            layoutParams = LinearLayout.LayoutParams(context.dp(14), context.dp(14)).apply {
                 marginEnd = context.dp(10)
             }
         }
@@ -393,23 +419,26 @@ class SettingsDrawerOverlay(
 
         headerRow.addView(TextView(context).apply {
             text = title
-            textSize = 14f
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            setTextColor(if (isOpen) safeColor(theme.textPrimary) else safeColor(theme.textMuted))
+            textSize = 13.5f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setTextColor(if (isOpen) DatumTokens.inkColor(theme) else DatumTokens.inkSecondaryColor(theme))
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
 
         if (isOpen && hasReset) {
             headerRow.addView(TextView(context).apply {
                 text = "Reset"
-                textSize = 11.5f
-                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                setTextColor(safeColor(theme.accent))
-                setPadding(context.dp(9), context.dp(4), context.dp(9), context.dp(4))
-                background = GradientDrawable().apply {
-                    setColor(withAlpha(safeColor(theme.accent), 26))
-                    cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
-                }
+                textSize = 11f
+                typeface = Typeface.MONOSPACE
+                setTextColor(DatumTokens.inkSecondaryColor(theme))
+                setPadding(context.dp(8), context.dp(3), context.dp(8), context.dp(3))
+                background = DatumDrawables.flatPlate(
+                    context = context,
+                    bgColor = Color.TRANSPARENT,
+                    strokeColor = DatumTokens.ruleActiveColor(theme),
+                    strokeDp = DatumTokens.RULE_STROKE_DP,
+                    radiusDp = DatumTokens.RADIUS_WELL_DP
+                )
                 setOnClickListener {
                     if (id == "tray") store.resetTrayItems() else store.resetSectionScales(id)
                     lastStructuralSignature = ""
@@ -418,18 +447,18 @@ class SettingsDrawerOverlay(
             })
         }
 
-        card.addView(headerRow)
+        section.addView(headerRow)
 
         if (isOpen) {
             val body = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(context.dp(14), context.dp(4), context.dp(14), context.dp(14))
+                setPadding(context.dp(16), context.dp(8), context.dp(16), context.dp(14))
             }
             populateBody(body)
-            card.addView(body)
+            section.addView(body)
         }
 
-        sectionsContainer.addView(card)
+        sectionsContainer.addView(section)
     }
 
     private fun addFineTuneBlock(
