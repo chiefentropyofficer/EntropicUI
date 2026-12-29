@@ -53,7 +53,7 @@ class SettingsDrawerOverlay(
     private val drawerShell = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         isClickable = true
-        elevation = context.dpF(20f)
+        elevation = 0f
     }
 
     private val pinnedHeader = LinearLayout(context).apply {
@@ -180,7 +180,14 @@ class SettingsDrawerOverlay(
         val layoutState = store.layout
 
         val drawerGravity = if (layoutState.dockPosition == DockPosition.RIGHT) Gravity.START else Gravity.END
-        val targetW = context.dp(400).coerceAtMost((resources.displayMetrics.widthPixels * 0.86f).toInt())
+        val isTv = store.layout.scales.tvSafeMarginDp >= 24
+        val anchors = DatumAnchors.compute(
+            context = context,
+            viewportWidthPx = resources.displayMetrics.widthPixels,
+            viewportHeightPx = resources.displayMetrics.heightPixels,
+            isTvDisplay = isTv
+        )
+        val targetW = anchors.oneThirdWidthPx
         drawerShell.layoutParams = LayoutParams(targetW, LayoutParams.MATCH_PARENT, drawerGravity)
         drawerShell.background = GradientDrawable().apply {
             setColor(withAlpha(safeColor(theme.surfaceBg), 246))
@@ -261,7 +268,7 @@ class SettingsDrawerOverlay(
             setPadding(context.dp(8), context.dp(6), context.dp(8), context.dp(6))
             background = GradientDrawable().apply {
                 setColor(withAlpha(safeColor(theme.surfaceBg), 210))
-                cornerRadius = context.dpF(12f)
+                cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                 setStroke(context.dp(1), safeColor(theme.border))
             }
             layoutParams = LinearLayout.LayoutParams(
@@ -345,7 +352,7 @@ class SettingsDrawerOverlay(
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable().apply {
                 setColor(withAlpha(safeColor(theme.canvasBg), if (isOpen) 150 else 95))
-                cornerRadius = context.dpF(12f)
+                cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                 setStroke(
                     context.dp(1),
                     if (isOpen) withAlpha(safeColor(theme.accent), 120) else withAlpha(safeColor(theme.border), 150)
@@ -401,7 +408,7 @@ class SettingsDrawerOverlay(
                 setPadding(context.dp(9), context.dp(4), context.dp(9), context.dp(4))
                 background = GradientDrawable().apply {
                     setColor(withAlpha(safeColor(theme.accent), 26))
-                    cornerRadius = context.dpF(7f)
+                    cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                 }
                 setOnClickListener {
                     if (id == "tray") store.resetTrayItems() else store.resetSectionScales(id)
@@ -468,7 +475,7 @@ class SettingsDrawerOverlay(
         val scales = layoutState.scales
         val grid = layoutState.grid
 
-        body.addView(makeSubLabel("1-CLICK DESKTOP PRESETS", theme))
+        body.addView(makeSubLabel("Desktop presets", theme))
         val wsPresetRow1 = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
@@ -552,7 +559,7 @@ class SettingsDrawerOverlay(
         }
         body.addView(presetRow)
 
-        body.addView(makeSubLabel("SPACING & RADIUS", theme))
+        body.addView(makeSubLabel("Spacing and radius", theme))
         body.addView(makeScaleSlider(
             label = "Grid Padding", min = 0, max = 44, current = scales.heroPaddingDp, unit = "dp",
             target = HighlightTarget.WORKSPACE_FRAME, theme = theme
@@ -608,7 +615,7 @@ class SettingsDrawerOverlay(
 
     private fun renderSearchSection(body: LinearLayout, theme: ThemeState, layoutState: LayoutState) {
         val cfg = layoutState.search
-        body.addView(makeSubLabel("DISPLAY MODE", theme))
+        body.addView(makeSubLabel("Display mode", theme))
         body.addView(makeChoiceRow(
             theme,
             listOf(
@@ -678,7 +685,7 @@ class SettingsDrawerOverlay(
     private fun renderTraySection(body: LinearLayout, theme: ThemeState, layoutState: LayoutState) {
         val scales = layoutState.scales
 
-        body.addView(makeSubLabel("ITEMS & ORDER (ZERO-GAP REFLOW)", theme))
+        body.addView(makeSubLabel("Items and order", theme))
         layoutState.trayItems.forEachIndexed { idx, item ->
             val row = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -686,7 +693,7 @@ class SettingsDrawerOverlay(
                 setPadding(context.dp(8), context.dp(4), context.dp(6), context.dp(4))
                 background = GradientDrawable().apply {
                     setColor(withAlpha(safeColor(theme.surfaceBg), if (item.enabled) 160 else 85))
-                    cornerRadius = context.dpF(9f)
+                    cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                     setStroke(context.dp(1), withAlpha(safeColor(theme.border), 140))
                 }
                 layoutParams = LinearLayout.LayoutParams(
@@ -769,7 +776,7 @@ class SettingsDrawerOverlay(
 
     private fun renderDockSection(body: LinearLayout, theme: ThemeState, layoutState: LayoutState) {
         val scales = layoutState.scales
-        body.addView(makeSubLabel("POSITION", theme))
+        body.addView(makeSubLabel("Position", theme))
         body.addView(makeChoiceRow(
             theme,
             listOf(
@@ -850,7 +857,7 @@ class SettingsDrawerOverlay(
                     setPadding(context.dp(10), context.dp(9), context.dp(10), context.dp(9))
                     background = GradientDrawable().apply {
                         setColor(safeColor(preset.surfaceBg))
-                        cornerRadius = context.dpF(10f)
+                        cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                         setStroke(
                             context.dp(if (active) 2 else 1),
                             if (active) safeColor(preset.accent) else safeColor(preset.border)
@@ -915,7 +922,7 @@ class SettingsDrawerOverlay(
         }
         body.addView(bgRow)
 
-        body.addView(makeSubLabel("DISPLAY & AUDIO", theme))
+        body.addView(makeSubLabel("Display and audio", theme))
         body.addView(makeChoiceRow(
             theme,
             listOf(
@@ -953,16 +960,16 @@ class SettingsDrawerOverlay(
 
         // EntropicLinux Coexistence Status Card
         val rt = store.runtime
-        body.addView(makeSubLabel("ENTROPICLINUX COEXISTENCE", theme))
+        body.addView(makeSubLabel("EntropicLinux coexistence", theme))
         val linuxCard = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(context.dp(12), context.dp(10), context.dp(12), context.dp(10))
             background = GradientDrawable().apply {
                 setColor(withAlpha(safeColor(theme.surfaceBg), 205))
-                cornerRadius = context.dpF(10f)
+                cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                 setStroke(
                     context.dp(1),
-                    if (rt.entropicLinuxInstalled) withAlpha(Color.parseColor("#22C55E"), 160)
+                    if (rt.entropicLinuxInstalled) withAlpha(DatumTokens.PROVEN, 160)
                     else withAlpha(safeColor(theme.border), 170)
                 )
             }
@@ -979,7 +986,7 @@ class SettingsDrawerOverlay(
             }
             textSize = 12.5f
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            setTextColor(if (rt.entropicLinuxInstalled) Color.parseColor("#22C55E") else safeColor(theme.textPrimary))
+            setTextColor(if (rt.entropicLinuxInstalled) DatumTokens.PROVEN else safeColor(theme.textPrimary))
         })
         linuxCard.addView(TextView(context).apply {
             text = if (rt.entropicLinuxInstalled) {

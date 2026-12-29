@@ -206,7 +206,7 @@ class GlyphDrawable(
         c.drawCircle(cx, cy, 1.35f * u, fillPaint)
 
         if (!active) {
-            strokePaint.color = Color.parseColor("#FF5C6C")
+            strokePaint.color = DatumTokens.STOP
             c.drawLine(4.5f * u, 4.5f * u, 19.5f * u, 19.5f * u, strokePaint)
         }
         strokePaint.color = baseColor
@@ -266,7 +266,7 @@ class GlyphDrawable(
                 val ringR = 3.2f * u
                 fillPaint.color = badgeCutoutColor
                 c.drawCircle(bx, by, outerR, fillPaint)
-                strokePaint.color = Color.parseColor("#FF3B4E")
+                strokePaint.color = DatumTokens.STOP
                 strokePaint.strokeWidth = max(1.4f, 1.45f * u)
                 c.drawCircle(bx, by, ringR, strokePaint)
                 val d = ringR * 0.68f
@@ -280,7 +280,7 @@ class GlyphDrawable(
                 val by = 18.6f * u
                 fillPaint.color = badgeCutoutColor
                 c.drawCircle(bx, by, 4.4f * u, fillPaint)
-                fillPaint.color = Color.parseColor("#22C55E")
+                fillPaint.color = DatumTokens.PROVEN
                 c.drawCircle(bx, by, 3.1f * u, fillPaint)
                 fillPaint.color = Color.argb(120, 255, 255, 255)
                 c.drawCircle(bx - 0.8f * u, by - 0.9f * u, 0.85f * u, fillPaint)
@@ -298,8 +298,8 @@ class GlyphDrawable(
 
         val pct = glyphLevel.coerceIn(0, 100) / 100f
         val fillColor = when {
-            charging -> Color.parseColor("#22C55E")
-            glyphLevel <= 20 -> Color.parseColor("#FF4D5E")
+            charging -> DatumTokens.PROVEN
+            glyphLevel <= 20 -> DatumTokens.STOP
             else -> baseColor
         }
         fillPaint.color = fillColor
@@ -1085,15 +1085,15 @@ class EntropicSwitch(
         private val rect = RectF()
 
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-            setMeasuredDimension(context.dp(42), context.dp(24))
+            setMeasuredDimension(context.dp(38), context.dp(20))
         }
 
         override fun onDraw(canvas: Canvas) {
             val w = width.toFloat()
             val h = height.toFloat()
-            val r = h * 0.5f
-            val offTrack = withAlpha(safeColor(theme.border), 210)
-            val onTrack = safeColor(theme.accent)
+            val r = context.dpF(DatumTokens.RADIUS_WELL_DP)
+            val offTrack = DatumTokens.ruleColor(theme)
+            val onTrack = DatumTokens.ruleActiveColor(theme)
 
             rect.set(1f, 1f, w - 1f, h - 1f)
             paint.style = Paint.Style.FILL
@@ -1102,17 +1102,22 @@ class EntropicSwitch(
 
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = context.dpF(1f)
-            paint.color = if (hovered) safeColor(theme.accent) else withAlpha(safeColor(theme.textPrimary), 40)
+            paint.color = if (hovered || thumbProgress > 0.5f) {
+                DatumTokens.inkSecondaryColor(theme)
+            } else {
+                DatumTokens.ruleActiveColor(theme)
+            }
             canvas.drawRoundRect(rect, r, r, paint)
 
-            val pad = context.dpF(3.2f)
-            val thumbR = (h - pad * 2f) * 0.5f
-            val minCx = pad + thumbR
-            val maxCx = w - pad - thumbR
-            val cx = minCx + (maxCx - minCx) * thumbProgress
+            val pad = context.dpF(2.5f)
+            val thumbSize = h - pad * 2f
+            val minX = pad
+            val maxX = w - pad - thumbSize
+            val x = minX + (maxX - minX) * thumbProgress
+            rect.set(x, pad, x + thumbSize, pad + thumbSize)
             paint.style = Paint.Style.FILL
-            paint.color = if (thumbProgress > 0.5f && isLightColor(onTrack)) Color.parseColor("#0B0F14") else Color.WHITE
-            canvas.drawCircle(cx, h * 0.5f, thumbR, paint)
+            paint.color = if (thumbProgress > 0.5f) DatumTokens.inkColor(theme) else DatumTokens.inkMutedColor(theme)
+            canvas.drawRoundRect(rect, context.dpF(1f), context.dpF(1f), paint)
         }
     }
 
@@ -1151,7 +1156,7 @@ class EntropicSwitch(
         if (isChecked == checked) return
         isChecked = checked
         ValueAnimator.ofFloat(thumbProgress, if (checked) 1f else 0f).apply {
-            duration = 140L
+            duration = 120L
             interpolator = DecelerateInterpolator()
             addUpdateListener {
                 thumbProgress = it.animatedValue as Float
@@ -1163,10 +1168,11 @@ class EntropicSwitch(
     }
 
     private fun applyRowBg(hl: Boolean) {
-        background = GradientDrawable().apply {
-            setColor(if (hl) withAlpha(safeColor(theme.accent), 28) else Color.TRANSPARENT)
-            cornerRadius = context.dpF(10f)
-        }
+        background = DatumDrawables.flatPlate(
+            context = context,
+            bgColor = if (hl) DatumTokens.hoverPlateColor(theme) else Color.TRANSPARENT,
+            radiusDp = DatumTokens.RADIUS_WELL_DP
+        )
     }
 }
 
@@ -1191,8 +1197,9 @@ class EntropicSlider(
     private val valueBadge = TextView(context).apply {
         text = formatVal(currentValue)
         textSize = 11.5f
-        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        setTextColor(safeColor(theme.accent))
+        typeface = Typeface.MONOSPACE
+        fontFeatureSettings = "tnum"
+        setTextColor(DatumTokens.inkSecondaryColor(theme))
     }
 
     private val trackBar = object : View(context) {
@@ -1205,34 +1212,29 @@ class EntropicSlider(
         }
 
         override fun onDraw(canvas: Canvas) {
-            val padX = context.dpF(9f)
+            val padX = context.dpF(6f)
             val usableW = max(1f, width - padX * 2f)
             val cy = height * 0.5f
-            val trackH = context.dpF(3.5f)
+            val trackH = context.dpF(2f)
             val ratio = (currentValue - minVal).toFloat() / max(1, maxVal - minVal)
             val thumbX = padX + usableW * ratio.coerceIn(0f, 1f)
 
             paint.style = Paint.Style.FILL
-            paint.color = withAlpha(safeColor(theme.border), 210)
+            paint.color = DatumTokens.ruleColor(theme)
             rect.set(padX, cy - trackH * 0.5f, width - padX, cy + trackH * 0.5f)
-            canvas.drawRoundRect(rect, trackH, trackH, paint)
+            canvas.drawRect(rect, paint)
 
-            val accent = safeColor(theme.accent)
+            val accent = if (dragging) DatumTokens.signalColor(theme) else DatumTokens.inkSecondaryColor(theme)
             paint.color = accent
             rect.set(padX, cy - trackH * 0.5f, thumbX, cy + trackH * 0.5f)
-            canvas.drawRoundRect(rect, trackH, trackH, paint)
+            canvas.drawRect(rect, paint)
 
-            if (hovered || dragging) {
-                paint.color = withAlpha(accent, 65)
-                canvas.drawCircle(thumbX, cy, context.dpF(10.5f), paint)
-            }
-
-            paint.color = safeColor(theme.textPrimary)
-            canvas.drawCircle(thumbX, cy, context.dpF(if (dragging) 7.2f else 6.2f), paint)
-            paint.style = Paint.Style.STROKE
-            paint.strokeWidth = context.dpF(1.8f)
-            paint.color = accent
-            canvas.drawCircle(thumbX, cy, context.dpF(if (dragging) 7.2f else 6.2f), paint)
+            val thumbW = context.dpF(if (dragging) 6f else 4f)
+            val thumbH = context.dpF(14f)
+            rect.set(thumbX - thumbW * 0.5f, cy - thumbH * 0.5f, thumbX + thumbW * 0.5f, cy + thumbH * 0.5f)
+            paint.style = Paint.Style.FILL
+            paint.color = DatumTokens.inkColor(theme)
+            canvas.drawRoundRect(rect, context.dpF(1f), context.dpF(1f), paint)
         }
 
         override fun onTouchEvent(event: MotionEvent): Boolean {

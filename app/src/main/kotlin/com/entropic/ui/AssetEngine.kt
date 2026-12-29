@@ -484,7 +484,7 @@ object IconifyBrowserModal {
             setPadding(pad, pad, pad, pad)
             background = GradientDrawable().apply {
                 setColor(withAlpha(safeColor(theme.surfaceBg), 248))
-                cornerRadius = context.dpF(18f)
+                cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                 setStroke(context.dp(1), safeColor(theme.border))
             }
         }
@@ -535,7 +535,7 @@ object IconifyBrowserModal {
             setPadding(context.dp(14), context.dp(10), context.dp(14), context.dp(10))
             background = GradientDrawable().apply {
                 setColor(withAlpha(safeColor(theme.canvasBg), 210))
-                cornerRadius = context.dpF(12f)
+                cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                 setStroke(context.dp(1), safeColor(theme.border))
             }
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
@@ -617,12 +617,12 @@ object IconifyBrowserModal {
                                 setPadding(context.dp(8), context.dp(10), context.dp(8), context.dp(8))
                                 val idleBg = GradientDrawable().apply {
                                     setColor(withAlpha(safeColor(theme.canvasBg), 175))
-                                    cornerRadius = context.dpF(12f)
+                                    cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                                     setStroke(context.dp(1), safeColor(theme.border))
                                 }
                                 val hoverBg = GradientDrawable().apply {
                                     setColor(withAlpha(safeColor(theme.accent), 32))
-                                    cornerRadius = context.dpF(12f)
+                                    cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                                     setStroke(context.dp(1), safeColor(theme.accent))
                                 }
                                 background = idleBg
@@ -733,7 +733,7 @@ object BackdropBrowserModal {
             setPadding(pad, pad, pad, pad)
             background = GradientDrawable().apply {
                 setColor(withAlpha(safeColor(theme.surfaceBg), 248))
-                cornerRadius = context.dpF(18f)
+                cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                 setStroke(context.dp(1), safeColor(theme.border))
             }
         }
@@ -807,7 +807,7 @@ object BackdropBrowserModal {
                 setPadding(context.dp(14), context.dp(10), context.dp(14), context.dp(10))
                 background = GradientDrawable().apply {
                     setColor(withAlpha(safeColor(theme.canvasBg), 210))
-                    cornerRadius = context.dpF(12f)
+                    cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                     setStroke(context.dp(1), safeColor(theme.border))
                 }
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
@@ -880,7 +880,7 @@ object BackdropBrowserModal {
                                 val tileFrame = FrameLayout(context).apply {
                                     val idleBg = GradientDrawable().apply {
                                         setColor(withAlpha(safeColor(theme.canvasBg), 210))
-                                        cornerRadius = context.dpF(12f)
+                                        cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                                         setStroke(context.dp(1), safeColor(theme.border))
                                     }
                                     background = idleBg
@@ -918,7 +918,7 @@ object BackdropBrowserModal {
                                     setPadding(context.dp(6), context.dp(2), context.dp(6), context.dp(2))
                                     background = GradientDrawable().apply {
                                         setColor(Color.argb(150, 0, 0, 0))
-                                        cornerRadius = context.dpF(6f)
+                                        cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                                     }
                                 }
                                 tileFrame.addView(iv, FrameLayout.LayoutParams(
@@ -969,7 +969,7 @@ object BackdropBrowserModal {
             val scroll = ScrollView(context).apply { addView(inner) }
 
             inner.addView(TextView(context).apply {
-                text = "SPLASH GRADIENTS"
+                text = "Splash gradients"
                 textSize = 11f
                 typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
                 setTextColor(safeColor(theme.accent))
@@ -1004,7 +1004,7 @@ object BackdropBrowserModal {
                             GradientDrawable.Orientation.TL_BR,
                             intArrayOf(startC, safeColor(gp.endHex))
                         ).apply {
-                            cornerRadius = context.dpF(12f)
+                            cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                             setStroke(context.dp(1), safeColor(theme.border))
                         }
                         setOnClickListener {
@@ -1020,7 +1020,7 @@ object BackdropBrowserModal {
             }
 
             inner.addView(TextView(context).apply {
-                text = "SOLID METRO TILES"
+                text = "Solid tiles"
                 textSize = 11f
                 typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
                 setTextColor(safeColor(theme.accent))
@@ -1050,7 +1050,7 @@ object BackdropBrowserModal {
                         setTextColor(if (isLightColor(colInt)) Color.parseColor("#14181F") else Color.WHITE)
                         background = GradientDrawable().apply {
                             setColor(colInt)
-                            cornerRadius = context.dpF(10f)
+                            cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                             setStroke(context.dp(1), safeColor(theme.border))
                         }
                         setOnClickListener {
@@ -1117,7 +1117,7 @@ object BackdropBrowserModal {
                             scaleType = ImageView.ScaleType.CENTER_CROP
                             background = GradientDrawable().apply {
                                 setColor(safeColor(theme.canvasBg))
-                                cornerRadius = context.dpF(12f)
+                                cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                                 setStroke(context.dp(1), safeColor(theme.border))
                             }
                             outlineProvider = ViewOutlineProvider.BACKGROUND
@@ -1188,7 +1188,7 @@ private fun makeModalActionBtn(
     setPadding(context.dp(12), context.dp(7), context.dp(12), context.dp(7))
     background = GradientDrawable().apply {
         setColor(fill)
-        cornerRadius = context.dpF(10f)
+        cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
         setStroke(context.dp(1), stroke)
     }
     setOnClickListener { onClick() }

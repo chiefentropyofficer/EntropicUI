@@ -528,16 +528,16 @@ object DesktopContextMenu {
             setPadding(pad, pad, pad, pad)
             background = GradientDrawable().apply {
                 setColor(withAlpha(safeColor(theme.surfaceBg), 248))
-                cornerRadius = context.dpF(12f)
+                cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                 setStroke(context.dp(1), safeColor(theme.border))
             }
-            elevation = context.dpF(14f)
+            elevation = 0f
         }
 
         val textColor = safeColor(theme.textPrimary)
         val accentColor = safeColor(theme.accent)
         val borderColor = withAlpha(safeColor(theme.border), 150)
-        val dangerColor = Color.parseColor("#FF5C6C")
+        val dangerColor = DatumTokens.STOP
 
         actions.forEach { action ->
             if (action.dividerAbove) {
@@ -559,11 +559,11 @@ object DesktopContextMenu {
                 setPadding(context.dp(14), context.dp(8), context.dp(18), context.dp(8))
                 val normalBg = GradientDrawable().apply {
                     setColor(Color.TRANSPARENT)
-                    cornerRadius = context.dpF(8f)
+                    cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                 }
                 val hoverBg = GradientDrawable().apply {
                     setColor(withAlpha(if (action.destructive) dangerColor else accentColor, 42))
-                    cornerRadius = context.dpF(8f)
+                    cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                 }
                 background = normalBg
                 setOnHoverListener { _, event ->
@@ -632,10 +632,10 @@ object DesktopPopovers {
             setPadding(pad, pad, pad, pad)
             background = GradientDrawable().apply {
                 setColor(withAlpha(safeColor(theme.surfaceBg), 248))
-                cornerRadius = context.dpF(14f)
+                cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                 setStroke(context.dp(1), safeColor(theme.border))
             }
-            elevation = context.dpF(16f)
+            elevation = 0f
             addView(content)
         }
 
@@ -712,8 +712,8 @@ object DesktopPopovers {
             }
             textSize = 11f
             setTextColor(
-                if (badge == AudioBadgeState.GREEN_ACTIVE) Color.parseColor("#22C55E")
-                else Color.parseColor("#FF5C6C")
+                if (badge == AudioBadgeState.GREEN_ACTIVE) DatumTokens.PROVEN
+                else DatumTokens.STOP
             )
         })
         header.addView(titleStack)
@@ -743,7 +743,7 @@ object DesktopPopovers {
 
         // Output Sinks: TV | BT | PC
         box.addView(TextView(context).apply {
-            text = if (canRoute) "OUTPUT ROUTE" else "OUTPUT ROUTE (LOCKED)"
+            text = if (canRoute) "Output route" else "OUTPUT ROUTE (LOCKED)"
             textSize = 10.5f
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             setTextColor(safeColor(theme.textMuted))
@@ -811,7 +811,7 @@ object DesktopPopovers {
         val theme = store.theme
         val rt = store.runtime
         val accentCol = safeColor(theme.accent)
-        val greenCol = Color.parseColor("#22C55E")
+        val greenCol = DatumTokens.PROVEN
         val distros = rt.entropicDistros
 
         val box = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
@@ -861,7 +861,7 @@ object DesktopPopovers {
                     setPadding(context.dp(9), context.dp(8), context.dp(8), context.dp(8))
                     val idleBg = GradientDrawable().apply {
                         setColor(withAlpha(safeColor(theme.canvasBg), 175))
-                        cornerRadius = context.dpF(10f)
+                        cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                         setStroke(
                             context.dp(1),
                             if (d.isRunning) withAlpha(greenCol, 180) else withAlpha(safeColor(theme.border), 170)
@@ -869,7 +869,7 @@ object DesktopPopovers {
                     }
                     val hoverBg = GradientDrawable().apply {
                         setColor(withAlpha(accentCol, 34))
-                        cornerRadius = context.dpF(10f)
+                        cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                         setStroke(context.dp(1), accentCol)
                     }
                     background = idleBg
@@ -923,7 +923,7 @@ object DesktopPopovers {
                         setPadding(context.dp(5), context.dp(1), context.dp(5), context.dp(1))
                         background = GradientDrawable().apply {
                             setColor(withAlpha(badgeCol, 34))
-                            cornerRadius = context.dpF(5f)
+                            cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                         }
                         layoutParams = LinearLayout.LayoutParams(
                             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
@@ -1110,7 +1110,7 @@ object DesktopPopovers {
 
         if (activeList.isNotEmpty()) {
             box.addView(TextView(context).apply {
-                text = "ACTIVE"
+                text = "Active"
                 textSize = 10.5f
                 typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
                 setTextColor(safeColor(theme.textMuted))
@@ -1120,7 +1120,7 @@ object DesktopPopovers {
                 box.addView(TextView(context).apply {
                     text = "●  $name"
                     textSize = 12.5f
-                    setTextColor(Color.parseColor("#22C55E"))
+                    setTextColor(DatumTokens.PROVEN)
                     setPadding(context.dp(4), context.dp(3), 0, context.dp(3))
                 })
             }
@@ -1129,7 +1129,7 @@ object DesktopPopovers {
         val otherPaired = paired.filter { !it.connected }
         if (otherPaired.isNotEmpty()) {
             box.addView(TextView(context).apply {
-                text = "PAIRED"
+                text = "Paired"
                 textSize = 10.5f
                 typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
                 setTextColor(safeColor(theme.textMuted))
@@ -1282,18 +1282,18 @@ object DesktopPopovers {
         text = label
         textSize = 13.5f
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        val danger = Color.parseColor("#FF5C6C")
+        val danger = DatumTokens.STOP
         val accent = safeColor(theme.accent)
         setTextColor(if (destructive) danger else safeColor(theme.textPrimary))
         setPadding(context.dp(12), context.dp(9), context.dp(12), context.dp(9))
         val idleBg = GradientDrawable().apply {
             setColor(withAlpha(safeColor(theme.canvasBg), 140))
-            cornerRadius = context.dpF(9f)
+            cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
             setStroke(context.dp(1), withAlpha(safeColor(theme.border), 120))
         }
         val hoverBg = GradientDrawable().apply {
             setColor(withAlpha(if (destructive) danger else accent, 42))
-            cornerRadius = context.dpF(9f)
+            cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
             setStroke(context.dp(1), if (destructive) danger else accent)
         }
         background = idleBg
@@ -1329,7 +1329,7 @@ object AudioSetupWizardModal {
             setPadding(pad, pad, pad, pad)
             background = GradientDrawable().apply {
                 setColor(withAlpha(safeColor(theme.surfaceBg), 250))
-                cornerRadius = context.dpF(18f)
+                cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                 setStroke(context.dp(1), safeColor(theme.border))
             }
         }
@@ -1389,7 +1389,7 @@ object AudioSetupWizardModal {
                         if (selected) withAlpha(safeColor(theme.accent), 30)
                         else withAlpha(safeColor(theme.canvasBg), 185)
                     )
-                    cornerRadius = context.dpF(12f)
+                    cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                     setStroke(
                         context.dp(if (selected) 2 else 1),
                         if (selected) safeColor(theme.accent) else safeColor(theme.border)
@@ -1408,7 +1408,7 @@ object AudioSetupWizardModal {
                     setPadding(0, context.dp(4), 0, 0)
                 })
                 addView(TextView(context).apply {
-                    text = if (dotColor == Color.parseColor("#22C55E")) "Tray badge: Green Dot" else "Tray badge: Red Denied"
+                    text = if (dotColor == DatumTokens.PROVEN) "Tray badge: Green Dot" else "Tray badge: Red Denied"
                     textSize = 10.5f
                     setTextColor(dotColor)
                     setPadding(0, context.dp(6), 0, 0)
@@ -1420,7 +1420,7 @@ object AudioSetupWizardModal {
                 title = "Wireless Projection Routes Audio",
                 subtitle = "MagicOS manages audio natively. Speaker icon controls volume and stays locked on TV.",
                 selected = mode == AudioRoutingMode.WIRELESS_PROJECTION,
-                dotColor = Color.parseColor("#FF3B4E")
+                dotColor = DatumTokens.STOP
             ) {
                 store.updateLayout { it.copy(audioMode = AudioRoutingMode.WIRELESS_PROJECTION) }
                 renderBody()
@@ -1430,7 +1430,7 @@ object AudioSetupWizardModal {
                 title = "User Routes Audio",
                 subtitle = "Unlocks TV, BT, and PC output switching via one-time Shizuku grant with TV fail-safe.",
                 selected = mode == AudioRoutingMode.USER_ROUTES,
-                dotColor = Color.parseColor("#22C55E")
+                dotColor = DatumTokens.PROVEN
             ) {
                 store.updateLayout { it.copy(audioMode = AudioRoutingMode.USER_ROUTES) }
                 renderBody()
@@ -1461,7 +1461,7 @@ object AudioSetupWizardModal {
                         setPadding(context.dp(14), context.dp(10), context.dp(14), context.dp(10))
                         background = GradientDrawable().apply {
                             setColor(withAlpha(safeColor(theme.canvasBg), 175))
-                            cornerRadius = context.dpF(12f)
+                            cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                             setStroke(context.dp(1), safeColor(theme.border))
                         }
                         layoutParams = LinearLayout.LayoutParams(
@@ -1483,7 +1483,7 @@ object AudioSetupWizardModal {
                         text = statusText
                         textSize = 11f
                         typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                        setTextColor(if (statusGood) Color.parseColor("#22C55E") else safeColor(theme.accentSecondary))
+                        setTextColor(if (statusGood) DatumTokens.PROVEN else safeColor(theme.accentSecondary))
                     })
                     card.addView(topRow)
 
@@ -1554,7 +1554,7 @@ object AudioSetupWizardModal {
                     setPadding(context.dp(12), context.dp(10), context.dp(12), context.dp(10))
                     background = GradientDrawable().apply {
                         setColor(Color.parseColor("#070B10"))
-                        cornerRadius = context.dpF(8f)
+                        cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                         setStroke(context.dp(1), safeColor(theme.accent))
                     }
                     layoutParams = LinearLayout.LayoutParams(
@@ -1685,11 +1685,11 @@ object DesktopDialogs {
                     setPadding(context.dp(10), context.dp(8), context.dp(10), context.dp(8))
                     val idle = GradientDrawable().apply {
                         setColor(Color.TRANSPARENT)
-                        cornerRadius = context.dpF(10f)
+                        cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                     }
                     val hover = GradientDrawable().apply {
                         setColor(withAlpha(safeColor(theme.accent), 36))
-                        cornerRadius = context.dpF(10f)
+                        cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                     }
                     background = idle
                     setOnHoverListener { _, e ->
@@ -1732,7 +1732,7 @@ object DesktopDialogs {
                 row.addView(iv)
                 row.addView(col)
                 if (app.badgeText.isNotBlank()) {
-                    val bCol = if (app.isRunning) Color.parseColor("#22C55E") else safeColor(theme.accent)
+                    val bCol = if (app.isRunning) DatumTokens.PROVEN else safeColor(theme.accent)
                     row.addView(TextView(context).apply {
                         text = app.badgeText
                         textSize = 10f
@@ -1741,7 +1741,7 @@ object DesktopDialogs {
                         setPadding(context.dp(7), context.dp(2), context.dp(7), context.dp(2))
                         background = GradientDrawable().apply {
                             setColor(withAlpha(bCol, 34))
-                            cornerRadius = context.dpF(6f)
+                            cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                         }
                     })
                 }
@@ -1928,7 +1928,7 @@ object DesktopDialogs {
             setPadding(context.dp(12), context.dp(10), context.dp(12), context.dp(10))
             background = GradientDrawable().apply {
                 setColor(withAlpha(safeColor(theme.canvasBg), 220))
-                cornerRadius = context.dpF(10f)
+                cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                 setStroke(context.dp(1), safeColor(theme.border))
             }
         }
@@ -1961,7 +1961,7 @@ object DesktopDialogs {
             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
             cm?.setPrimaryClip(ClipData.newPlainText(title, editor.text.toString()))
             statusTv.text = "Copied to clipboard."
-            statusTv.setTextColor(Color.parseColor("#22C55E"))
+            statusTv.setTextColor(DatumTokens.PROVEN)
         })
         footer.addView(makeChipBtn(context, theme, "Paste", accent = false) {
             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -1982,7 +1982,7 @@ object DesktopDialogs {
                 dialog.dismiss()
             }.onFailure { err ->
                 statusTv.text = "Invalid JSON: ${err.message}"
-                statusTv.setTextColor(Color.parseColor("#FF5C6C"))
+                statusTv.setTextColor(DatumTokens.STOP)
             }
         }.apply {
             layoutParams = LinearLayout.LayoutParams(
@@ -2026,11 +2026,11 @@ object DesktopDialogs {
             onConfirm()
         }.apply {
             if (destructive) {
-                val danger = Color.parseColor("#FF5C6C")
+                val danger = DatumTokens.STOP
                 setTextColor(danger)
                 background = GradientDrawable().apply {
                     setColor(withAlpha(danger, 36))
-                    cornerRadius = context.dpF(10f)
+                    cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                     setStroke(context.dp(1), danger)
                 }
             }
@@ -2070,7 +2070,7 @@ object DesktopDialogs {
         setPadding(pad, pad, pad, pad)
         background = GradientDrawable().apply {
             setColor(withAlpha(safeColor(theme.surfaceBg), 248))
-            cornerRadius = context.dpF(16f)
+            cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
             setStroke(context.dp(1), safeColor(theme.border))
         }
         val header = LinearLayout(context).apply {
@@ -2102,7 +2102,7 @@ object DesktopDialogs {
             setPadding(context.dp(12), context.dp(9), context.dp(12), context.dp(9))
             background = GradientDrawable().apply {
                 setColor(withAlpha(safeColor(theme.canvasBg), 210))
-                cornerRadius = context.dpF(10f)
+                cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                 setStroke(context.dp(1), safeColor(theme.border))
             }
         }
@@ -2128,12 +2128,12 @@ fun makeChipBtn(
 
     val idleBg = GradientDrawable().apply {
         setColor(idleFill)
-        cornerRadius = context.dpF(10f)
+        cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
         setStroke(context.dp(1), idleStroke)
     }
     val hoverBg = GradientDrawable().apply {
         setColor(hoverFill)
-        cornerRadius = context.dpF(10f)
+        cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
         setStroke(context.dp(1), accentCol)
     }
     background = idleBg

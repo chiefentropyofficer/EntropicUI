@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -47,6 +48,8 @@ class MainActivity : Activity() {
     private lateinit var canvasDimView: View
     private lateinit var shellContainer: LinearLayout
     private lateinit var topBar: LinearLayout
+    private lateinit var topBarRule: View
+    private lateinit var band2Stage: FrameLayout
     private lateinit var bodyContainer: LinearLayout
     private lateinit var workspaceContainer: LinearLayout
     private lateinit var dockHolder: FrameLayout
@@ -300,6 +303,11 @@ class MainActivity : Activity() {
             clipChildren = false
             clipToPadding = false
         }
+        topBarRule = View(this)
+        band2Stage = FrameLayout(this).apply {
+            clipChildren = false
+            clipToPadding = false
+        }
         bodyContainer = LinearLayout(this).apply {
             clipChildren = false
             clipToPadding = false
@@ -314,10 +322,17 @@ class MainActivity : Activity() {
             clipToPadding = false
         }
 
+        val initialRailH = dp(
+            if (store.layout.scales.tvSafeMarginDp >= 24) DatumTokens.RAIL_HEIGHT_TV_DP
+            else DatumTokens.RAIL_HEIGHT_PHONE_DP
+        )
         shellContainer.addView(topBar, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ViewGroup.LayoutParams.MATCH_PARENT, initialRailH
         ))
-        shellContainer.addView(bodyContainer, LinearLayout.LayoutParams(
+        shellContainer.addView(topBarRule, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(1).coerceAtLeast(1)
+        ))
+        shellContainer.addView(band2Stage, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
         ))
 
@@ -326,7 +341,7 @@ class MainActivity : Activity() {
             textSize = 11.5f
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             setPadding(dp(11), dp(4), dp(11), dp(4))
-            elevation = dpF(14f)
+            elevation = 0f
         }
 
         searchOverlay = SearchCapsuleOverlay(
@@ -372,20 +387,25 @@ class MainActivity : Activity() {
         rootFrame.addView(shellContainer, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
         ))
-        rootFrame.addView(dockHoverLabel, FrameLayout.LayoutParams(
+
+        // Band 2 hosts workspace + all L1 overlays so Band 1 (Top Spine) is never covered
+        band2Stage.addView(bodyContainer, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ))
+        band2Stage.addView(dockHoverLabel, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
             Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
         ))
-        rootFrame.addView(searchOverlay, FrameLayout.LayoutParams(
+        band2Stage.addView(searchOverlay, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
         ))
-        rootFrame.addView(appDrawerOverlay, FrameLayout.LayoutParams(
+        band2Stage.addView(appDrawerOverlay, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
         ))
-        rootFrame.addView(targetHighlightOverlay, FrameLayout.LayoutParams(
+        band2Stage.addView(targetHighlightOverlay, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
         ))
-        rootFrame.addView(settingsOverlay, FrameLayout.LayoutParams(
+        band2Stage.addView(settingsOverlay, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
         ))
 
@@ -409,10 +429,19 @@ class MainActivity : Activity() {
         val layoutState = store.layout
         val rt = store.runtime
 
-        val safePx = dp(layoutState.scales.tvSafeMarginDp)
-        if (shellContainer.paddingLeft != safePx || shellContainer.paddingTop != safePx) {
-            shellContainer.setPadding(safePx, safePx, safePx, safePx)
+        // Flush edge-to-edge Band 1 & Band 3; TV overscan only applies when explicitly enabled
+        val isTv = layoutState.scales.tvSafeMarginDp >= 24
+        val overscanPx = if (isTv) dp(16) else 0
+        if (shellContainer.paddingLeft != overscanPx || shellContainer.paddingTop != overscanPx) {
+            shellContainer.setPadding(overscanPx, overscanPx, overscanPx, overscanPx)
         }
+        val railH = dp(if (isTv) DatumTokens.RAIL_HEIGHT_TV_DP else DatumTokens.RAIL_HEIGHT_PHONE_DP)
+        val topLp = topBar.layoutParams
+        if (topLp != null && topLp.height != railH) {
+            topLp.height = railH
+            topBar.layoutParams = topLp
+        }
+        topBarRule.setBackgroundColor(DatumTokens.ruleColor(theme))
 
         val canvasSig = "${theme.canvasBg}|${theme.canvasBgEnd}|${theme.canvasImageFile}|${theme.canvasDimAlpha}"
         if (forceAll || canvasSig != lastCanvasSig) {
@@ -522,7 +551,7 @@ class MainActivity : Activity() {
         if (theme.canvasImageFile.isNotBlank()) {
             canvasWallpaperView.visibility = View.VISIBLE
             canvasDimView.visibility = View.VISIBLE
-            canvasDimView.setBackgroundColor(Color.argb(theme.canvasDimAlpha, 5, 8, 12))
+            canvasDimView.setBackgroundColor(withAlpha(DatumTokens.groundColor(theme), theme.canvasDimAlpha))
             val cached = AssetRepository.getCachedBitmap(theme.canvasImageFile)
             if (cached != null) {
                 canvasWallpaperView.setImageBitmap(cached)
@@ -569,13 +598,13 @@ class MainActivity : Activity() {
         val provenColor = DatumTokens.provenColor(theme)
         val cautionColor = DatumTokens.cautionColor(theme)
         val stopColor = DatumTokens.stopColor(theme)
-        val railTextSp = (scales.trayIconDp * 0.62f).coerceIn(11.5f, 16.5f)
-        val railPadH = dp(12)
-        val railPadV = dp(8)
+        val isTv = scales.tvSafeMarginDp >= 24
+        val railTextSp = (scales.trayIconDp * 0.62f).coerceIn(11.5f, if (isTv) 18f else 15f)
+        val railPadH = dp(if (isTv) 16 else 12)
 
         fun makeHairlineV(): View = View(this).apply {
             setBackgroundColor(ruleColor)
-            layoutParams = LinearLayout.LayoutParams(dp(1).coerceAtLeast(1), dp(22))
+            layoutParams = LinearLayout.LayoutParams(dp(1).coerceAtLeast(1), ViewGroup.LayoutParams.MATCH_PARENT)
         }
 
         fun makeRailTextSegment(
@@ -583,19 +612,26 @@ class MainActivity : Activity() {
             textColor: Int = fgColor,
             activeUnderlineColor: Int? = null,
             bold: Boolean = false,
+            maxWidthDp: Int? = null,
             onClick: (View) -> Unit
         ): FrameLayout = FrameLayout(this).apply {
             isClickable = true
             isFocusable = true
             val idleBg = DatumTokens.flatRect(this@MainActivity, Color.TRANSPARENT, radiusDp = 0f)
             val hoverBg = DatumTokens.flatRect(this@MainActivity, hoverFill, radiusDp = 0f)
+            val focusBg = DatumDrawables.hairlineBorder(
+                this@MainActivity, hoverFill, bottom = true, ruleColor = accentColor
+            )
             background = idleBg
             setOnHoverListener { _, e ->
                 when (e.actionMasked) {
-                    MotionEvent.ACTION_HOVER_ENTER -> background = hoverBg
-                    MotionEvent.ACTION_HOVER_EXIT -> background = idleBg
+                    MotionEvent.ACTION_HOVER_ENTER -> background = if (isFocused) focusBg else hoverBg
+                    MotionEvent.ACTION_HOVER_EXIT -> background = if (isFocused) focusBg else idleBg
                 }
                 false
+            }
+            setOnFocusChangeListener { _, hasFocus ->
+                background = if (hasFocus) focusBg else idleBg
             }
             setOnClickListener { onClick(this) }
 
@@ -604,19 +640,31 @@ class MainActivity : Activity() {
                 textSize = railTextSp
                 typeface = Typeface.create("sans-serif-medium", if (bold) Typeface.BOLD else Typeface.NORMAL)
                 setTextColor(textColor)
-                setPadding(railPadH, railPadV, railPadH, railPadV)
+                setPadding(railPadH, 0, railPadH, 0)
                 gravity = Gravity.CENTER_VERTICAL
-            }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_VERTICAL))
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                if (maxWidthDp != null) maxWidth = dp(maxWidthDp)
+            }, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                Gravity.CENTER_VERTICAL
+            ))
 
             if (activeUnderlineColor != null) {
                 addView(View(this@MainActivity).apply {
                     setBackgroundColor(activeUnderlineColor)
                 }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(2), Gravity.BOTTOM))
             }
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
         }
 
-        // Flush bottom hairline under the entire Datum rail
-        topBar.setPadding(0, 0, 0, dp(8))
+        // Flush Band 1 top spine (bottom hairline is topBarRule directly underneath)
+        topBar.setPadding(0, 0, 0, 0)
+        topBar.setBackgroundColor(DatumTokens.groundColor(theme))
         topBar.gravity = Gravity.CENTER_VERTICAL
 
         // 1. Cast segment (typography carries state; zero decorative LED dots or icons)
@@ -643,14 +691,20 @@ class MainActivity : Activity() {
             castIsBlocked -> stopColor
             else -> null
         }
-        topBar.addView(makeRailTextSegment(castLabel, castTextCol, castUnderline, bold = castIsLive) {
+        topBar.addView(makeRailTextSegment(
+            label = castLabel,
+            textColor = castTextCol,
+            activeUnderlineColor = castUnderline,
+            bold = castIsLive,
+            maxWidthDp = if (isTv) 240 else 180
+        ) {
             hardware.openCastSurface()
         })
 
         // 2. Conditional 1-tap Stop segment directly beside Cast when active
         if (rt.entropicCastInstalled && (castIsLive || castIsProbing)) {
             topBar.addView(makeHairlineV())
-            topBar.addView(makeRailTextSegment("Stop", accentColor, bold = true) {
+            topBar.addView(makeRailTextSegment("Stop", stopColor, bold = true) {
                 hardware.stopActiveCast()
             })
         }
@@ -733,17 +787,24 @@ class MainActivity : Activity() {
             ).apply { marginEnd = gap })
         }
 
+        if (layoutState.searchEnabled) {
+            topBar.addView(makeHairlineV())
+            topBar.addView(makeRailTextSegment("Search", fgColor) {
+                searchOverlay.focusAndOpen()
+            })
+        }
+
         if (layoutState.trayEnabled) {
             val activeItems = layoutState.trayItems.filter { it.enabled }
             activeItems.forEachIndexed { idx, cfg ->
-                if (idx > 0 && (cfg.id == TrayItemId.CLOCK || cfg.id == TrayItemId.SETTINGS || cfg.id == TrayItemId.POWER)) {
+                if (idx == 0 || cfg.id == TrayItemId.CLOCK || cfg.id == TrayItemId.SETTINGS || cfg.id == TrayItemId.POWER) {
                     topBar.addView(makeHairlineV())
                 }
                 val itemView = buildTrayItemView(cfg.id, theme, layoutState, rt, fgColor, accentColor)
                 trayIconViews.add(itemView)
                 topBar.addView(itemView, LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { if (idx > 0) marginStart = dp(2) })
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT
+                ))
             }
         }
     }
@@ -859,6 +920,7 @@ class MainActivity : Activity() {
                     text = "${rt.batteryPct}%$tempPart"
                     textSize = (scales.trayIconDp * 0.56f).coerceIn(10.5f, 15.5f)
                     typeface = Typeface.MONOSPACE
+                    fontFeatureSettings = "tnum"
                     setTextColor(if (rt.batteryTempC >= 41f) DatumTokens.stopColor(theme) else fgColor)
                     layoutParams = LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
@@ -875,8 +937,10 @@ class MainActivity : Activity() {
             TrayItemId.CLOCK -> TextView(this).apply {
                 textSize = scales.clockScaleSp.toFloat()
                 typeface = Typeface.MONOSPACE
+                fontFeatureSettings = "tnum"
                 setTextColor(fgColor)
-                setPadding(dp(11), dp(5), dp(11), dp(5))
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(12), 0, dp(12), 0)
                 val idleBg = DatumTokens.flatRect(this@MainActivity, Color.TRANSPARENT, radiusDp = 0f)
                 val hoverBg = DatumTokens.flatRect(this@MainActivity, DatumTokens.hoverPlateColor(theme), radiusDp = 0f)
                 background = idleBg
@@ -904,7 +968,7 @@ class MainActivity : Activity() {
             }
             TrayItemId.POWER -> GlyphButtonView(
                 context = this, theme = theme,
-                drawable = GlyphDrawable(TrayGlyph.POWER, fgColor, Color.parseColor("#FF5C6C")),
+                drawable = GlyphDrawable(TrayGlyph.POWER, fgColor, DatumTokens.stopColor(theme)),
                 iconSizeDp = scales.trayIconDp, padDp = 7
             ).apply {
                 contentDescription = "Power"
@@ -945,17 +1009,25 @@ class MainActivity : Activity() {
         val scales = layoutState.scales
 
         val baseDensity = (1.0f / max(rows * 0.72f, cols * 0.44f)).coerceIn(0.42f, 1.0f)
+        val isTv = scales.tvSafeMarginDp >= 24
+        val anchors = DatumAnchors.compute(
+            context = this,
+            viewportWidthPx = rootFrame.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels,
+            viewportHeightPx = rootFrame.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels,
+            isTvDisplay = isTv
+        )
+        val denseHairlineGrid = anchors.shouldUseHairlineGrid(rows, cols)
         val gridPadDp = scales.heroPaddingDp.coerceIn(0, 44)
         // Normalized padding pressure (0.0 at 0dp -> 0.28 at 44dp) so growing gutters shrinks tiles
         val paddingShrink = (gridPadDp / 44f) * 0.28f
         val outerDensity = (baseDensity * (1.0f - paddingShrink)).coerceIn(0.32f, 1.0f)
 
-        val framePadPx = (dp(gridPadDp) * 0.5f * baseDensity.coerceIn(0.35f, 1.0f)).toInt()
-        workspaceContainer.setPadding(framePadPx, framePadPx, framePadPx, framePadPx)
+        val marginX = if (denseHairlineGrid) anchors.outerMarginXPx / 2 else anchors.outerMarginXPx
+        val marginY = if (denseHairlineGrid) anchors.outerMarginYPx / 2 else anchors.outerMarginYPx
+        workspaceContainer.setPadding(marginX, marginY, marginX, marginY)
 
-        val gutterWeight = (scales.splitGapDp + gridPadDp * 0.75f) * baseDensity.coerceIn(0.35f, 1.0f)
-        val splitGap = max(dp(2), dp(gutterWeight.toInt()))
-        val quadGap = max(dp(2), (splitGap * 0.55f).toInt())
+        val splitGap = if (denseHairlineGrid) 0 else anchors.tileKerfPx(this, rows, cols)
+        val quadGap = if (denseHairlineGrid) 0 else max(dp(1), (splitGap * 0.5f).toInt())
         var shortcutCounter = 1
 
         for (r in 0 until rows) {

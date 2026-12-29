@@ -435,7 +435,7 @@ class DistroMonogramDrawable(
             val dy = rect.bottom - dotR * 1.1f
             badgePaint.color = Color.parseColor("#0B1117")
             canvas.drawCircle(dx, dy, dotR * 1.32f, badgePaint)
-            badgePaint.color = Color.parseColor("#22C55E")
+            badgePaint.color = DatumTokens.PROVEN
             canvas.drawCircle(dx, dy, dotR, badgePaint)
         }
     }

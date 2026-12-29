@@ -4,9 +4,15 @@
     <color name="datum_well">#0A0B0C</color>
     <color name="datum_plate">#191B1E</color>
     <color name="datum_rule">#2A2D32</color>
+    <color name="datum_rule_active">#474C54</color>
     <color name="datum_ink">#ECEAE4</color>
     <color name="datum_ink_secondary">#9E9C94</color>
+    <color name="datum_ink_muted">#63615A</color>
     <color name="datum_signal">#E05A2B</color>
+    <color name="datum_signal_wash">#24E05A2B</color>
+    <color name="datum_proven">#7DA678</color>
+    <color name="datum_caution">#D4A14A</color>
+    <color name="datum_stop">#C94A4A</color>
     <color name="primary">#E05A2B</color>
     <color name="on_primary">#ECEAE4</color>
     <color name="ic_launcher_background">#111214</color>

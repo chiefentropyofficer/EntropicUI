@@ -43,21 +43,31 @@ class TileCardView(
 
     private var hovered = false
     private val isTransparent = spec.backdropType == BackdropType.TRANSPARENT
+    private val isUnassigned = spec.packageName.isBlank() && spec.iconKey.isBlank()
     private val baseRadiusDp = (if (isSubCell) theme.quadrantCornerDp else theme.heroCornerDp).toFloat()
-    private val radiusPx = context.dpF((baseRadiusDp * densityScale.coerceIn(0.35f, 1.0f)).coerceAtLeast(2f))
+    private val radiusPx = context.dpF(DatumDrawables.clampRadiusDp(baseRadiusDp * densityScale.coerceIn(0.35f, 1.0f)))
     private val borderOverlay = View(context)
 
     init {
         isFocusable = true
         isClickable = true
         isLongClickable = false
-        elevation = if (isTransparent) 0f else context.dpF(if (isSubCell) 2f else 4f)
+        elevation = 0f
 
         val hasImage = !isTransparent && spec.backdropType == BackdropType.IMAGE_FILE && spec.bgImageFile.isNotBlank()
-        val darkCard = if (isTransparent) !isLightColor(safeColor(theme.canvasBg)) else isCardVisuallyDark(hasImage)
+        val darkCard = if (isTransparent) !DatumTokens.isLightTheme(theme) else isCardVisuallyDark(hasImage)
 
         if (!isTransparent) {
-            background = buildBackdropDrawable()
+            background = if (isUnassigned && !hasImage) {
+                DatumDrawables.dashedEmptySlot(
+                    context = context,
+                    groundColor = DatumTokens.groundColor(theme),
+                    ruleColor = DatumTokens.ruleColor(theme),
+                    radiusDp = DatumTokens.RADIUS_WELL_DP
+                )
+            } else {
+                buildBackdropDrawable()
+            }
             outlineProvider = ViewOutlineProvider.BACKGROUND
             clipToOutline = true
         }
@@ -85,44 +95,16 @@ class TileCardView(
                 }
             }
 
-            // Layer 1: Adaptive contrast scrim
-            val dimAlpha = ((spec.backdropDim + theme.scrimStrength) / 2).coerceIn(45, 225)
-            val topAlpha = (dimAlpha * 0.48f).toInt().coerceIn(20, 180)
-            val bottomAlpha = (dimAlpha * 1.15f).toInt().coerceIn(70, 235)
+            // Layer 1: Flat matte contrast scrim (zero multi-stop sheen)
+            val dimAlpha = ((spec.backdropDim + theme.scrimStrength) / 2).coerceIn(60, 225)
             val scrimView = View(context).apply {
-                background = GradientDrawable(
-                    GradientDrawable.Orientation.TOP_BOTTOM,
-                    intArrayOf(
-                        Color.argb(topAlpha, 7, 10, 15),
-                        Color.argb(dimAlpha, 7, 10, 15),
-                        Color.argb(bottomAlpha, 5, 8, 12)
-                    )
-                )
+                setBackgroundColor(withAlpha(DatumTokens.GROUND, dimAlpha))
             }
             addView(
                 scrimView,
                 FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT
-                )
-            )
-        } else if (!isTransparent) {
-            val sheenAlpha = if (darkCard) 20 else 36
-            val sheenView = View(context).apply {
-                background = GradientDrawable(
-                    GradientDrawable.Orientation.TOP_BOTTOM,
-                    intArrayOf(
-                        Color.argb(sheenAlpha, 255, 255, 255),
-                        Color.TRANSPARENT
-                    )
-                )
-            }
-            addView(
-                sheenView,
-                FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    context.dp(if (isSubCell) 28 else 68),
-                    Gravity.TOP
                 )
             )
         }
@@ -146,17 +128,15 @@ class TileCardView(
         val textSizeSp = (rawTextSp * densityScale.coerceIn(0.55f, 1.0f)).coerceIn(9f, 44f)
 
         val primaryFg = when {
-            isTransparent && theme.canvasImageFile.isNotBlank() -> Color.parseColor("#F5F8FC")
-            hasImage -> Color.parseColor("#F5F8FC")
-            darkCard -> if (isLightColor(safeColor(theme.textPrimary))) safeColor(theme.textPrimary) else Color.parseColor("#F1F5F9")
-            else -> Color.parseColor("#14181F")
+            isTransparent && theme.canvasImageFile.isNotBlank() -> DatumTokens.INK
+            hasImage -> DatumTokens.INK
+            else -> DatumTokens.inkColor(theme)
         }
 
         val mutedFg = when {
-            isTransparent && theme.canvasImageFile.isNotBlank() -> Color.argb(195, 226, 234, 244)
-            hasImage -> Color.argb(195, 226, 234, 244)
-            darkCard -> if (isLightColor(safeColor(theme.textPrimary))) safeColor(theme.textMuted) else Color.parseColor("#9AA9BD")
-            else -> Color.parseColor("#4C5664")
+            isTransparent && theme.canvasImageFile.isNotBlank() -> DatumTokens.INK_SECONDARY
+            hasImage -> DatumTokens.INK_SECONDARY
+            else -> if (isUnassigned) DatumTokens.inkMutedColor(theme) else DatumTokens.inkSecondaryColor(theme)
         }
 
         if (hasBinding || hasCustomVector) {
@@ -181,14 +161,16 @@ class TileCardView(
                 }
                 content.addView(svgView)
             } else if (boundApp?.icon != null) {
-                val framePad = context.dp(if (densityScale < 0.65f) 2 else if (isSubCell) 4 else 8)
+                val framePad = context.dp(if (densityScale < 0.65f) 2 else if (isSubCell) 4 else 6)
                 val iconHolder = FrameLayout(context).apply {
                     setPadding(framePad, framePad, framePad, framePad)
-                    background = GradientDrawable().apply {
-                        setColor(Color.argb(if (darkCard) 34 else 24, 255, 255, 255))
-                        cornerRadius = context.dpF(if (isSubCell) 10f else 18f)
-                        setStroke(context.dp(1), Color.argb(if (darkCard) 42 else 30, 255, 255, 255))
-                    }
+                    background = DatumDrawables.flatPlate(
+                        context = context,
+                        bgColor = withAlpha(DatumTokens.wellColor(theme), if (darkCard) 140 else 90),
+                        strokeColor = DatumTokens.ruleColor(theme),
+                        strokeDp = DatumTokens.RULE_STROKE_DP,
+                        radiusDp = DatumTokens.RADIUS_WELL_DP
+                    )
                     layoutParams = LinearLayout.LayoutParams(iconPx + framePad * 2, iconPx + framePad * 2)
                 }
                 val iconView = ImageView(context).apply {
@@ -202,10 +184,10 @@ class TileCardView(
             } else {
                 val missingView = TextView(context).apply {
                     text = "?"
-                    textSize = if (isSubCell) 16f else 30f
+                    textSize = if (isSubCell) 16f else 28f
                     typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
                     gravity = Gravity.CENTER
-                    setTextColor(Color.parseColor("#FF8A4C"))
+                    setTextColor(DatumTokens.cautionColor(theme))
                     layoutParams = LinearLayout.LayoutParams(iconPx, iconPx)
                 }
                 content.addView(missingView)
@@ -227,53 +209,21 @@ class TileCardView(
                         gravity = Gravity.CENTER
                         maxLines = if (isSubCell) 1 else 2
                         ellipsize = TextUtils.TruncateAt.END
-                        if (hasImage || isTransparent) {
-                            setShadowLayer(context.dpF(6f), 0f, context.dpF(2f), Color.argb(200, 0, 0, 0))
-                        }
                         layoutParams = LinearLayout.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-                        ).apply { topMargin = context.dp(if (densityScale < 0.65f) 3 else if (isSubCell) 6 else 14) }
+                        ).apply { topMargin = context.dp(if (densityScale < 0.65f) 3 else if (isSubCell) 6 else 12) }
                     }
                     content.addView(titleView)
                 }
             }
         } else {
-            val plusDp = ((if (isSubCell) 24 else 38) * densityScale.coerceIn(0.55f, 1.0f)).toInt().coerceAtLeast(18)
-            val plusSize = context.dp(plusDp)
-            val plusBadge = object : View(context) {
-                private val glyph = GlyphDrawable(
-                    glyph = TrayGlyph.PLUS,
-                    color = mutedFg,
-                    accentColor = safeColor(theme.accent)
-                )
-                override fun onDraw(canvas: Canvas) {
-                    val p = context.dp(if (isSubCell) 4 else 7)
-                    glyph.bounds = Rect(p, p, width - p, height - p)
-                    glyph.draw(canvas)
-                }
-            }.apply {
-                background = GradientDrawable().apply {
-                    setColor(
-                        if (isTransparent) Color.TRANSPARENT
-                        else withAlpha(safeColor(theme.canvasBg), if (darkCard) 110 else 65)
-                    )
-                    cornerRadius = context.dpF(if (isSubCell) 8f else 14f)
-                    setStroke(context.dp(1), withAlpha(safeColor(theme.border), if (isTransparent) 95 else 170))
-                }
-                layoutParams = LinearLayout.LayoutParams(plusSize, plusSize)
-            }
-            content.addView(plusBadge)
-
-            if (densityScale >= 0.52f) {
+            if (densityScale >= 0.45f) {
                 content.addView(TextView(context).apply {
-                    text = if (isSubCell) "Assign" else "Assign App"
-                    textSize = if (isSubCell) 10.5f else 13f
+                    text = "+ Assign"
+                    textSize = if (isSubCell) 11f else 13f
                     typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                     setTextColor(mutedFg)
                     gravity = Gravity.CENTER
-                    layoutParams = LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply { topMargin = context.dp(if (isSubCell) 4 else 10) }
                 })
             }
         }
@@ -286,14 +236,18 @@ class TileCardView(
         if (slotBadge.isNotBlank() && densityScale >= 0.55f) {
             val badge = TextView(context).apply {
                 text = slotBadge
-                textSize = 9.5f
+                textSize = 10f
                 typeface = Typeface.MONOSPACE
-                setTextColor(withAlpha(primaryFg, 165))
-                setPadding(context.dp(6), context.dp(1), context.dp(6), context.dp(1))
-                background = GradientDrawable().apply {
-                    setColor(Color.argb(if (darkCard) 92 else 45, 0, 0, 0))
-                    cornerRadius = context.dpF(5f)
-                }
+                fontFeatureSettings = "tnum"
+                setTextColor(mutedFg)
+                setPadding(context.dp(5), context.dp(1), context.dp(5), context.dp(1))
+                background = DatumDrawables.flatPlate(
+                    context = context,
+                    bgColor = withAlpha(DatumTokens.groundColor(theme), 200),
+                    strokeColor = DatumTokens.ruleColor(theme),
+                    strokeDp = DatumTokens.RULE_STROKE_DP,
+                    radiusDp = DatumTokens.RADIUS_WELL_DP
+                )
             }
             val inset = context.dp(if (isSubCell) 5 else 10)
             addView(badge, FrameLayout.LayoutParams(
@@ -302,20 +256,22 @@ class TileCardView(
             ).apply { setMargins(inset, inset, 0, 0) })
         }
 
-        // Layer 3b: Live EntropicLinux status pill or Touch Edit badge in top-right
+        // Layer 3b: Live EntropicLinux 2dp left bar / status label or Edit mode indicator
         val linuxApp = boundApp?.takeIf { it.isEntropicDistro && densityScale >= 0.45f }
         if (touchEditMode) {
             val editChip = TextView(context).apply {
-                text = "EDIT"
-                textSize = 8.5f
-                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                setTextColor(safeColor(theme.accent))
+                text = "Edit"
+                textSize = 10f
+                typeface = Typeface.MONOSPACE
+                setTextColor(DatumTokens.signalColor(theme))
                 setPadding(context.dp(5), context.dp(1), context.dp(5), context.dp(1))
-                background = GradientDrawable().apply {
-                    setColor(withAlpha(safeColor(theme.canvasBg), 220))
-                    cornerRadius = context.dpF(5f)
-                    setStroke(context.dp(1), safeColor(theme.accent))
-                }
+                background = DatumDrawables.flatPlate(
+                    context = context,
+                    bgColor = withAlpha(DatumTokens.groundColor(theme), 230),
+                    strokeColor = DatumTokens.signalColor(theme),
+                    strokeDp = DatumTokens.RULE_STROKE_DP,
+                    radiusDp = DatumTokens.RADIUS_WELL_DP
+                )
             }
             val inset = context.dp(if (isSubCell) 5 else 10)
             addView(editChip, FrameLayout.LayoutParams(
@@ -324,18 +280,25 @@ class TileCardView(
             ).apply { setMargins(0, inset, inset, 0) })
         } else if (linuxApp != null) {
             val live = linuxApp.isRunning
-            val badgeCol = if (live) Color.parseColor("#22C55E") else safeColor(theme.accent)
+            val badgeCol = if (live) DatumTokens.provenColor(theme) else DatumTokens.inkSecondaryColor(theme)
+            if (live) {
+                addView(View(context).apply {
+                    setBackgroundColor(DatumTokens.provenColor(theme))
+                }, FrameLayout.LayoutParams(context.dp(2).coerceAtLeast(2), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.START))
+            }
             val linuxChip = TextView(context).apply {
-                text = if (live) "LIVE" else "LINUX"
-                textSize = 8.5f
-                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                text = if (live) "Live" else "Linux"
+                textSize = 10f
+                typeface = Typeface.MONOSPACE
                 setTextColor(badgeCol)
                 setPadding(context.dp(5), context.dp(1), context.dp(5), context.dp(1))
-                background = GradientDrawable().apply {
-                    setColor(withAlpha(safeColor(theme.canvasBg), 215))
-                    cornerRadius = context.dpF(5f)
-                    setStroke(context.dp(1), withAlpha(badgeCol, 175))
-                }
+                background = DatumDrawables.flatPlate(
+                    context = context,
+                    bgColor = withAlpha(DatumTokens.groundColor(theme), 225),
+                    strokeColor = if (live) badgeCol else DatumTokens.ruleColor(theme),
+                    strokeDp = DatumTokens.RULE_STROKE_DP,
+                    radiusDp = DatumTokens.RADIUS_WELL_DP
+                )
             }
             val inset = context.dp(if (isSubCell) 5 else 10)
             addView(linuxChip, FrameLayout.LayoutParams(
@@ -435,23 +398,23 @@ class TileCardView(
     }
 
     private fun applyBorderState(active: Boolean) {
-        val accent = safeColor(theme.accent)
-        if (isTransparent && !active && !spec.showBorderWhenTransparent) {
+        val accent = DatumTokens.signalColor(theme)
+        if ((isTransparent || isUnassigned) && !active && !spec.showBorderWhenTransparent) {
             borderOverlay.background = null
             return
         }
         val borderCol = when {
-            active -> accent
-            isTransparent -> withAlpha(safeColor(theme.border), 95)
-            else -> safeColor(theme.border)
+            active -> DatumTokens.ruleActiveColor(theme)
+            isTransparent -> withAlpha(DatumTokens.ruleColor(theme), 95)
+            else -> DatumTokens.ruleColor(theme)
         }
         val strokeW = context.dp(1).coerceAtLeast(1)
-        val tintFill = if (active) withAlpha(accent, 18) else Color.TRANSPARENT
+        val tintFill = if (active) DatumTokens.signalWashColor(theme) else Color.TRANSPARENT
 
         borderOverlay.background = GradientDrawable().apply {
             setColor(tintFill)
             cornerRadius = radiusPx
-            setStroke(strokeW, borderCol)
+            setStroke(strokeW, if (active) accent else borderCol)
         }
     }
 }
@@ -516,10 +479,11 @@ class FloatingDockView(
                 if (app?.icon != null) {
                     setImageDrawable(app.icon)
                 } else {
-                    background = GradientDrawable().apply {
-                        setColor(withAlpha(safeColor(theme.border), 140))
-                        cornerRadius = context.dpF(10f)
-                    }
+                    background = DatumDrawables.flatPlate(
+                        context = context,
+                        bgColor = withAlpha(DatumTokens.ruleColor(theme), 160),
+                        radiusDp = DatumTokens.RADIUS_WELL_DP
+                    )
                 }
                 scaleType = ImageView.ScaleType.FIT_CENTER
                 contentDescription = appName
@@ -542,6 +506,13 @@ class FloatingDockView(
                 DockPosition.RIGHT -> Gravity.END or Gravity.CENTER_VERTICAL
             }
             itemContainer.addView(tickView, FrameLayout.LayoutParams(tickW, tickH, dotGravity))
+
+            itemContainer.setOnFocusChangeListener { _, hasFocus ->
+                tickView.alpha = if (hasFocus || isLiveDistro) 1f else 0f
+                itemContainer.background = if (hasFocus) {
+                    DatumDrawables.flatPlate(context, DatumTokens.hoverPlateColor(theme), accentCol, 1f, DatumTokens.RADIUS_WELL_DP)
+                } else null
+            }
 
             itemContainer.setOnHoverListener { v, event ->
                 when (event.actionMasked) {
@@ -703,9 +674,9 @@ class TargetHighlightOverlay(context: Context) : View(context) {
 
             val pillRect = RectF(left, top, left + pillW, top + pillH)
             fillPaint.color = badgeBgColor
-            canvas.drawRoundRect(pillRect, pillH * 0.5f, pillH * 0.5f, fillPaint)
-            strokePaint.strokeWidth = context.dpF(1.2f)
-            canvas.drawRoundRect(pillRect, pillH * 0.5f, pillH * 0.5f, strokePaint)
+            canvas.drawRoundRect(pillRect, corner, corner, fillPaint)
+            strokePaint.strokeWidth = context.dpF(1f)
+            canvas.drawRoundRect(pillRect, corner, corner, strokePaint)
 
             textPaint.color = badgeTextColor
             canvas.drawText(badgeText, left + padH, top + padV - fm.ascent, textPaint)

@@ -69,10 +69,21 @@ object DatumTokens {
 
     // Spatial constants (dp)
     const val RAIL_HEIGHT_PHONE_DP = 40
-    const val RAIL_HEIGHT_TV_DP = 52
+    const val RAIL_HEIGHT_TV_DP = 54
+    const val DOCK_HEIGHT_PHONE_DP = 44
+    const val DOCK_HEIGHT_TV_DP = 58
+    const val OUTER_MARGIN_X_PHONE_DP = 32
+    const val OUTER_MARGIN_X_TV_DP = 44
+    const val OUTER_MARGIN_Y_PHONE_DP = 24
+    const val OUTER_MARGIN_Y_TV_DP = 32
+    const val MAX_MEASURE_CAP_DP = 440
+    const val COMPACT_WIDTH_BREAKPOINT_DP = 600
     const val RADIUS_SEAM_DP = 0f
     const val RADIUS_WELL_DP = 2f
     const val RADIUS_BUTTON_DP = 4f
+    const val RULE_STROKE_DP = 1f
+    const val TICK_STROKE_DP = 2f
+    const val TV_SCALE_MULTIPLIER = 1.35f
 
     fun flatRect(
         context: Context,
@@ -83,24 +94,67 @@ object DatumTokens {
     ): GradientDrawable = GradientDrawable().apply {
         shape = GradientDrawable.RECTANGLE
         setColor(fillColor)
-        cornerRadius = context.dpF(radiusDp)
+        cornerRadius = context.dpF(radiusDp.coerceAtMost(RADIUS_BUTTON_DP))
         if (strokeDp > 0f && strokeColor != Color.TRANSPARENT) {
             setStroke(context.dpF(strokeDp).toInt().coerceAtLeast(1), strokeColor)
         }
     }
 
     /**
+     * Computes a flat tint wash matching the active signal accent (zero glow),
+     * preventing vermilion wash desync when users select brass/cobalt/custom accents.
+     */
+    fun signalWashFor(accentColor: Int, isLight: Boolean): Int {
+        val alpha = if (isLight) 0x1F else 0x24
+        return Color.argb(alpha, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor))
+    }
+
+    fun isLightTheme(theme: ThemeState): Boolean = isLightColor(safeColor(theme.canvasBg))
+
+    fun groundColor(theme: ThemeState): Int = safeColor(theme.canvasBg, GROUND)
+
+    fun wellColor(theme: ThemeState): Int =
+        if (isLightTheme(theme)) Color.parseColor(HEX_PAPER_WELL) else WELL
+
+    fun plateColor(theme: ThemeState): Int =
+        if (isLightTheme(theme)) Color.parseColor(HEX_PAPER_PLATE) else PLATE
+
+    fun ruleColor(theme: ThemeState): Int =
+        safeColor(theme.border, if (isLightTheme(theme)) Color.parseColor(HEX_PAPER_RULE) else RULE)
+
+    fun ruleActiveColor(theme: ThemeState): Int =
+        if (isLightTheme(theme)) Color.parseColor(HEX_PAPER_RULE_ACTIVE) else RULE_ACTIVE
+
+    fun inkColor(theme: ThemeState): Int =
+        safeColor(theme.textPrimary, if (isLightTheme(theme)) Color.parseColor(HEX_PAPER_INK) else INK)
+
+    fun inkSecondaryColor(theme: ThemeState): Int =
+        safeColor(theme.textMuted, if (isLightTheme(theme)) Color.parseColor(HEX_PAPER_INK_SECONDARY) else INK_SECONDARY)
+
+    fun inkMutedColor(theme: ThemeState): Int =
+        if (isLightTheme(theme)) Color.parseColor(HEX_PAPER_INK_MUTED) else INK_MUTED
+
+    fun signalColor(theme: ThemeState): Int =
+        safeColor(theme.accent, if (isLightTheme(theme)) Color.parseColor(HEX_PAPER_SIGNAL) else SIGNAL)
+
+    fun signalWashColor(theme: ThemeState): Int =
+        signalWashFor(signalColor(theme), isLightTheme(theme))
+
+    /**
      * Resolves a semantic status color that respects light ("Drafting Paper") vs dark polarity.
      */
     fun provenColor(theme: ThemeState): Int =
-        if (isLightColor(safeColor(theme.canvasBg))) Color.parseColor(HEX_PAPER_PROVEN) else PROVEN
+        if (isLightTheme(theme)) Color.parseColor(HEX_PAPER_PROVEN) else PROVEN
 
     fun cautionColor(theme: ThemeState): Int =
-        if (isLightColor(safeColor(theme.canvasBg))) Color.parseColor(HEX_PAPER_CAUTION) else CAUTION
+        if (isLightTheme(theme)) Color.parseColor(HEX_PAPER_CAUTION) else CAUTION
 
     fun stopColor(theme: ThemeState): Int =
-        if (isLightColor(safeColor(theme.canvasBg))) Color.parseColor(HEX_PAPER_STOP) else STOP
+        if (isLightTheme(theme)) Color.parseColor(HEX_PAPER_STOP) else STOP
 
     fun hoverPlateColor(theme: ThemeState): Int =
-        if (isLightColor(safeColor(theme.canvasBg))) Color.parseColor(HEX_PAPER_PLATE_HOVER) else PLATE_HOVER
+        if (isLightTheme(theme)) Color.parseColor(HEX_PAPER_PLATE_HOVER) else PLATE_HOVER
+
+    fun scrimColor(theme: ThemeState): Int =
+        if (isLightTheme(theme)) Color.argb(0x66, 0x17, 0x18, 0x1A) else Color.argb(0x8A, 0x00, 0x00, 0x00)
 }

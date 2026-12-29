@@ -429,7 +429,7 @@ object ThemeStudioModal {
             setPadding(pad, pad, pad, pad)
             background = GradientDrawable().apply {
                 setColor(withAlpha(safeColor(chromeTheme.surfaceBg), 238))
-                cornerRadius = context.dpF(18f)
+                cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                 setStroke(context.dp(1), safeColor(chromeTheme.border))
             }
         }
@@ -599,7 +599,7 @@ object ThemeStudioModal {
 
             // Harmony Selector Strip
             tabContent.addView(TextView(context).apply {
-                text = "COLOR HARMONY"
+                text = "Color harmony"
                 textSize = 10.5f
                 typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
                 setTextColor(safeColor(chromeTheme.textMuted))
@@ -623,7 +623,7 @@ object ThemeStudioModal {
 
             // Lockable & Editable Color Tokens
             tabContent.addView(TextView(context).apply {
-                text = "PALETTE TOKENS (TAP SWATCH OR HEX • LOCK TO FREEZE)"
+                text = "Palette tokens (TAP SWATCH OR HEX • LOCK TO FREEZE)"
                 textSize = 10.5f
                 typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
                 setTextColor(safeColor(chromeTheme.textMuted))
@@ -674,7 +674,7 @@ object ThemeStudioModal {
                     setPadding(context.dp(10), context.dp(7), context.dp(8), context.dp(7))
                     background = GradientDrawable().apply {
                         setColor(withAlpha(safeColor(chromeTheme.canvasBg), 170))
-                        cornerRadius = context.dpF(10f)
+                        cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                         setStroke(context.dp(1), safeColor(chromeTheme.border))
                     }
                     layoutParams = LinearLayout.LayoutParams(
@@ -685,7 +685,7 @@ object ThemeStudioModal {
                 val swatch = View(context).apply {
                     background = GradientDrawable().apply {
                         setColor(safeColor(hex))
-                        cornerRadius = context.dpF(7f)
+                        cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                         setStroke(context.dp(1), Color.argb(90, 255, 255, 255))
                     }
                     layoutParams = LinearLayout.LayoutParams(context.dp(26), context.dp(26)).apply {
@@ -709,7 +709,7 @@ object ThemeStudioModal {
                     setPadding(context.dp(8), context.dp(4), context.dp(8), context.dp(4))
                     background = GradientDrawable().apply {
                         setColor(withAlpha(safeColor(chromeTheme.surfaceBg), 200))
-                        cornerRadius = context.dpF(7f)
+                        cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                     }
                     setOnClickListener { openColorPicker() }
                 }
@@ -790,7 +790,7 @@ object ThemeStudioModal {
                     setPadding(context.dp(10), context.dp(9), context.dp(10), context.dp(9))
                     background = GradientDrawable().apply {
                         setColor(safeColor(item.surfaceBg))
-                        cornerRadius = context.dpF(10f)
+                        cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                         setStroke(
                             context.dp(if (isDraft) 2 else 1),
                             if (isDraft) safeColor(item.accent) else safeColor(item.border)
@@ -834,7 +834,7 @@ object ThemeStudioModal {
                     row.addView(TextView(context).apply {
                         text = "Delete"
                         textSize = 11f
-                        setTextColor(Color.parseColor("#FF5C6C"))
+                        setTextColor(DatumTokens.STOP)
                         setPadding(context.dp(8), context.dp(4), context.dp(8), context.dp(4))
                         setOnClickListener {
                             store.deleteCustomTheme(item.name)
@@ -934,7 +934,14 @@ object ThemeStudioModal {
 
         dialog.setContentView(root)
         val dm = context.resources.displayMetrics
-        dialog.window?.setLayout((dm.widthPixels * 0.90f).toInt(), (dm.heightPixels * 0.88f).toInt())
+        val isTv = store.layout.scales.tvSafeMarginDp >= 24
+        val anchors = DatumAnchors.compute(context, dm.widthPixels, dm.heightPixels, isTv)
+        val workbenchH = (dm.heightPixels - anchors.topRailHeightPx - context.dp(1)).coerceAtLeast(context.dp(280))
+        dialog.window?.let { win ->
+            win.setGravity(Gravity.BOTTOM or Gravity.START)
+            win.setDimAmount(0f)
+            win.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, workbenchH)
+        }
         dialog.show()
     }
 
@@ -1002,7 +1009,7 @@ object ThemeStudioModal {
                 val sw = View(context).apply {
                     background = GradientDrawable().apply {
                         setColor(safeColor(hex))
-                        cornerRadius = context.dpF(10f)
+                        cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                         setStroke(
                             context.dp(if (selected) 3 else 1),
                             if (selected) safeColor(theme.accent) else Color.argb(95, 255, 255, 255)
@@ -1041,7 +1048,7 @@ object ThemeStudioModal {
             setPadding(context.dp(10), context.dp(7), context.dp(10), context.dp(7))
             background = GradientDrawable().apply {
                 setColor(withAlpha(safeColor(theme.canvasBg), 210))
-                cornerRadius = context.dpF(9f)
+                cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                 setStroke(context.dp(1), safeColor(theme.border))
             }
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)

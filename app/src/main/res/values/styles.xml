@@ -12,11 +12,11 @@
         <item name="android:windowNoTitle">true</item>
         <item name="android:colorAccent">@color/datum_signal</item>
         <item name="android:colorControlActivated">@color/datum_signal</item>
-        <item name="android:colorControlHighlight">#24E05A2B</item>
+        <item name="android:colorControlHighlight">@color/datum_signal_wash</item>
         <item name="android:textColorPrimary">@color/datum_ink</item>
         <item name="android:textColorSecondary">@color/datum_ink_secondary</item>
         <item name="android:editTextColor">@color/datum_ink</item>
-        <item name="android:textColorHint">#63615A</item>
+        <item name="android:textColorHint">@color/datum_ink_muted</item>
         <item name="android:alertDialogTheme">@style/Theme.Entropic.Dialog</item>
         <item name="android:dialogTheme">@style/Theme.Entropic.Dialog</item>
     </style>

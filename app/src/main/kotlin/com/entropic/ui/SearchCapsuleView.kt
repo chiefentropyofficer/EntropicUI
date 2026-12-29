@@ -364,13 +364,13 @@ class SearchCapsuleOverlay(
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         visibility = GONE
-        elevation = context.dpF(18f)
+        elevation = 0f
     }
 
     private val resultsCard = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         visibility = GONE
-        elevation = context.dpF(18f)
+        elevation = 0f
     }
     private val resultsScroll = ScrollView(context).apply { isVerticalScrollBarEnabled = true }
     private val resultsList = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
@@ -398,7 +398,7 @@ class SearchCapsuleOverlay(
     ).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        elevation = context.dpF(12f)
+        elevation = 0f
         isLongClickable = false
     }
 
@@ -832,7 +832,7 @@ class SearchCapsuleOverlay(
         moveBanner.setPadding(context.dp(14), context.dp(8), context.dp(10), context.dp(8))
         moveBanner.background = GradientDrawable().apply {
             setColor(withAlpha(safeColor(theme.surfaceBg), 248))
-            cornerRadius = context.dpF(14f)
+            cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
             setStroke(context.dp(1), safeColor(theme.accent))
         }
         val lp = (moveBanner.layoutParams as? LayoutParams) ?: LayoutParams(
@@ -1135,7 +1135,7 @@ class SearchCapsuleOverlay(
         resultsCard.setPadding(context.dp(8), context.dp(8), context.dp(8), context.dp(8))
         resultsCard.background = GradientDrawable().apply {
             setColor(withAlpha(safeColor(theme.surfaceBg), 248))
-            cornerRadius = context.dpF(14f)
+            cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
             setStroke(context.dp(1), safeColor(theme.border))
         }
 
@@ -1177,12 +1177,12 @@ class SearchCapsuleOverlay(
                 setPadding(context.dp(10), context.dp(7), context.dp(10), context.dp(7))
                 val idleBg = GradientDrawable().apply {
                     setColor(if (selected) withAlpha(accent, 38) else Color.TRANSPARENT)
-                    cornerRadius = context.dpF(10f)
+                    cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                     if (selected) setStroke(context.dp(1), withAlpha(accent, 180))
                 }
                 val hoverBg = GradientDrawable().apply {
                     setColor(withAlpha(accent, 52))
-                    cornerRadius = context.dpF(10f)
+                    cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                     setStroke(context.dp(1), accent)
                 }
                 background = idleBg
@@ -1254,7 +1254,7 @@ class SearchCapsuleOverlay(
                 setPadding(context.dp(6), context.dp(2), context.dp(6), context.dp(2))
                 background = GradientDrawable().apply {
                     setColor(withAlpha(safeColor(theme.canvasBg), 170))
-                    cornerRadius = context.dpF(6f)
+                    cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                 }
             })
 
