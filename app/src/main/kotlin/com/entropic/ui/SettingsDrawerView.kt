@@ -41,7 +41,7 @@ class SettingsDrawerOverlay(
     private var pendingRebuildAfterDrag = false
     private var lastStructuralSignature = ""
 
-    private val expandedSections = linkedSetOf("grid")
+    private val expandedSections = linkedSetOf<String>()
     private val fineTuneSections = hashSetOf<String>()
     private val sectionAnchors = hashMapOf<String, View>()
 
@@ -284,76 +284,102 @@ class SettingsDrawerOverlay(
         sectionAnchors.clear()
         sectionsContainer.setPadding(0, 0, 0, context.dp(24))
 
-        // Master visibility toggles live inside the scroll area so nothing crushes the bottom half
-        val ruleCol = DatumTokens.ruleColor(theme)
-        fun addHairlineRow(view: View) {
-            val rowWrap = LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(context.dp(8), 0, context.dp(8), 0)
-                background = DatumDrawables.hairlineBorder(
-                    context = context,
-                    bgColor = Color.TRANSPARENT,
-                    bottom = true,
-                    ruleColor = ruleCol
-                )
+        addCollapsibleSection(
+            id = "visibility",
+            title = "Workspace chrome",
+            subtitle = "Toggle tray, dock, search, and app drawer",
+            theme = theme,
+            hasReset = false
+        ) { body ->
+            val ruleCol = DatumTokens.ruleColor(theme)
+            fun addSwitchRow(view: View) {
+                val rowWrap = LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = DatumDrawables.hairlineBorder(
+                        context = context,
+                        bgColor = Color.TRANSPARENT,
+                        bottom = true,
+                        ruleColor = ruleCol
+                    )
+                }
+                rowWrap.addView(view)
+                body.addView(rowWrap, LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ))
             }
-            rowWrap.addView(view)
-            sectionsContainer.addView(rowWrap, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ))
-        }
-
-        addHairlineRow(EntropicSwitch(context, theme, "Status tray", layoutState.trayEnabled) { checked ->
-            store.updateLayout { it.copy(trayEnabled = checked) }
-        })
-        addHairlineRow(EntropicSwitch(context, theme, "Dock strip", layoutState.dockEnabled) { checked ->
-            store.updateLayout { it.copy(dockEnabled = checked) }
-        })
-        addHairlineRow(EntropicSwitch(context, theme, "Search", layoutState.searchEnabled) { checked ->
-            store.updateLayout { it.copy(searchEnabled = checked) }
-        })
-        addHairlineRow(EntropicSwitch(context, theme, "App drawer", layoutState.appDrawerEnabled) { checked ->
-            store.updateLayout { it.copy(appDrawerEnabled = checked) }
-        })
-        if (layoutState.appDrawerEnabled) {
-            val styleWrap = LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(context.dp(16), context.dp(8), context.dp(16), context.dp(10))
-                background = DatumDrawables.hairlineBorder(
-                    context = context,
-                    bgColor = Color.TRANSPARENT,
-                    bottom = true,
-                    ruleColor = ruleCol
-                )
-            }
-            styleWrap.addView(makeChoiceRow(
-                theme,
-                listOf(
-                    "Start menu" to (layoutState.appDrawerStyle == AppDrawerStyle.START_MENU),
-                    "Ubuntu grid" to (layoutState.appDrawerStyle == AppDrawerStyle.UBUNTU_GRID)
-                )
-            ) { idx ->
-                val style = if (idx == 0) AppDrawerStyle.START_MENU else AppDrawerStyle.UBUNTU_GRID
-                store.updateLayout(recordUndo = false) { it.copy(appDrawerStyle = style) }
+            addSwitchRow(EntropicSwitch(context, theme, "Status tray", layoutState.trayEnabled) { checked ->
+                store.updateLayout { it.copy(trayEnabled = checked) }
             })
-            sectionsContainer.addView(styleWrap, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ))
+            addSwitchRow(EntropicSwitch(context, theme, "Dock strip", layoutState.dockEnabled) { checked ->
+                store.updateLayout { it.copy(dockEnabled = checked) }
+            })
+            addSwitchRow(EntropicSwitch(context, theme, "Search", layoutState.searchEnabled) { checked ->
+                store.updateLayout { it.copy(searchEnabled = checked) }
+            })
+            addSwitchRow(EntropicSwitch(context, theme, "App drawer", layoutState.appDrawerEnabled) { checked ->
+                store.updateLayout { it.copy(appDrawerEnabled = checked) }
+            })
+            if (layoutState.appDrawerEnabled) {
+                body.addView(makeChoiceRow(
+                    theme,
+                    listOf(
+                        "Start menu" to (layoutState.appDrawerStyle == AppDrawerStyle.START_MENU),
+                        "Ubuntu grid" to (layoutState.appDrawerStyle == AppDrawerStyle.UBUNTU_GRID)
+                    )
+                ) { idx ->
+                    val style = if (idx == 0) AppDrawerStyle.START_MENU else AppDrawerStyle.UBUNTU_GRID
+                    store.updateLayout(recordUndo = false) { it.copy(appDrawerStyle = style) }
+                }.apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = context.dp(8) }
+                })
+            }
         }
 
-        addCollapsibleSection("grid", "Grid & tiles", theme, hasReset = true) {
+        addCollapsibleSection(
+            id = "grid",
+            title = "Grid & tiles",
+            subtitle = "Layout presets, spacing, corners, tile scale",
+            theme = theme,
+            hasReset = true
+        ) {
             renderGridAndTilesSection(it, theme, layoutState)
         }
-        addCollapsibleSection("search", "Search", theme, hasReset = true) {
+        addCollapsibleSection(
+            id = "search",
+            title = "Search",
+            subtitle = "Band 1 search sheet toggle and shortcut",
+            theme = theme,
+            hasReset = true
+        ) {
             renderSearchSection(it, theme, layoutState)
         }
-        addCollapsibleSection("tray", "Status tray", theme, hasReset = true) {
+        addCollapsibleSection(
+            id = "tray",
+            title = "Status tray",
+            subtitle = "Tray icons, order, clock format",
+            theme = theme,
+            hasReset = true
+        ) {
             renderTraySection(it, theme, layoutState)
         }
-        addCollapsibleSection("dock", "Dock", theme, hasReset = true) {
+        addCollapsibleSection(
+            id = "dock",
+            title = "Dock",
+            subtitle = "Bottom strip position, pinned apps, hover labels",
+            theme = theme,
+            hasReset = true
+        ) {
             renderDockSection(it, theme, layoutState)
         }
-        addCollapsibleSection("theme", "Theme & system", theme, hasReset = true) {
+        addCollapsibleSection(
+            id = "theme",
+            title = "Theme & system",
+            subtitle = "Presets, wallpaper, audio, EntropicLinux",
+            theme = theme,
+            hasReset = true
+        ) {
             renderThemeAndSystemSection(it, theme, layoutState)
         }
     }
@@ -361,6 +387,7 @@ class SettingsDrawerOverlay(
     private fun addCollapsibleSection(
         id: String,
         title: String,
+        subtitle: String,
         theme: ThemeState,
         hasReset: Boolean,
         populateBody: (LinearLayout) -> Unit
@@ -417,13 +444,25 @@ class SettingsDrawerOverlay(
         }
         headerRow.addView(chevron)
 
-        headerRow.addView(TextView(context).apply {
+        val titleCol = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        titleCol.addView(TextView(context).apply {
             text = title
             textSize = 13.5f
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             setTextColor(if (isOpen) DatumTokens.inkColor(theme) else DatumTokens.inkSecondaryColor(theme))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
+        if (subtitle.isNotBlank()) {
+            titleCol.addView(TextView(context).apply {
+                text = subtitle
+                textSize = 11f
+                setTextColor(DatumTokens.inkMutedColor(theme))
+                maxLines = 1
+            })
+        }
+        headerRow.addView(titleCol)
 
         if (isOpen && hasReset) {
             headerRow.addView(TextView(context).apply {
