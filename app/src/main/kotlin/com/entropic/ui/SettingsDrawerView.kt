@@ -174,7 +174,7 @@ class SettingsDrawerOverlay(
         scrimBackdrop.setBackgroundColor(Color.argb(if (dragging) 20 else 82, 0, 0, 0))
     }
 
-    private fun rebuildDrawer(preserveScroll: Boolean) {
+    private fun rebuildDrawer(preserveScroll: Boolean, scrollIntoViewId: String? = null) {
         val prevScrollY = if (preserveScroll) sectionsScroll.scrollY else 0
         val theme = store.theme
         val layoutState = store.layout
@@ -202,7 +202,23 @@ class SettingsDrawerOverlay(
 
         lastStructuralSignature = computeStructuralSignature()
         if (preserveScroll) {
-            sectionsScroll.post { sectionsScroll.scrollTo(0, prevScrollY) }
+            sectionsScroll.post {
+                sectionsScroll.scrollTo(0, prevScrollY)
+                if (scrollIntoViewId != null) {
+                    val section = sectionAnchors[scrollIntoViewId]
+                    if (section != null) {
+                        val availH = sectionsScroll.height - sectionsScroll.paddingTop - sectionsScroll.paddingBottom
+                        if (section.height <= availH) {
+                            val bottomTarget = (sectionsScroll.paddingTop + section.bottom + sectionsScroll.paddingBottom - sectionsScroll.height).coerceAtLeast(0)
+                            if (bottomTarget > sectionsScroll.scrollY) {
+                                sectionsScroll.smoothScrollTo(0, bottomTarget)
+                            }
+                        } else {
+                            sectionsScroll.smoothScrollTo(0, section.top.coerceAtLeast(0))
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -422,8 +438,14 @@ class SettingsDrawerOverlay(
                 )
             }
             setOnClickListener {
-                if (expandedSections.contains(id)) expandedSections.remove(id) else expandedSections.add(id)
-                rebuildDrawer(preserveScroll = true)
+                val nowOpen = if (expandedSections.contains(id)) {
+                    expandedSections.remove(id)
+                    false
+                } else {
+                    expandedSections.add(id)
+                    true
+                }
+                rebuildDrawer(preserveScroll = true, scrollIntoViewId = if (nowOpen) id else null)
             }
         }
 
