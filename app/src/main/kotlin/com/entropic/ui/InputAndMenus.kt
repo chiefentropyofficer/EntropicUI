@@ -1575,7 +1575,7 @@ object AudioSetupWizardModal {
                     ).apply { bottomMargin = context.dp(8) }
                     setOnClickListener {
                         hardware.copyGrantCommandToClipboard()
-                        text = "$cmdText   [COPIED]"
+                        text = "$cmdText  · copied"
                         Toast.makeText(context, "Grant command copied", Toast.LENGTH_SHORT).show()
                     }
                 }
@@ -1589,7 +1589,7 @@ object AudioSetupWizardModal {
                     buttons = listOf(
                         "Copy Command" to {
                             hardware.copyGrantCommandToClipboard()
-                            codeBlock.text = "$cmdText   [COPIED]"
+                            codeBlock.text = "$cmdText  · copied"
                             Toast.makeText(context, "Grant command copied", Toast.LENGTH_SHORT).show()
                         },
                         "Open Shizuku Shell" to {

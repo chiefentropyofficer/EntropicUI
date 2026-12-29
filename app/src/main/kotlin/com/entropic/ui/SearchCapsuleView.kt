@@ -350,9 +350,10 @@ class SearchCapsuleOverlay(
                 (snapX + capW).toFloat(), (snapY + capH).toFloat()
             )
             fillPaint.color = withAlpha(accent, if (snappedToDockLeft) 58 else 22)
-            canvas.drawRoundRect(snapRect, context.dpF(14f), context.dpF(14f), fillPaint)
+            val snapR = context.dpF(DatumTokens.RADIUS_WELL_DP)
+            canvas.drawRoundRect(snapRect, snapR, snapR, fillPaint)
             guidePaint.color = if (snappedToDockLeft) accent else withAlpha(accent, 140)
-            canvas.drawRoundRect(snapRect, context.dpF(14f), context.dpF(14f), guidePaint)
+            canvas.drawRoundRect(snapRect, snapR, snapR, guidePaint)
         }
     }.apply {
         visibility = GONE

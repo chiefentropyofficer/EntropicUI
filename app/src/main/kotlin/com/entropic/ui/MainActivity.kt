@@ -789,10 +789,49 @@ class MainActivity : Activity() {
 
         if (layoutState.searchEnabled) {
             topBar.addView(makeHairlineV())
-            topBar.addView(makeRailTextSegment("Search", fgColor) {
-                dismissOtherSheets("search")
-                searchOverlay.focusAndOpen()
-            })
+            val searchSeg = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(12), 0, dp(12), 0)
+                isClickable = true
+                isFocusable = true
+                val idleBg = DatumTokens.flatRect(this@MainActivity, Color.TRANSPARENT, radiusDp = 0f)
+                val hoverBg = DatumTokens.flatRect(this@MainActivity, hoverFill, radiusDp = 0f)
+                val focusBg = DatumDrawables.hairlineBorder(
+                    this@MainActivity, hoverFill, bottom = true, ruleColor = accentColor
+                )
+                background = idleBg
+                setOnHoverListener { _, e ->
+                    when (e.actionMasked) {
+                        MotionEvent.ACTION_HOVER_ENTER -> background = if (isFocused) focusBg else hoverBg
+                        MotionEvent.ACTION_HOVER_EXIT -> background = if (isFocused) focusBg else idleBg
+                    }
+                    false
+                }
+                setOnFocusChangeListener { _, hasFocus ->
+                    background = if (hasFocus) focusBg else idleBg
+                }
+                addView(object : View(this@MainActivity) {
+                    private val d = GlyphDrawable(TrayGlyph.SEARCH, fgColor, accentColor)
+                    override fun onDraw(canvas: Canvas) {
+                        d.bounds = Rect(0, 0, width, height)
+                        d.draw(canvas)
+                    }
+                }, LinearLayout.LayoutParams(dp(14), dp(14)).apply { marginEnd = dp(6) })
+                addView(TextView(this@MainActivity).apply {
+                    text = "Search"
+                    textSize = railTextSp
+                    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                    setTextColor(fgColor)
+                })
+                setOnClickListener {
+                    dismissOtherSheets("search")
+                    searchOverlay.focusAndOpen()
+                }
+            }
+            topBar.addView(searchSeg, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT
+            ))
         }
 
         if (layoutState.trayEnabled) {

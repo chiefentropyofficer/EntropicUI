@@ -93,8 +93,8 @@ object HarmonicThemeGenerator {
 
         val surfaceInt = safeColor(surfaceBgHex)
         val surfaceIsLight = isLightColor(surfaceInt)
-        val textPrimaryHex = if (surfaceIsLight) "#151921" else "#F2F6FA"
-        val textMutedHex = if (surfaceIsLight) "#556070" else "#8D9DB3"
+        val textPrimaryHex = if (surfaceIsLight) DatumTokens.HEX_GROUND else DatumTokens.HEX_INK
+        val textMutedHex = DatumTokens.HEX_INK_MUTED
 
         val dockBgHex = colorToHex(blendColors(safeColor(canvasBgHex), surfaceInt, 0.55f))
         val capsuleBgHex = colorToHex(blendColors(safeColor(canvasBgHex), surfaceInt, 0.72f))
@@ -219,23 +219,25 @@ class SkeletonHomePreviewView(
         val pad = context.dpF(10f)
         val topBarH = context.dpF(16f)
 
-        // 2. Top Bar Skeleton (Cast pill left + enabled tray dots right)
-        fillPaint.color = withAlpha(surfaceCol, 210)
+        // 2. Top Bar Skeleton (Cast segment left + enabled tray square pips right)
+        fillPaint.color = surfaceCol
         rect.set(pad, pad, pad + context.dpF(38f), pad + topBarH)
-        canvas.drawRoundRect(rect, context.dpF(4f), context.dpF(4f), fillPaint)
+        canvas.drawRoundRect(rect, context.dpF(2f), context.dpF(2f), fillPaint)
         fillPaint.color = accentCol
-        canvas.drawCircle(pad + context.dpF(8f), pad + topBarH * 0.5f, context.dpF(2.5f), fillPaint)
+        val leadSq = context.dpF(4.5f)
+        val leadCy = pad + topBarH * 0.5f
+        canvas.drawRect(pad + context.dpF(6f), leadCy - leadSq * 0.5f, pad + context.dpF(6f) + leadSq, leadCy + leadSq * 0.5f, fillPaint)
 
         if (layoutState.trayEnabled) {
             val enabledCount = layoutState.trayItems.count { it.enabled }.coerceIn(1, 7)
             var rx = w - pad
-            val dotR = context.dpF(3.2f)
-            val step = context.dpF(10f)
+            val sq = context.dpF(5f)
+            val cy = pad + topBarH * 0.5f
+            val step = context.dpF(9f)
             for (i in 0 until enabledCount) {
-                rx -= dotR
                 fillPaint.color = if (i == 0) accentCol else withAlpha(textCol, 175)
-                canvas.drawCircle(rx, pad + topBarH * 0.5f, dotR, fillPaint)
-                rx -= (step - dotR)
+                canvas.drawRect(rx - sq, cy - sq * 0.5f, rx, cy + sq * 0.5f, fillPaint)
+                rx -= step
             }
         }
 
@@ -306,11 +308,11 @@ class SkeletonHomePreviewView(
             }
         }
 
-        // 5. Floating Dock Skeleton
+        // 5. Dock Strip Skeleton
         if (layoutState.dockEnabled) {
-            val dockR = context.dpF((draftTheme.dockCornerDp * 0.4f).coerceIn(3f, 10f))
-            fillPaint.color = withAlpha(safeColor(draftTheme.dockBg), draftTheme.dockAlpha)
-            strokePaint.color = withAlpha(borderCol, 220)
+            val dockR = context.dpF(DatumDrawables.clampRadiusDp(draftTheme.dockCornerDp.toFloat()).coerceAtMost(2f))
+            fillPaint.color = safeColor(draftTheme.dockBg)
+            strokePaint.color = borderCol
             strokePaint.strokeWidth = context.dpF(1f)
 
             when (layoutState.dockPosition) {
@@ -334,15 +336,15 @@ class SkeletonHomePreviewView(
             canvas.drawRoundRect(rect, dockR, dockR, strokePaint)
         }
 
-        // 6. Search Capsule Skeleton
+        // 6. Search Sheet Skeleton
         if (layoutState.searchEnabled) {
             val capW = if (layoutState.search.mode == SearchCapsuleMode.PILL) context.dpF(56f) else context.dpF(16f)
             val capH = context.dpF(14f)
-            val capR = context.dpF((draftTheme.capsuleCornerDp * 0.35f).coerceIn(3f, 8f))
+            val capR = context.dpF(DatumDrawables.clampRadiusDp(draftTheme.capsuleCornerDp.toFloat()).coerceAtMost(2f))
             val capX = (wsLeft + (wsRight - wsLeft - capW) * layoutState.search.xFrac).coerceIn(wsLeft, wsRight - capW)
             val capY = (wsTop + (wsBottom - wsTop - capH) * layoutState.search.yFrac).coerceIn(wsTop, wsBottom - capH)
             rect.set(capX, capY, capX + capW, capY + capH)
-            fillPaint.color = withAlpha(safeColor(draftTheme.capsuleBg), draftTheme.capsuleAlpha)
+            fillPaint.color = safeColor(draftTheme.capsuleBg)
             canvas.drawRoundRect(rect, capR, capR, fillPaint)
             strokePaint.color = accentCol
             strokePaint.strokeWidth = context.dpF(1f)
@@ -383,19 +385,18 @@ class SkeletonHomePreviewView(
             canvas.drawRoundRect(rect, r, r, strokePaint)
         }
 
-        // Center mini icon dot + bar
+        // Center mini icon square + bar
         val cx = x + w * 0.5f
         val cy = y + h * 0.45f
         val dotR = (minOf(w, h) * 0.14f).coerceIn(context.dpF(1.5f), context.dpF(5.5f))
-        fillPaint.color = withAlpha(tintTarget, 220)
-        canvas.drawCircle(cx, cy, dotR, fillPaint)
+        fillPaint.color = tintTarget
+        canvas.drawRect(cx - dotR, cy - dotR, cx + dotR, cy + dotR, fillPaint)
 
         if (h > context.dpF(18f) && w > context.dpF(18f)) {
             val barW = (w * 0.45f).coerceAtMost(context.dpF(26f))
             val barH = context.dpF(2f)
             fillPaint.color = withAlpha(textCol, 170)
-            rect.set(cx - barW * 0.5f, cy + dotR + context.dpF(3f), cx + barW * 0.5f, cy + dotR + context.dpF(3f) + barH)
-            canvas.drawRoundRect(rect, barH, barH, fillPaint)
+            canvas.drawRect(cx - barW * 0.5f, cy + dotR + context.dpF(3f), cx + barW * 0.5f, cy + dotR + context.dpF(3f) + barH, fillPaint)
         }
     }
 }
@@ -702,8 +703,8 @@ object ThemeStudioModal {
                                 val light = isLightColor(safeColor(clean))
                                 draft.copy(
                                     surfaceBg = clean,
-                                    textPrimary = if (light) "#151921" else "#F2F6FA",
-                                    textMuted = if (light) "#556070" else "#8D9DB3"
+                                    textPrimary = if (light) DatumTokens.HEX_GROUND else DatumTokens.HEX_INK,
+                                    textMuted = DatumTokens.HEX_INK_MUTED
                                 )
                             }
                             "accent" -> draft.copy(accent = clean)
@@ -1024,7 +1025,7 @@ object ThemeStudioModal {
             DatumTokens.HEX_GROUND, DatumTokens.HEX_WELL, DatumTokens.HEX_PLATE, DatumTokens.HEX_PLATE_HOVER, DatumTokens.HEX_RULE, DatumTokens.HEX_RULE_ACTIVE,
             DatumTokens.HEX_PAPER_GROUND, DatumTokens.HEX_PAPER_PLATE, DatumTokens.HEX_PAPER_RULE, DatumTokens.HEX_INK, DatumTokens.HEX_INK_SECONDARY, DatumTokens.HEX_INK_MUTED,
             DatumTokens.HEX_SIGNAL, DatumTokens.HEX_PAPER_SIGNAL, DatumTokens.HEX_PROVEN, DatumTokens.HEX_CAUTION, DatumTokens.HEX_STOP, DatumTokens.HEX_PAPER_PROVEN,
-            "#0E1621", "#2E3440", "#171C33", "#88C0D0", "#38BDF8", "#F5F1E8"
+            "#1D1F23", "#2A2D32", "#474C54", "#C99738", "#4A7FB5", "#F5F1E8"
         )
         val dialog = Dialog(context, R.style.Theme_Entropic_Modal)
         val root = LinearLayout(context).apply {

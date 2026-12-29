@@ -430,13 +430,14 @@ class DistroMonogramDrawable(
         canvas.drawText(monogram, rect.centerX(), baseline, textPaint)
 
         if (isRunning) {
-            val dotR = size * 0.12f
-            val dx = rect.right - dotR * 1.1f
-            val dy = rect.bottom - dotR * 1.1f
-            badgePaint.color = Color.parseColor("#0B1117")
-            canvas.drawCircle(dx, dy, dotR * 1.32f, badgePaint)
+            val pip = size * 0.22f
+            val border = size * 0.045f
+            val right = rect.right - border
+            val bottom = rect.bottom - border
+            badgePaint.color = DatumTokens.GROUND
+            canvas.drawRect(right - pip - border, bottom - pip - border, right + border, bottom + border, badgePaint)
             badgePaint.color = DatumTokens.PROVEN
-            canvas.drawCircle(dx, dy, dotR, badgePaint)
+            canvas.drawRect(right - pip, bottom - pip, right, bottom, badgePaint)
         }
     }
 
