@@ -378,24 +378,10 @@ class SearchCapsuleOverlay(
 
     private val capsuleContainer = DraggableCapsuleLayout(
         context = context,
-        isDragCaptureEnabled = { store.runtime.capsuleMoveMode || store.runtime.touchEditMode },
-        onDragStart = { rx, ry ->
-            if (!store.runtime.capsuleMoveMode) {
-                enterMoveMode(recordUndoSnapshot = true)
-            }
-            dragRawX = rx
-            dragRawY = ry
-            dragStartLeft = moveLeft
-            dragStartTop = moveTop
-        },
-        onDragMove = { rx, ry ->
-            val dx = (rx - dragRawX).toInt()
-            val dy = (ry - dragRawY).toInt()
-            applyMovePosition(dragStartLeft + dx, dragStartTop + dy)
-        },
-        onDragEnd = {
-            commitCurrentMovePosition(exitMoveMode = false)
-        }
+        isDragCaptureEnabled = { false },
+        onDragStart = { _, _ -> },
+        onDragMove = { _, _ -> },
+        onDragEnd = {}
     ).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
@@ -804,73 +790,13 @@ class SearchCapsuleOverlay(
     }
 
     private fun enterMoveMode(recordUndoSnapshot: Boolean = true) {
-        collapseAndClear()
-        if (recordUndoSnapshot) store.pushUndoSnapshot()
-        preMoveConfig = store.layout.search
-        snappedToDockLeft = store.layout.search.pinnedAboveDockLeft
-        store.updateRuntime { it.copy(capsuleMoveMode = true) }
-        syncMoveModeChrome()
-        positionCapsule()
+        // Search is welded flush below Band 1 under DATUM; detaching is retired.
     }
 
     private fun syncMoveModeChrome() {
-        val moving = store.runtime.capsuleMoveMode
-        moveGuideCanvas.visibility = if (moving) VISIBLE else GONE
-        moveBanner.visibility = if (moving) VISIBLE else GONE
-        if (!moving) return
-
-        val theme = store.theme
+        moveGuideCanvas.visibility = GONE
+        moveBanner.visibility = GONE
         moveBanner.removeAllViews()
-        moveBanner.setPadding(context.dp(14), context.dp(8), context.dp(10), context.dp(8))
-        moveBanner.background = GradientDrawable().apply {
-            setColor(DatumTokens.plateColor(theme))
-            cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
-            setStroke(context.dp(1), safeColor(theme.accent))
-        }
-        val lp = (moveBanner.layoutParams as? LayoutParams) ?: LayoutParams(
-            LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL
-        )
-        lp.topMargin = max(context.dp(12), topBarRect.bottom + context.dp(8))
-        moveBanner.layoutParams = lp
-
-        moveBanner.addView(TextView(context).apply {
-            text = "Drag to drop • Arrow keys nudge"
-            textSize = 12.5f
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            setTextColor(safeColor(theme.textPrimary))
-        })
-        moveBanner.addView(makeChipBtn(context, theme, "Snap Dock-Left", accent = false) {
-            val layoutState = store.layout
-            val safePx = context.dp(layoutState.scales.tvSafeMarginDp)
-            val (sx, sy) = SearchGeometrySolver.computeDockLeftAnchor(
-                width, height, computeTargetCapsuleWidthPx(), computeTargetCapsuleHeightPx(),
-                safePx, topBarRect, dockRect, layoutState.dockEnabled, layoutState.dockPosition, context.dp(10)
-            )
-            snappedToDockLeft = true
-            moveLeft = sx
-            moveTop = sy
-            positionCapsule()
-            moveGuideCanvas.invalidate()
-        }.apply {
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { marginStart = context.dp(10) }
-        })
-        moveBanner.addView(makeChipBtn(context, theme, "Lock", accent = true) {
-            confirmMoveMode()
-        }.apply {
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { marginStart = context.dp(6) }
-        })
-        moveBanner.addView(makeChipBtn(context, theme, "Cancel", accent = false) {
-            cancelMoveMode()
-        }.apply {
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { marginStart = context.dp(6) }
-        })
-        moveGuideCanvas.invalidate()
     }
 
     private fun applyMovePosition(targetLeft: Int, targetTop: Int) {
@@ -954,19 +880,6 @@ class SearchCapsuleOverlay(
         val nextModeLabel = if (nextMode == SearchCapsuleMode.ICON_ONLY) "Mode → Icon-Only" else "Mode → Icon + Pill"
 
         val actions = listOf(
-            ContextAction("Move Capsule") { enterMoveMode(recordUndoSnapshot = true) },
-            ContextAction("Snap Above Dock Left") {
-                store.updateLayout { st -> st.copy(search = st.search.copy(pinnedAboveDockLeft = true)) }
-            },
-            ContextAction(nextModeLabel) {
-                isIconModeExpanded = false
-                store.updateLayout { st -> st.copy(search = st.search.copy(mode = nextMode)) }
-            },
-            ContextAction(if (cfg.expandLeftOnRight) "Expand Left on Right: ON" else "Expand Left on Right: OFF") {
-                store.updateLayout { st ->
-                    st.copy(search = st.search.copy(expandLeftOnRight = !st.search.expandLeftOnRight))
-                }
-            },
             ContextAction("Choose Icon (Iconify)") { onRequestIconPicker() },
             ContextAction("Search Settings", dividerAbove = true) { onOpenSettingsSection("search") },
             ContextAction("Reset Position") {

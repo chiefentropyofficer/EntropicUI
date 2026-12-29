@@ -592,17 +592,30 @@ class AppDrawerOverlay(
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
                     setPadding(context.dp(7), context.dp(4), context.dp(9), context.dp(4))
-                    val borderC = if (d.isRunning) green else safeColor(theme.border)
-                    val idle = GradientDrawable().apply {
-                        setColor(DatumTokens.plateColor(theme))
-                        cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
-                        setStroke(context.dp(1), borderC)
+                    val ruleCol = DatumTokens.ruleColor(theme)
+                    val idle = if (d.isRunning) {
+                        DatumDrawables.selectionRow(
+                            context = context,
+                            bgColor = DatumTokens.plateColor(theme),
+                            signalWash = Color.TRANSPARENT,
+                            signalColor = green,
+                            bottomRuleColor = ruleCol
+                        )
+                    } else {
+                        DatumDrawables.hairlineBorder(
+                            context = context,
+                            bgColor = DatumTokens.plateColor(theme),
+                            bottom = true,
+                            ruleColor = ruleCol
+                        )
                     }
-                    val hover = GradientDrawable().apply {
-                        setColor(withAlpha(accent, 42))
-                        cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
-                        setStroke(context.dp(1), accent)
-                    }
+                    val hover = DatumDrawables.selectionRow(
+                        context = context,
+                        bgColor = DatumTokens.hoverPlateColor(theme),
+                        signalWash = DatumTokens.signalWashColor(theme),
+                        signalColor = accent,
+                        bottomRuleColor = ruleCol
+                    )
                     background = idle
                     setOnHoverListener { _, e ->
                         when (e.actionMasked) {
@@ -846,19 +859,30 @@ class AppDrawerOverlay(
                     val tile = FrameLayout(context).apply {
                         isClickable = true
                         isFocusable = true
-                        val idleBg = GradientDrawable().apply {
-                            setColor(DatumTokens.wellColor(theme))
-                            cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
-                            setStroke(
-                                context.dp(1),
-                                if (app.isRunning) withAlpha(green, 150) else Color.TRANSPARENT
+                        val ruleCol = DatumTokens.ruleColor(theme)
+                        val idleBg = if (app.isRunning) {
+                            DatumDrawables.selectionRow(
+                                context = context,
+                                bgColor = DatumTokens.wellColor(theme),
+                                signalWash = Color.TRANSPARENT,
+                                signalColor = green,
+                                bottomRuleColor = ruleCol
+                            )
+                        } else {
+                            DatumDrawables.hairlineBorder(
+                                context = context,
+                                bgColor = DatumTokens.wellColor(theme),
+                                bottom = true,
+                                ruleColor = ruleCol
                             )
                         }
-                        val hoverBg = GradientDrawable().apply {
-                            setColor(withAlpha(accent, 42))
-                            cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
-                            setStroke(context.dp(1), accent)
-                        }
+                        val hoverBg = DatumDrawables.selectionRow(
+                            context = context,
+                            bgColor = DatumTokens.hoverPlateColor(theme),
+                            signalWash = DatumTokens.signalWashColor(theme),
+                            signalColor = accent,
+                            bottomRuleColor = ruleCol
+                        )
                         background = idleBg
                         setOnHoverListener { _, e ->
                             when (e.actionMasked) {

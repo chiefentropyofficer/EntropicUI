@@ -872,19 +872,30 @@ object DesktopPopovers {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
                     setPadding(context.dp(9), context.dp(8), context.dp(8), context.dp(8))
-                    val idleBg = GradientDrawable().apply {
-                        setColor(DatumTokens.wellColor(theme))
-                        cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
-                        setStroke(
-                            context.dp(1),
-                            if (d.isRunning) withAlpha(greenCol, 180) else withAlpha(safeColor(theme.border), 170)
+                    val ruleCol = DatumTokens.ruleColor(theme)
+                    val idleBg = if (d.isRunning) {
+                        DatumDrawables.selectionRow(
+                            context = context,
+                            bgColor = DatumTokens.wellColor(theme),
+                            signalWash = Color.TRANSPARENT,
+                            signalColor = greenCol,
+                            bottomRuleColor = ruleCol
+                        )
+                    } else {
+                        DatumDrawables.hairlineBorder(
+                            context = context,
+                            bgColor = Color.TRANSPARENT,
+                            bottom = true,
+                            ruleColor = ruleCol
                         )
                     }
-                    val hoverBg = GradientDrawable().apply {
-                        setColor(withAlpha(accentCol, 34))
-                        cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
-                        setStroke(context.dp(1), accentCol)
-                    }
+                    val hoverBg = DatumDrawables.selectionRow(
+                        context = context,
+                        bgColor = DatumTokens.hoverPlateColor(theme),
+                        signalWash = DatumTokens.signalWashColor(theme),
+                        signalColor = accentCol,
+                        bottomRuleColor = ruleCol
+                    )
                     background = idleBg
                     setOnHoverListener { _, e ->
                         when (e.actionMasked) {
@@ -895,7 +906,7 @@ object DesktopPopovers {
                     }
                     layoutParams = LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply { topMargin = context.dp(7) }
+                    )
                     setOnClickListener {
                         dismiss()
                         EntropicLinuxBridge.launchDistro(context, d.id)
@@ -1696,14 +1707,20 @@ object DesktopDialogs {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
                     setPadding(context.dp(10), context.dp(8), context.dp(10), context.dp(8))
-                    val idle = GradientDrawable().apply {
-                        setColor(Color.TRANSPARENT)
-                        cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
-                    }
-                    val hover = GradientDrawable().apply {
-                        setColor(withAlpha(safeColor(theme.accent), 36))
-                        cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
-                    }
+                    val ruleCol = DatumTokens.ruleColor(theme)
+                    val idle = DatumDrawables.hairlineBorder(
+                        context = context,
+                        bgColor = Color.TRANSPARENT,
+                        bottom = true,
+                        ruleColor = ruleCol
+                    )
+                    val hover = DatumDrawables.selectionRow(
+                        context = context,
+                        bgColor = DatumTokens.hoverPlateColor(theme),
+                        signalWash = DatumTokens.signalWashColor(theme),
+                        signalColor = DatumTokens.signalColor(theme),
+                        bottomRuleColor = ruleCol
+                    )
                     background = idle
                     setOnHoverListener { _, e ->
                         when (e.actionMasked) {
