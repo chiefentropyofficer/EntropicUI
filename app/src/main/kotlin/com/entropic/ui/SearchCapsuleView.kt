@@ -1151,6 +1151,11 @@ class SearchCapsuleOverlay(
             return
         }
 
+        val ruleCol = DatumTokens.ruleColor(theme)
+        val signalCol = DatumTokens.signalColor(theme)
+        val signalWash = DatumTokens.signalWashColor(theme)
+        val hoverFill = DatumTokens.hoverPlateColor(theme)
+
         val orderedIndices = if (expandUpward) (currentResults.lastIndex downTo 0).toList() else (0..currentResults.lastIndex).toList()
         orderedIndices.forEach { rankIdx ->
             val item = currentResults[rankIdx]
@@ -1159,17 +1164,30 @@ class SearchCapsuleOverlay(
             val row = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(context.dp(10), context.dp(7), context.dp(10), context.dp(7))
-                val idleBg = GradientDrawable().apply {
-                    setColor(if (selected) withAlpha(accent, 38) else Color.TRANSPARENT)
-                    cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
-                    if (selected) setStroke(context.dp(1), withAlpha(accent, 180))
+                setPadding(context.dp(12), context.dp(9), context.dp(12), context.dp(9))
+                val idleBg = if (selected) {
+                    DatumDrawables.selectionRow(
+                        context = context,
+                        bgColor = Color.TRANSPARENT,
+                        signalWash = signalWash,
+                        signalColor = signalCol,
+                        bottomRuleColor = ruleCol
+                    )
+                } else {
+                    DatumDrawables.hairlineBorder(
+                        context = context,
+                        bgColor = Color.TRANSPARENT,
+                        bottom = true,
+                        ruleColor = ruleCol
+                    )
                 }
-                val hoverBg = GradientDrawable().apply {
-                    setColor(withAlpha(accent, 52))
-                    cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
-                    setStroke(context.dp(1), accent)
-                }
+                val hoverBg = DatumDrawables.selectionRow(
+                    context = context,
+                    bgColor = hoverFill,
+                    signalWash = signalWash,
+                    signalColor = signalCol,
+                    bottomRuleColor = ruleCol
+                )
                 background = idleBg
                 setOnHoverListener { _, e ->
                     when (e.actionMasked) {
@@ -1184,7 +1202,7 @@ class SearchCapsuleOverlay(
                 }
             }
 
-            val iconSize = context.dp(26)
+            val iconSize = context.dp(24)
             if (item.appIcon != null) {
                 row.addView(ImageView(context).apply {
                     setImageDrawable(item.appIcon)
@@ -1194,7 +1212,7 @@ class SearchCapsuleOverlay(
             } else {
                 val g = item.glyph ?: TrayGlyph.SEARCH
                 row.addView(object : View(context) {
-                    private val drawable = GlyphDrawable(g, safeColor(theme.textPrimary), accent, active = selected)
+                    private val drawable = GlyphDrawable(g, DatumTokens.inkSecondaryColor(theme), signalCol, active = false)
                     override fun onDraw(canvas: Canvas) {
                         val p = context.dp(3)
                         drawable.bounds = Rect(p, p, width - p, height - p)
@@ -1213,39 +1231,36 @@ class SearchCapsuleOverlay(
                 text = item.title
                 textSize = 13.5f
                 typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                setTextColor(safeColor(theme.textPrimary))
+                setTextColor(DatumTokens.inkColor(theme))
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
             })
             textCol.addView(TextView(context).apply {
                 text = item.subtitle
                 textSize = 10.5f
-                setTextColor(safeColor(theme.textMuted))
+                typeface = Typeface.MONOSPACE
+                setTextColor(DatumTokens.inkSecondaryColor(theme))
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
             })
             row.addView(textCol)
 
             val tagText = when (item.kind) {
-                SearchResultKind.APP -> "APP"
-                SearchResultKind.SETTING -> "SETTING"
-                SearchResultKind.SYSTEM_ACTION -> "ACTION"
+                SearchResultKind.APP -> "App"
+                SearchResultKind.SETTING -> "Setting"
+                SearchResultKind.SYSTEM_ACTION -> "Action"
             }
             row.addView(TextView(context).apply {
                 text = tagText
-                textSize = 9.5f
-                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                setTextColor(if (selected) accent else safeColor(theme.textMuted))
-                setPadding(context.dp(6), context.dp(2), context.dp(6), context.dp(2))
-                background = GradientDrawable().apply {
-                    setColor(withAlpha(safeColor(theme.canvasBg), 170))
-                    cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
-                }
+                textSize = 10.5f
+                typeface = Typeface.MONOSPACE
+                setTextColor(if (selected) signalCol else DatumTokens.inkMutedColor(theme))
+                setPadding(context.dp(6), 0, 0, 0)
             })
 
             resultsList.addView(row, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = context.dp(2) })
+            ))
         }
 
         resultsScroll.post {

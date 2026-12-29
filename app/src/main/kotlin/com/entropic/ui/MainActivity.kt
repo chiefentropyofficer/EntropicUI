@@ -252,6 +252,14 @@ class MainActivity : Activity() {
         return super.dispatchKeyEvent(event)
     }
 
+    private fun dismissOtherSheets(keep: String = "") {
+        if (keep != "popovers" && DesktopPopovers.isShowing()) DesktopPopovers.dismiss()
+        if (keep != "search" && searchOverlay.isExpandedOrMoving()) searchOverlay.collapseAndClear()
+        if (keep != "apps" && appDrawerOverlay.isOpen) appDrawerOverlay.close()
+        if (keep != "settings" && settingsOverlay.isDrawerOpen) settingsOverlay.close()
+        if (DesktopContextMenu.isShowing()) DesktopContextMenu.dismiss()
+    }
+
     private fun launchByShortcutSlot(slotIndex: Int) {
         val grid = store.layout.grid
         val flatTiles = ArrayList<TileSpec>()
@@ -790,6 +798,7 @@ class MainActivity : Activity() {
         if (layoutState.searchEnabled) {
             topBar.addView(makeHairlineV())
             topBar.addView(makeRailTextSegment("Search", fgColor) {
+                dismissOtherSheets("search")
                 searchOverlay.focusAndOpen()
             })
         }
@@ -965,7 +974,10 @@ class MainActivity : Activity() {
                 iconSizeDp = scales.settingsGearDp, padDp = 7
             ).apply {
                 contentDescription = "Settings"
-                setOnClickListener { settingsOverlay.toggle() }
+                setOnClickListener {
+                    dismissOtherSheets("settings")
+                    settingsOverlay.toggle()
+                }
                 settingsGearView = this
             }
             TrayItemId.POWER -> GlyphButtonView(
@@ -1156,7 +1168,10 @@ class MainActivity : Activity() {
                     }
                     false
                 }
-                setOnClickListener { appDrawerOverlay.toggle() }
+                setOnClickListener {
+                    dismissOtherSheets("apps")
+                    appDrawerOverlay.toggle()
+                }
             }
             band3.addView(appsBtn, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT

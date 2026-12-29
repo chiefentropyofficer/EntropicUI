@@ -83,5 +83,35 @@ data class DatumAnchors(
                 isCompactWidth = compact
             )
         }
+
+        /**
+         * Anchors a modal/sheet Dialog strictly below Band 1 (Top Spine) with zero dim over Band 1.
+         * widthMode: 0 = 1/3 sheet, 1 = 2/3 sheet, 2 = full Band 2 workbench.
+         */
+        fun anchorDialogBelowSpine(
+            dialog: android.app.Dialog,
+            context: Context,
+            isTv: Boolean = false,
+            widthMode: Int = 1,
+            gravityHorizontal: Int = android.view.Gravity.CENTER_HORIZONTAL,
+            wrapHeight: Boolean = false
+        ) {
+            val dm = context.resources.displayMetrics
+            val anchors = compute(context, dm.widthPixels, dm.heightPixels, isTv)
+            val targetW = when (widthMode) {
+                0 -> anchors.oneThirdWidthPx
+                1 -> anchors.twoThirdWidthPx
+                else -> android.view.ViewGroup.LayoutParams.MATCH_PARENT
+            }
+            val maxH = (dm.heightPixels - anchors.topRailHeightPx - context.dp(1)).coerceAtLeast(context.dp(240))
+            dialog.window?.let { win ->
+                win.setGravity(android.view.Gravity.BOTTOM or gravityHorizontal)
+                win.setDimAmount(0f)
+                win.setLayout(
+                    targetW,
+                    if (wrapHeight) android.view.ViewGroup.LayoutParams.WRAP_CONTENT else maxH
+                )
+            }
+        }
     }
 }

@@ -275,27 +275,30 @@ class AppDrawerOverlay(
             viewportHeightPx = availH,
             isTvDisplay = isTv
         )
+        val dockStripH = if (ls.dockEnabled && ls.dockPosition == DockPosition.BOTTOM) anchors.bottomDockHeightPx else 0
         val targetW = anchors.twoThirdWidthPx
-        val targetH = availH.coerceAtLeast(context.dp(240))
+        val targetH = (availH - dockStripH).coerceAtLeast(context.dp(240))
 
         val lp = (popupCard.layoutParams as? LayoutParams)
-            ?: LayoutParams(targetW, targetH, Gravity.BOTTOM or Gravity.END)
+            ?: LayoutParams(targetW, targetH, Gravity.BOTTOM or Gravity.START)
         lp.width = targetW
         lp.height = targetH
-        lp.gravity = Gravity.BOTTOM or Gravity.END
-        lp.rightMargin = safePx
-        lp.bottomMargin = safePx + context.dp(48)
+        lp.gravity = Gravity.BOTTOM or Gravity.START
+        lp.leftMargin = 0
+        lp.rightMargin = 0
+        lp.bottomMargin = dockStripH
         popupCard.layoutParams = lp
 
         popupCard.tag = "${style.name}|${theme.surfaceBg}|${theme.accent}"
         popupCard.removeAllViews()
-        val pad = context.dp(14)
-        popupCard.setPadding(pad, pad, pad, context.dp(10))
-        popupCard.background = GradientDrawable().apply {
-            setColor(withAlpha(safeColor(theme.surfaceBg), 248))
-            cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
-            setStroke(context.dp(1), withAlpha(safeColor(theme.border), 220))
-        }
+        val pad = context.dp(12)
+        popupCard.setPadding(pad, pad, pad, context.dp(8))
+        popupCard.background = DatumDrawables.hairlineBorder(
+            context = context,
+            bgColor = DatumTokens.plateColor(theme),
+            right = true,
+            ruleColor = DatumTokens.ruleActiveColor(theme)
+        )
 
         // 1. Top Search + Style Switcher Row
         val topRow = LinearLayout(context).apply {
@@ -307,11 +310,11 @@ class AppDrawerOverlay(
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(context.dp(10), context.dp(6), context.dp(8), context.dp(6))
-            background = GradientDrawable().apply {
-                setColor(withAlpha(safeColor(theme.canvasBg), 215))
-                cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
-                setStroke(context.dp(1), safeColor(theme.border))
-            }
+            background = DatumDrawables.recessedWell(
+                context = context,
+                wellColor = DatumTokens.wellColor(theme),
+                ruleColor = DatumTokens.ruleColor(theme)
+            )
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         searchBox.addView(object : View(context) {

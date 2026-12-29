@@ -700,7 +700,7 @@ object IconifyBrowserModal {
 
         dialog.setContentView(root)
         val dm = context.resources.displayMetrics
-        dialog.window?.setLayout((dm.widthPixels * 0.86f).toInt(), (dm.heightPixels * 0.86f).toInt())
+        DatumAnchors.anchorDialogBelowSpine(dialog, context, widthMode = 1)
         dialog.show()
         runSearch("linux")
     }
@@ -1166,7 +1166,7 @@ object BackdropBrowserModal {
 
         dialog.setContentView(root)
         val dm = context.resources.displayMetrics
-        dialog.window?.setLayout((dm.widthPixels * 0.88f).toInt(), (dm.heightPixels * 0.88f).toInt())
+        DatumAnchors.anchorDialogBelowSpine(dialog, context, widthMode = 2)
         dialog.show()
     }
 }

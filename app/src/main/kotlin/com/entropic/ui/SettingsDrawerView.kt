@@ -643,32 +643,19 @@ class SettingsDrawerOverlay(
     // ========================================================================
 
     private fun renderSearchSection(body: LinearLayout, theme: ThemeState, layoutState: LayoutState) {
+        body.addView(TextView(context).apply {
+            text = "Search opens welded beneath Band 1 (Top Spine) at 1/3 viewport width. Press / or Space from the workspace to jump straight in."
+            textSize = 11.5f
+            setTextColor(DatumTokens.inkSecondaryColor(theme))
+            setPadding(0, context.dp(4), 0, context.dp(8))
+        })
+        body.addView(EntropicSwitch(context, theme, "Show Search in top rail", layoutState.searchEnabled) { checked ->
+            store.updateLayout { it.copy(searchEnabled = checked) }
+        })
+    }
+
+    private fun renderLegacySearchPlaceholder(body: LinearLayout, theme: ThemeState, layoutState: LayoutState) {
         val cfg = layoutState.search
-        body.addView(makeSubLabel("Display mode", theme))
-        body.addView(makeChoiceRow(
-            theme,
-            listOf(
-                "Icon + Pill" to (cfg.mode == SearchCapsuleMode.PILL),
-                "Icon-Only" to (cfg.mode == SearchCapsuleMode.ICON_ONLY)
-            )
-        ) { idx ->
-            val mode = if (idx == 0) SearchCapsuleMode.PILL else SearchCapsuleMode.ICON_ONLY
-            store.updateLayout { st -> st.copy(search = st.search.copy(mode = mode)) }
-        })
-
-        body.addView(EntropicSwitch(context, theme, "Expand Left on Right", cfg.expandLeftOnRight) { checked ->
-            store.updateLayout { st -> st.copy(search = st.search.copy(expandLeftOnRight = checked)) }
-        })
-
-        body.addView(makeScaleSlider(
-            label = "Box Width", min = 140, max = 520, current = cfg.widthDp, unit = "dp",
-            target = HighlightTarget.SEARCH_CAPSULE, theme = theme
-        ) { v -> store.updateLayout(recordUndo = false) { st -> st.copy(search = st.search.copy(widthDp = v)) } })
-        body.addView(makeScaleSlider(
-            label = "Icon Scale", min = 14, max = 40, current = cfg.iconDp, unit = "dp",
-            target = HighlightTarget.SEARCH_CAPSULE, theme = theme
-        ) { v -> store.updateLayout(recordUndo = false) { st -> st.copy(search = st.search.copy(iconDp = v)) } })
-
         addFineTuneBlock("search", theme, body) { sub ->
             sub.addView(makeScaleSlider(
                 label = "Text Scale", min = 11, max = 24, current = cfg.textSp, unit = "sp",
@@ -993,13 +980,19 @@ class SettingsDrawerOverlay(
         val linuxCard = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(context.dp(12), context.dp(10), context.dp(12), context.dp(10))
-            background = GradientDrawable().apply {
-                setColor(withAlpha(safeColor(theme.surfaceBg), 205))
-                cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
-                setStroke(
-                    context.dp(1),
-                    if (rt.entropicLinuxInstalled) withAlpha(DatumTokens.PROVEN, 160)
-                    else withAlpha(safeColor(theme.border), 170)
+            background = if (rt.entropicLinuxInstalled) {
+                DatumDrawables.selectionRow(
+                    context = context,
+                    bgColor = DatumTokens.wellColor(theme),
+                    signalWash = Color.TRANSPARENT,
+                    signalColor = DatumTokens.provenColor(theme),
+                    bottomRuleColor = DatumTokens.ruleColor(theme)
+                )
+            } else {
+                DatumDrawables.recessedWell(
+                    context = context,
+                    wellColor = DatumTokens.wellColor(theme),
+                    ruleColor = DatumTokens.ruleColor(theme)
                 )
             }
             layoutParams = LinearLayout.LayoutParams(

@@ -524,47 +524,52 @@ object DesktopContextMenu {
         dismiss()
         val container = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            val pad = context.dp(6)
-            setPadding(pad, pad, pad, pad)
-            background = GradientDrawable().apply {
-                setColor(withAlpha(safeColor(theme.surfaceBg), 248))
-                cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
-                setStroke(context.dp(1), safeColor(theme.border))
-            }
+            setPadding(0, context.dp(2), 0, context.dp(2))
+            background = DatumDrawables.flatPlate(
+                context = context,
+                bgColor = DatumTokens.plateColor(theme),
+                strokeColor = DatumTokens.ruleActiveColor(theme),
+                strokeDp = DatumTokens.RULE_STROKE_DP,
+                radiusDp = DatumTokens.RADIUS_WELL_DP
+            )
             elevation = 0f
         }
 
-        val textColor = safeColor(theme.textPrimary)
-        val accentColor = safeColor(theme.accent)
-        val borderColor = withAlpha(safeColor(theme.border), 150)
-        val dangerColor = DatumTokens.STOP
+        val textColor = DatumTokens.inkColor(theme)
+        val signalColor = DatumTokens.signalColor(theme)
+        val signalWash = DatumTokens.signalWashColor(theme)
+        val ruleColor = DatumTokens.ruleColor(theme)
+        val dangerColor = DatumTokens.stopColor(theme)
 
-        actions.forEach { action ->
+        actions.forEachIndexed { idx, action ->
             if (action.dividerAbove) {
                 container.addView(View(context).apply {
-                    setBackgroundColor(borderColor)
+                    setBackgroundColor(DatumTokens.ruleActiveColor(theme))
                     layoutParams = LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, context.dp(1)
-                    ).apply {
-                        topMargin = context.dp(4)
-                        bottomMargin = context.dp(4)
-                    }
+                    )
                 })
             }
+            val isLast = idx == actions.lastIndex
             val item = TextView(context).apply {
                 text = action.label
-                textSize = 13.5f
+                textSize = 13f
                 typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                 setTextColor(if (action.destructive) dangerColor else textColor)
-                setPadding(context.dp(14), context.dp(8), context.dp(18), context.dp(8))
-                val normalBg = GradientDrawable().apply {
-                    setColor(Color.TRANSPARENT)
-                    cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
-                }
-                val hoverBg = GradientDrawable().apply {
-                    setColor(withAlpha(if (action.destructive) dangerColor else accentColor, 42))
-                    cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
-                }
+                setPadding(context.dp(14), context.dp(9), context.dp(18), context.dp(9))
+                val normalBg = DatumDrawables.hairlineBorder(
+                    context = context,
+                    bgColor = Color.TRANSPARENT,
+                    bottom = !isLast,
+                    ruleColor = ruleColor
+                )
+                val hoverBg = DatumDrawables.selectionRow(
+                    context = context,
+                    bgColor = DatumTokens.hoverPlateColor(theme),
+                    signalWash = if (action.destructive) withAlpha(dangerColor, 32) else signalWash,
+                    signalColor = if (action.destructive) dangerColor else signalColor,
+                    bottomRuleColor = if (!isLast) ruleColor else Color.TRANSPARENT
+                )
                 background = normalBg
                 setOnHoverListener { _, event ->
                     when (event.actionMasked) {
@@ -630,11 +635,18 @@ object DesktopPopovers {
             orientation = LinearLayout.VERTICAL
             val pad = context.dp(14)
             setPadding(pad, pad, pad, pad)
-            background = GradientDrawable().apply {
-                setColor(withAlpha(safeColor(theme.surfaceBg), 248))
-                cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
-                setStroke(context.dp(1), safeColor(theme.border))
-            }
+            // Welded flush under Band 1 (0dp top corners, 1dp side/bottom seams)
+            background = DatumDrawables.hairlineBorder(
+                context = context,
+                bgColor = DatumTokens.plateColor(theme),
+                top = false,
+                bottom = true,
+                left = true,
+                right = true,
+                ruleColor = DatumTokens.ruleActiveColor(theme),
+                freeCornerBottomLeftDp = DatumTokens.RADIUS_WELL_DP,
+                freeCornerBottomRightDp = DatumTokens.RADIUS_WELL_DP
+            )
             elevation = 0f
             addView(content)
         }
@@ -642,7 +654,7 @@ object DesktopPopovers {
         val widthPx = context.dp(widthDp).coerceAtMost((anchorRoot.width * 0.92f).toInt())
         card.measure(
             View.MeasureSpec.makeMeasureSpec(widthPx, View.MeasureSpec.EXACTLY),
-            View.MeasureSpec.makeMeasureSpec((anchorRoot.height * 0.82f).toInt(), View.MeasureSpec.AT_MOST)
+            View.MeasureSpec.makeMeasureSpec((anchorRoot.height * 0.85f).toInt(), View.MeasureSpec.AT_MOST)
         )
 
         val loc = IntArray(2)
@@ -651,7 +663,8 @@ object DesktopPopovers {
         anchorRoot.getLocationOnScreen(rootLoc)
 
         val relLeft = loc[0] - rootLoc[0]
-        val relBottom = (loc[1] - rootLoc[1]) + anchorView.height + context.dp(8)
+        // 0dp gap below Band 1 bottom hairline
+        val relBottom = (loc[1] - rootLoc[1]) + anchorView.height + context.dp(1)
         val preferRightAligned = relLeft > anchorRoot.width / 2
 
         val rawX = if (preferRightAligned) {
@@ -659,10 +672,10 @@ object DesktopPopovers {
         } else {
             relLeft
         }
-        val maxX = (anchorRoot.width - widthPx - context.dp(10)).coerceAtLeast(context.dp(8))
-        val clampedX = rawX.coerceIn(context.dp(8), maxX)
-        val maxY = (anchorRoot.height - card.measuredHeight - context.dp(10)).coerceAtLeast(context.dp(8))
-        val clampedY = relBottom.coerceIn(context.dp(8), maxY)
+        val maxX = (anchorRoot.width - widthPx).coerceAtLeast(0)
+        val clampedX = rawX.coerceIn(0, maxX)
+        val maxY = (anchorRoot.height - card.measuredHeight).coerceAtLeast(0)
+        val clampedY = relBottom.coerceIn(0, maxY)
 
         activePopup = PopupWindow(card, widthPx, ViewGroup.LayoutParams.WRAP_CONTENT, true).apply {
             isOutsideTouchable = true
@@ -1634,7 +1647,7 @@ object AudioSetupWizardModal {
         renderBody()
         dialog.setContentView(root)
         val dm = context.resources.displayMetrics
-        dialog.window?.setLayout((dm.widthPixels * 0.80f).toInt(), (dm.heightPixels * 0.86f).toInt())
+        DatumAnchors.anchorDialogBelowSpine(dialog, context, widthMode = 1)
         dialog.show()
     }
 }
@@ -1760,7 +1773,7 @@ object DesktopDialogs {
 
         dialog.setContentView(root)
         val dm = context.resources.displayMetrics
-        dialog.window?.setLayout((dm.widthPixels * 0.62f).toInt(), (dm.heightPixels * 0.80f).toInt())
+        DatumAnchors.anchorDialogBelowSpine(dialog, context, widthMode = 0, gravityHorizontal = Gravity.START)
         dialog.show()
     }
 
@@ -1862,7 +1875,7 @@ object DesktopDialogs {
 
         dialog.setContentView(root)
         val dm = context.resources.displayMetrics
-        dialog.window?.setLayout((dm.widthPixels * 0.64f).toInt(), (dm.heightPixels * 0.82f).toInt())
+        DatumAnchors.anchorDialogBelowSpine(dialog, context, widthMode = 0, gravityHorizontal = Gravity.CENTER_HORIZONTAL)
         dialog.show()
     }
 
@@ -1904,7 +1917,7 @@ object DesktopDialogs {
 
         dialog.setContentView(root)
         val dm = context.resources.displayMetrics
-        dialog.window?.setLayout((dm.widthPixels * 0.50f).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
+        DatumAnchors.anchorDialogBelowSpine(dialog, context, widthMode = 0, wrapHeight = true)
         dialog.show()
     }
 
@@ -1993,7 +2006,7 @@ object DesktopDialogs {
 
         dialog.setContentView(root)
         val dm = context.resources.displayMetrics
-        dialog.window?.setLayout((dm.widthPixels * 0.76f).toInt(), (dm.heightPixels * 0.84f).toInt())
+        DatumAnchors.anchorDialogBelowSpine(dialog, context, widthMode = 1)
         dialog.show()
     }
 
@@ -2043,7 +2056,7 @@ object DesktopDialogs {
 
         dialog.setContentView(root)
         val dm = context.resources.displayMetrics
-        dialog.window?.setLayout((dm.widthPixels * 0.46f).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
+        DatumAnchors.anchorDialogBelowSpine(dialog, context, widthMode = 0, wrapHeight = true)
         dialog.show()
     }
 

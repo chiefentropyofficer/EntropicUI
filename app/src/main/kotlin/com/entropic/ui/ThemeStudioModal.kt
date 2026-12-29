@@ -1072,7 +1072,7 @@ object ThemeStudioModal {
 
         dialog.setContentView(root)
         val dm = context.resources.displayMetrics
-        dialog.window?.setLayout((dm.widthPixels * 0.56f).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
+        DatumAnchors.anchorDialogBelowSpine(dialog, context, widthMode = 0, wrapHeight = true)
         dialog.show()
     }
 }
