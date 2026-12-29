@@ -144,12 +144,12 @@ class AppDrawerOverlay(
         val th = store.theme
         val rt = store.runtime
 
+        // Unified Band 3 dock strip owns the Apps trigger; never float a second corner button
+        cornerTrigger.visibility = GONE
         if (!ls.appDrawerEnabled) {
             if (isOpen) close()
-            cornerTrigger.visibility = GONE
             return
         }
-        cornerTrigger.visibility = VISIBLE
 
         val trigSig = "${th.surfaceBg}|${th.accent}|${th.border}|${th.textPrimary}|${ls.scales.tvSafeMarginDp}|${ls.dockEnabled}|${ls.dockPosition.name}|${ls.appDrawerStyle.name}|$isOpen|${rt.runningDistroCount}"
         if (trigSig != lastTriggerSig) {

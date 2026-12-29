@@ -862,8 +862,9 @@ class MainActivity : Activity() {
                 }
             }
             TrayItemId.BLUETOOTH -> {
+                val neutralIdle = DatumTokens.inkSecondaryColor(theme)
                 val g = GlyphDrawable(
-                    glyph = TrayGlyph.BLUETOOTH, color = fgColor, accentColor = accentColor,
+                    glyph = TrayGlyph.BLUETOOTH, color = neutralIdle, accentColor = fgColor,
                     active = rt.bluetoothEnabled, level = rt.connectedBtDevices.size
                 )
                 btGlyphRef = g
@@ -880,8 +881,9 @@ class MainActivity : Activity() {
                 }
             }
             TrayItemId.WIFI -> {
+                val neutralIdle = DatumTokens.inkSecondaryColor(theme)
                 val g = GlyphDrawable(
-                    glyph = TrayGlyph.WIFI, color = fgColor, accentColor = accentColor,
+                    glyph = TrayGlyph.WIFI, color = neutralIdle, accentColor = fgColor,
                     active = rt.wifiConnected, level = rt.wifiLevel
                 )
                 wifiGlyphRef = g
@@ -1038,7 +1040,10 @@ class MainActivity : Activity() {
             }
             for (c in 0 until cols) {
                 val cell = grid.cellAt(r, c)
-                val colParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply {
+                val colWeight = if (rows == 1 && cols == 2) {
+                    if (c == 0) 2f else 1f
+                } else 1f
+                val colParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, colWeight).apply {
                     if (c > 0) marginStart = splitGap
                 }
 
@@ -1114,7 +1119,135 @@ class MainActivity : Activity() {
             ).apply { if (r > 0) topMargin = splitGap })
         }
 
-        if (layoutState.dockEnabled) {
+        if (layoutState.dockEnabled && layoutState.dockPosition == DockPosition.BOTTOM) {
+            val dockStripH = anchors.bottomDockHeightPx
+            val ruleCol = DatumTokens.ruleColor(theme)
+            val fgCol = DatumTokens.inkColor(theme)
+            val mutedCol = DatumTokens.inkSecondaryColor(theme)
+            val hoverBg = DatumTokens.hoverPlateColor(theme)
+            val band3 = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = DatumDrawables.hairlineBorder(
+                    context = this@MainActivity,
+                    bgColor = DatumTokens.groundColor(theme),
+                    top = true,
+                    ruleColor = ruleCol
+                )
+            }
+
+            // Left: text-only Apps trigger (owns the App Drawer — no floating bottom-right icon)
+            val appsBtn = TextView(this).apply {
+                text = "Apps"
+                textSize = if (isTv) 16f else 13f
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                setTextColor(fgCol)
+                gravity = Gravity.CENTER
+                isClickable = true
+                isFocusable = true
+                setPadding(dp(if (isTv) 22 else 18), 0, dp(if (isTv) 22 else 18), 0)
+                val idleBg = DatumDrawables.hairlineBorder(this@MainActivity, Color.TRANSPARENT, right = true, ruleColor = ruleCol)
+                val hovBg = DatumDrawables.hairlineBorder(this@MainActivity, hoverBg, right = true, ruleColor = ruleCol)
+                background = idleBg
+                setOnHoverListener { _, e ->
+                    when (e.actionMasked) {
+                        MotionEvent.ACTION_HOVER_ENTER -> background = hovBg
+                        MotionEvent.ACTION_HOVER_EXIT -> background = idleBg
+                    }
+                    false
+                }
+                setOnClickListener { appDrawerOverlay.toggle() }
+            }
+            band3.addView(appsBtn, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT
+            ))
+
+            // Center: pinned app labels + inline + Pin trigger
+            val centerStrip = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(12), 0, dp(12), 0)
+            }
+            layoutState.dockPackages.forEachIndexed { idx, pkg ->
+                val app = AppCatalog.getApp(this, pkg)
+                val label = app?.label ?: pkg.substringAfterLast('.')
+                val pinTv = TextView(this).apply {
+                    text = label
+                    textSize = if (isTv) 15f else 13f
+                    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                    setTextColor(fgCol)
+                    gravity = Gravity.CENTER_VERTICAL
+                    isClickable = true
+                    isFocusable = true
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    setPadding(dp(10), dp(4), dp(10), dp(4))
+                    val idle = DatumTokens.flatRect(this@MainActivity, Color.TRANSPARENT, radiusDp = DatumTokens.RADIUS_WELL_DP)
+                    val hov = DatumTokens.flatRect(this@MainActivity, hoverBg, radiusDp = DatumTokens.RADIUS_WELL_DP)
+                    background = idle
+                    setOnHoverListener { _, e ->
+                        when (e.actionMasked) {
+                            MotionEvent.ACTION_HOVER_ENTER -> background = hov
+                            MotionEvent.ACTION_HOVER_EXIT -> background = idle
+                        }
+                        false
+                    }
+                    setOnClickListener { AppCatalog.launch(this@MainActivity, pkg) }
+                    attachDesktopContextMenu { x, y -> showDockIconMenu(idx, pkg, x, y) }
+                }
+                centerStrip.addView(pinTv, LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = dp(8) })
+            }
+
+            val pinAddBtn = TextView(this).apply {
+                text = "+ Pin"
+                textSize = if (isTv) 15f else 13f
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                setTextColor(mutedCol)
+                gravity = Gravity.CENTER_VERTICAL
+                isClickable = true
+                isFocusable = true
+                setPadding(dp(10), dp(4), dp(10), dp(4))
+                val idle = DatumTokens.flatRect(this@MainActivity, Color.TRANSPARENT, radiusDp = DatumTokens.RADIUS_WELL_DP)
+                val hov = DatumTokens.flatRect(this@MainActivity, hoverBg, radiusDp = DatumTokens.RADIUS_WELL_DP)
+                background = idle
+                setOnHoverListener { _, e ->
+                    when (e.actionMasked) {
+                        MotionEvent.ACTION_HOVER_ENTER -> { background = hov; setTextColor(fgCol) }
+                        MotionEvent.ACTION_HOVER_EXIT -> { background = idle; setTextColor(mutedCol) }
+                    }
+                    false
+                }
+                setOnClickListener { openDockPicker() }
+            }
+            centerStrip.addView(pinAddBtn, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ))
+            band3.addView(centerStrip, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+
+            // Right: tabular mono layout/scale readout
+            val gridLabel = if (rows == 1 && cols == 2) "2:1" else "${rows}×${cols}"
+            val scaleLabel = if (isTv) "TV 1.35×" else "Phone"
+            val readoutTv = TextView(this).apply {
+                text = "$gridLabel · $scaleLabel"
+                textSize = if (isTv) 14f else 11f
+                typeface = Typeface.MONOSPACE
+                fontFeatureSettings = "tnum"
+                setTextColor(mutedCol)
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(16), 0, dp(16), 0)
+                background = DatumDrawables.hairlineBorder(this@MainActivity, Color.TRANSPARENT, left = true, ruleColor = ruleCol)
+            }
+            band3.addView(readoutTv, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT
+            ))
+
+            activeDockView = band3
+            dockHolder.addView(band3, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dockStripH
+            ))
+        } else if (layoutState.dockEnabled) {
             val dockView = FloatingDockView(
                 context = this, theme = theme, dockConfig = layoutState,
                 touchEditMode = rt.touchEditMode,
@@ -1142,8 +1275,8 @@ class MainActivity : Activity() {
                 bodyContainer.addView(workspaceContainer, wsParams)
                 if (layoutState.dockEnabled) {
                     bodyContainer.addView(dockHolder, LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply { topMargin = dockOffset })
+                        ViewGroup.LayoutParams.MATCH_PARENT, anchors.bottomDockHeightPx
+                    ))
                 }
             }
             DockPosition.LEFT -> {

@@ -448,6 +448,14 @@ class SearchCapsuleOverlay(
         }
         visibility = VISIBLE
 
+        val activeOpen = isResultsVisible || isIconModeExpanded || rt.capsuleMoveMode
+        capsuleContainer.visibility = if (activeOpen) VISIBLE else GONE
+        if (!activeOpen) {
+            resultsCard.visibility = GONE
+            dismissScrim.visibility = GONE
+            return
+        }
+
         val showPill = layoutState.search.mode == SearchCapsuleMode.PILL || isIconModeExpanded || rt.capsuleMoveMode
         val expectedExpandLeft = computeExpandedLeftForCurrentAxis()
 
@@ -498,11 +506,12 @@ class SearchCapsuleOverlay(
 
     fun focusAndOpen() {
         if (!store.layout.searchEnabled || store.runtime.capsuleMoveMode) return
-        if (store.layout.search.mode == SearchCapsuleMode.ICON_ONLY && !isIconModeExpanded) {
+        if (!isIconModeExpanded) {
             isIconModeExpanded = true
             lastBuildSignature = ""
             syncWithState(topBarRect, dockRect)
         }
+        capsuleContainer.visibility = VISIBLE
         dismissScrim.visibility = VISIBLE
         searchInput?.let { et ->
             et.requestFocus()
@@ -520,6 +529,7 @@ class SearchCapsuleOverlay(
         isResultsVisible = false
         resultsCard.visibility = GONE
         dismissScrim.visibility = GONE
+        capsuleContainer.visibility = GONE
 
         searchInput?.let { et ->
             if (et.text.isNotEmpty()) et.setText("")
@@ -771,27 +781,13 @@ class SearchCapsuleOverlay(
     private fun positionCapsule() {
         if (width <= 0 || height <= 0) return
         val layoutState = store.layout
-        val cfg = layoutState.search
-        val safePx = context.dp(layoutState.scales.tvSafeMarginDp)
-        val capW = computeTargetCapsuleWidthPx().coerceAtMost(max(120, width - safePx * 2))
-        val capH = computeTargetCapsuleHeightPx()
-        val safeTop = max(safePx, topBarRect.bottom + context.dp(8))
-        val maxLeft = max(safePx, width - safePx - capW)
-        val maxTop = max(safeTop, height - safePx - capH)
+        val isTv = layoutState.scales.tvSafeMarginDp >= 24
+        val anchors = DatumAnchors.compute(context, width, height, isTv)
+        val capW = anchors.oneThirdWidthPx.coerceAtMost(width)
+        val capH = computeTargetCapsuleHeightPx().coerceAtLeast(context.dp(44))
 
-        val (left, top) = if (store.runtime.capsuleMoveMode) {
-            moveLeft.coerceIn(safePx, maxLeft) to moveTop.coerceIn(safeTop, maxTop)
-        } else if (cfg.pinnedAboveDockLeft) {
-            SearchGeometrySolver.computeDockLeftAnchor(
-                width, height, capW, capH, safePx, topBarRect, dockRect,
-                layoutState.dockEnabled, layoutState.dockPosition, context.dp(10)
-            )
-        } else {
-            val usableW = max(1, width - capW)
-            val usableH = max(1, height - capH)
-            (cfg.xFrac * usableW).toInt().coerceIn(safePx, maxLeft) to
-                (cfg.yFrac * usableH).toInt().coerceIn(safeTop, maxTop)
-        }
+        val left = if (anchors.isCompactWidth) 0 else (width - capW - context.dp(120)).coerceIn(0, max(0, width - capW))
+        val top = 0
 
         moveLeft = left
         moveTop = top
@@ -803,12 +799,6 @@ class SearchCapsuleOverlay(
         lp.leftMargin = left
         lp.topMargin = top
         capsuleContainer.layoutParams = lp
-
-        val newExpandLeft = computeExpandedLeftForCurrentAxis()
-        if (newExpandLeft != isRightAxisExpanded) {
-            lastBuildSignature = ""
-            syncWithState(topBarRect, dockRect)
-        }
     }
 
     private fun enterMoveMode(recordUndoSnapshot: Boolean = true) {
@@ -1112,42 +1102,37 @@ class SearchCapsuleOverlay(
     private fun positionAndRenderResults() {
         if (width <= 0 || height <= 0 || !isResultsVisible) return
         val theme = store.theme
-        val layoutState = store.layout
-        val safePx = context.dp(layoutState.scales.tvSafeMarginDp)
         val capLp = capsuleContainer.layoutParams as? LayoutParams ?: return
-        val capRect = Rect(
-            capLp.leftMargin, capLp.topMargin,
-            capLp.leftMargin + max(capsuleContainer.width, capLp.width),
-            capLp.topMargin + max(capsuleContainer.height, capLp.height)
-        )
-        val safeZone = SearchGeometrySolver.computeSafeZone(
-            width, height, safePx, topBarRect, dockRect,
-            layoutState.dockEnabled, layoutState.dockPosition, context.dp(10)
-        )
+        val resW = capLp.width.coerceAtLeast(context.dp(240)).coerceAtMost(width)
+        val resTop = capLp.topMargin + max(capsuleContainer.height, capLp.height)
         val rowHeightPx = context.dp(46)
-        val desiredH = (max(1, currentResults.size) * rowHeightPx + context.dp(20)).coerceIn(context.dp(74), context.dp(340))
-        val placement = SearchGeometrySolver.computeResultsPlacement(
-            width, height, safeZone, capRect, context.dp(310), desiredH, context.dp(8)
-        )
-        lastExpandUpward = placement.expandUpward
+        val maxH = (height - resTop).coerceAtLeast(context.dp(80))
+        val desiredH = (max(1, currentResults.size) * rowHeightPx + context.dp(20)).coerceIn(context.dp(74), min(context.dp(380), maxH))
+        lastExpandUpward = false
 
         resultsCard.visibility = VISIBLE
         resultsCard.setPadding(context.dp(8), context.dp(8), context.dp(8), context.dp(8))
-        resultsCard.background = GradientDrawable().apply {
-            setColor(withAlpha(safeColor(theme.surfaceBg), 248))
-            cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
-            setStroke(context.dp(1), safeColor(theme.border))
-        }
+        resultsCard.background = DatumDrawables.hairlineBorder(
+            context = context,
+            bgColor = DatumTokens.plateColor(theme),
+            top = false,
+            bottom = true,
+            left = true,
+            right = true,
+            ruleColor = DatumTokens.ruleActiveColor(theme),
+            freeCornerBottomLeftDp = DatumTokens.RADIUS_WELL_DP,
+            freeCornerBottomRightDp = DatumTokens.RADIUS_WELL_DP
+        )
 
-        val lp = (resultsCard.layoutParams as? LayoutParams) ?: LayoutParams(placement.bounds.width(), placement.bounds.height())
-        lp.width = placement.bounds.width()
-        lp.height = placement.bounds.height()
+        val lp = (resultsCard.layoutParams as? LayoutParams) ?: LayoutParams(resW, desiredH)
+        lp.width = resW
+        lp.height = desiredH
         lp.gravity = Gravity.TOP or Gravity.START
-        lp.leftMargin = placement.bounds.left
-        lp.topMargin = placement.bounds.top
+        lp.leftMargin = capLp.leftMargin.coerceIn(0, max(0, width - resW))
+        lp.topMargin = resTop
         resultsCard.layoutParams = lp
 
-        renderResultRows(placement.expandUpward)
+        renderResultRows(false)
     }
 
     private fun renderResultRows(expandUpward: Boolean) {

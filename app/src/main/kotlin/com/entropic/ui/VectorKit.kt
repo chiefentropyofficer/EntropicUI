@@ -206,7 +206,7 @@ class GlyphDrawable(
         c.drawCircle(cx, cy, 1.35f * u, fillPaint)
 
         if (!active) {
-            strokePaint.color = DatumTokens.STOP
+            strokePaint.color = dimColor
             c.drawLine(4.5f * u, 4.5f * u, 19.5f * u, 19.5f * u, strokePaint)
         }
         strokePaint.color = baseColor
@@ -225,7 +225,7 @@ class GlyphDrawable(
         c.drawPath(workPath, strokePaint)
 
         if (active && glyphLevel > 0) {
-            fillPaint.color = accentColor
+            fillPaint.color = baseColor
             c.drawCircle(4.4f * u, 12f * u, 1.2f * u, fillPaint)
             c.drawCircle(19.6f * u, 12f * u, 1.2f * u, fillPaint)
             fillPaint.color = baseColor

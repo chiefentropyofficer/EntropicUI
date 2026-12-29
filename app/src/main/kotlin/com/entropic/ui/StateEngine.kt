@@ -309,7 +309,7 @@ data class GridCellSpec(
 data class WorkspaceGridConfig(
     val rows: Int = 1,
     val cols: Int = 2,
-    val cells: Map<String, GridCellSpec> = emptyMap()
+    val cells: Map<String, GridCellSpec> = mapOf("0,1" to GridCellSpec(subRows = 2, subCols = 1))
 ) {
     fun cellAt(r: Int, c: Int): GridCellSpec = cells["$r,$c"] ?: GridCellSpec()
 
