@@ -194,13 +194,11 @@ class SkeletonHomePreviewView(
         val surfaceCol = safeColor(draftTheme.surfaceBg)
         val textCol = safeColor(draftTheme.textPrimary)
 
-        // 1. Canvas Gradient or Wallpaper
+        // 1. Flat Matte Canvas or Wallpaper
         rect.set(0f, 0f, w, h)
         val bgStart = safeColor(draftTheme.canvasBg)
-        val bgEnd = safeColor(draftTheme.canvasBgEnd, bgStart)
-        fillPaint.shader = LinearGradient(0f, 0f, w, h, bgStart, bgEnd, Shader.TileMode.CLAMP)
+        fillPaint.color = bgStart
         canvas.drawRoundRect(rect, outerR, outerR, fillPaint)
-        fillPaint.shader = null
 
         val bmp = wallpaperBmp
         if (bmp != null && !bmp.isRecycled) {

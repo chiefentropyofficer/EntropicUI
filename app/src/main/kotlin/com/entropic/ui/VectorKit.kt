@@ -69,8 +69,8 @@ enum class AudioBadgeState {
 
 class GlyphDrawable(
     var glyph: TrayGlyph,
-    var color: Int = Color.WHITE,
-    var accentColor: Int = Color.CYAN,
+    var color: Int = DatumTokens.INK,
+    var accentColor: Int = DatumTokens.SIGNAL,
     var active: Boolean = false,
     level: Int = 4,
     var muted: Boolean = false,

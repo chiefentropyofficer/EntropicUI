@@ -28,16 +28,16 @@
         <item name="android:textColorPrimary">@color/datum_ink</item>
         <item name="android:textColorSecondary">@color/datum_ink_secondary</item>
         <item name="android:windowIsFloating">true</item>
-        <item name="android:backgroundDimEnabled">true</item>
-        <item name="android:backgroundDimAmount">0.54</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:backgroundDimAmount">0.0</item>
     </style>
 
     <style name="Theme.Entropic.Modal" parent="android:Theme.DeviceDefault.Dialog">
         <item name="android:windowNoTitle">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>
         <item name="android:windowIsFloating">true</item>
-        <item name="android:backgroundDimEnabled">true</item>
-        <item name="android:backgroundDimAmount">0.54</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:backgroundDimAmount">0.0</item>
         <item name="android:colorAccent">@color/datum_signal</item>
         <item name="android:textColorPrimary">@color/datum_ink</item>
         <item name="android:textColorSecondary">@color/datum_ink_secondary</item>

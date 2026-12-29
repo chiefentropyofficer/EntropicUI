@@ -412,13 +412,9 @@ class DistroMonogramDrawable(
         val pad = size * 0.05f
         rect.set(ox + pad, oy + pad, ox + size - pad, oy + size - pad)
 
-        bgPaint.shader = LinearGradient(
-            rect.left, rect.top, rect.right, rect.bottom,
-            palette.first, palette.second, Shader.TileMode.CLAMP
-        )
-        val corner = size * 0.24f
+        bgPaint.color = palette.first
+        val corner = (size * 0.08f).coerceAtMost(6f)
         canvas.drawRoundRect(rect, corner, corner, bgPaint)
-        bgPaint.shader = null
 
         ringPaint.color = Color.argb(85, 255, 255, 255)
         ringPaint.strokeWidth = (size * 0.035f).coerceAtLeast(1.5f)
