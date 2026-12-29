@@ -609,14 +609,15 @@ class SearchCapsuleOverlay(
         searchInput = null
         clearButton = null
 
-        capsuleContainer.background = GradientDrawable().apply {
-            setColor(withAlpha(safeColor(theme.capsuleBg), theme.capsuleAlpha))
-            cornerRadius = radiusPx
-            setStroke(
-                context.dp(if (moving) 2 else 1),
-                if (moving) accent else withAlpha(safeColor(theme.border), 220)
-            )
-        }
+        capsuleContainer.background = DatumDrawables.hairlineBorder(
+            context = context,
+            bgColor = DatumTokens.plateColor(theme),
+            top = false,
+            bottom = true,
+            left = true,
+            right = true,
+            ruleColor = if (moving) DatumTokens.signalColor(theme) else DatumTokens.ruleActiveColor(theme)
+        )
 
         val iconPx = context.dp(cfg.iconDp)
         val iconHolder = FrameLayout(context).apply {

@@ -6,9 +6,12 @@ import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -17,9 +20,9 @@ import android.widget.Toast
 import java.util.Locale
 
 /**
- * Translucent, auto-flipping Settings side drawer with:
- * - Pinned master visibility switches (Status Tray, Dock, Search Capsule)
- * - 5 consolidated desktop-inspector sections: Grid & Tiles, Search, Status Tray, Dock, Theme & System
+ * Flat matte DATUM Settings side drawer with:
+ * - Compact pinned header + inline live section search
+ * - Collapsible sections (all collapsed by default): Workspace chrome, Grid & tiles, Search, Status tray, Dock, Theme & system
  * - Live Target Highlighting without losing slider pointer capture during drags
  */
 class SettingsDrawerOverlay(
@@ -44,6 +47,10 @@ class SettingsDrawerOverlay(
     private val expandedSections = linkedSetOf<String>()
     private val fineTuneSections = hashSetOf<String>()
     private val sectionAnchors = hashMapOf<String, View>()
+    private var searchQuery: String = ""
+    private var lastSearchBarThemeSig: String = ""
+    private var activeSearchInput: EditText? = null
+    private var activeSearchClear: TextView? = null
 
     private val scrimBackdrop = View(context).apply {
         setBackgroundColor(Color.argb(82, 0, 0, 0))
@@ -57,6 +64,10 @@ class SettingsDrawerOverlay(
     }
 
     private val pinnedHeader = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+    }
+
+    private val searchBarHost = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
     }
 
@@ -83,6 +94,13 @@ class SettingsDrawerOverlay(
 
         drawerShell.addView(
             pinnedHeader,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        )
+        drawerShell.addView(
+            searchBarHost,
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -198,6 +216,7 @@ class SettingsDrawerOverlay(
         )
 
         renderPinnedHeader(theme, layoutState)
+        renderSearchBar(theme)
         renderSections(theme, layoutState)
 
         lastStructuralSignature = computeStructuralSignature()
@@ -291,6 +310,102 @@ class SettingsDrawerOverlay(
         pinnedHeader.addView(titleRow)
     }
 
+    private fun renderSearchBar(theme: ThemeState) {
+        val sig = "${theme.surfaceBg}|${theme.canvasBg}|${theme.border}|${theme.textPrimary}|${theme.textMuted}|${theme.accent}"
+        if (sig == lastSearchBarThemeSig && activeSearchInput != null) {
+            activeSearchClear?.visibility = if (searchQuery.isNotBlank()) VISIBLE else GONE
+            return
+        }
+        lastSearchBarThemeSig = sig
+        searchBarHost.removeAllViews()
+
+        val padH = context.dp(16)
+        searchBarHost.setPadding(padH, context.dp(8), padH, context.dp(8))
+        searchBarHost.background = DatumDrawables.hairlineBorder(
+            context = context,
+            bgColor = DatumTokens.groundColor(theme),
+            bottom = true,
+            ruleColor = DatumTokens.ruleColor(theme)
+        )
+
+        val well = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(context.dp(10), context.dp(6), context.dp(8), context.dp(6))
+            background = DatumDrawables.recessedWell(
+                context = context,
+                wellColor = DatumTokens.wellColor(theme),
+                ruleColor = DatumTokens.ruleColor(theme)
+            )
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        val searchGlyph = object : View(context) {
+            private val d = GlyphDrawable(
+                TrayGlyph.SEARCH,
+                DatumTokens.inkSecondaryColor(theme),
+                DatumTokens.signalColor(theme)
+            )
+            override fun onDraw(canvas: Canvas) {
+                d.bounds = Rect(0, 0, width, height)
+                d.draw(canvas)
+            }
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(context.dp(14), context.dp(14)).apply {
+                marginEnd = context.dp(8)
+            }
+        }
+
+        val clearBtn = TextView(context).apply {
+            text = "×"
+            textSize = 15f
+            setTextColor(DatumTokens.inkSecondaryColor(theme))
+            setPadding(context.dp(6), 0, context.dp(2), 0)
+            visibility = if (searchQuery.isNotBlank()) VISIBLE else GONE
+            setOnClickListener {
+                activeSearchInput?.setText("")
+            }
+        }
+
+        val input = EditText(context).apply {
+            hint = "Search settings..."
+            setText(searchQuery)
+            setSelection(searchQuery.length)
+            textSize = 12.5f
+            setSingleLine(true)
+            background = null
+            setPadding(0, 0, 0, 0)
+            setTextColor(DatumTokens.inkColor(theme))
+            setHintTextColor(DatumTokens.inkMutedColor(theme))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        input.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                searchQuery = s?.toString() ?: ""
+                clearBtn.visibility = if (searchQuery.isNotBlank()) VISIBLE else GONE
+                renderSections(store.theme, store.layout)
+                sectionsScroll.scrollTo(0, 0)
+            }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+
+        activeSearchInput = input
+        activeSearchClear = clearBtn
+        well.addView(searchGlyph)
+        well.addView(input)
+        well.addView(clearBtn)
+        searchBarHost.addView(well)
+    }
+
+    private fun sectionMatchesQuery(q: String, title: String, subtitle: String, keywords: String): Boolean {
+        if (q.isEmpty()) return true
+        val haystack = "$title $subtitle $keywords".lowercase(Locale.getDefault())
+        return q.split(' ').filter { it.isNotBlank() }.all { haystack.contains(it) }
+    }
+
     // ========================================================================
     // SCROLLABLE VISIBILITY TOGGLES + 5 CONSOLIDATED INSPECTOR SECTIONS
     // ========================================================================
@@ -299,104 +414,164 @@ class SettingsDrawerOverlay(
         sectionsContainer.removeAllViews()
         sectionAnchors.clear()
         sectionsContainer.setPadding(0, 0, 0, context.dp(24))
+        val q = searchQuery.trim().lowercase(Locale.getDefault())
+        var matchedCount = 0
 
-        addCollapsibleSection(
-            id = "visibility",
-            title = "Workspace chrome",
-            subtitle = "Toggle tray, dock, search, and app drawer",
-            theme = theme,
-            hasReset = false
-        ) { body ->
-            val ruleCol = DatumTokens.ruleColor(theme)
-            fun addSwitchRow(view: View) {
-                val rowWrap = LinearLayout(context).apply {
-                    orientation = LinearLayout.VERTICAL
-                    background = DatumDrawables.hairlineBorder(
-                        context = context,
-                        bgColor = Color.TRANSPARENT,
-                        bottom = true,
-                        ruleColor = ruleCol
-                    )
-                }
-                rowWrap.addView(view)
-                body.addView(rowWrap, LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-                ))
-            }
-            addSwitchRow(EntropicSwitch(context, theme, "Status tray", layoutState.trayEnabled) { checked ->
-                store.updateLayout { it.copy(trayEnabled = checked) }
-            })
-            addSwitchRow(EntropicSwitch(context, theme, "Dock strip", layoutState.dockEnabled) { checked ->
-                store.updateLayout { it.copy(dockEnabled = checked) }
-            })
-            addSwitchRow(EntropicSwitch(context, theme, "Search", layoutState.searchEnabled) { checked ->
-                store.updateLayout { it.copy(searchEnabled = checked) }
-            })
-            addSwitchRow(EntropicSwitch(context, theme, "App drawer", layoutState.appDrawerEnabled) { checked ->
-                store.updateLayout { it.copy(appDrawerEnabled = checked) }
-            })
-            if (layoutState.appDrawerEnabled) {
-                body.addView(makeChoiceRow(
-                    theme,
-                    listOf(
-                        "Start menu" to (layoutState.appDrawerStyle == AppDrawerStyle.START_MENU),
-                        "Ubuntu grid" to (layoutState.appDrawerStyle == AppDrawerStyle.UBUNTU_GRID)
-                    )
-                ) { idx ->
-                    val style = if (idx == 0) AppDrawerStyle.START_MENU else AppDrawerStyle.UBUNTU_GRID
-                    store.updateLayout(recordUndo = false) { it.copy(appDrawerStyle = style) }
-                }.apply {
-                    layoutParams = LinearLayout.LayoutParams(
+        if (sectionMatchesQuery(
+                q, "Workspace chrome", "Toggle tray, dock, search, and app drawer",
+                "status tray dock strip search app drawer start menu ubuntu grid visibility show hide"
+            )
+        ) {
+            matchedCount++
+            addCollapsibleSection(
+                id = "visibility",
+                title = "Workspace chrome",
+                subtitle = "Toggle tray, dock, search, and app drawer",
+                theme = theme,
+                hasReset = false,
+                forceExpanded = q.isNotEmpty()
+            ) { body ->
+                val ruleCol = DatumTokens.ruleColor(theme)
+                fun addSwitchRow(view: View) {
+                    val rowWrap = LinearLayout(context).apply {
+                        orientation = LinearLayout.VERTICAL
+                        background = DatumDrawables.hairlineBorder(
+                            context = context,
+                            bgColor = Color.TRANSPARENT,
+                            bottom = true,
+                            ruleColor = ruleCol
+                        )
+                    }
+                    rowWrap.addView(view)
+                    body.addView(rowWrap, LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply { topMargin = context.dp(8) }
+                    ))
+                }
+                addSwitchRow(EntropicSwitch(context, theme, "Status tray", layoutState.trayEnabled) { checked ->
+                    store.updateLayout { it.copy(trayEnabled = checked) }
                 })
+                addSwitchRow(EntropicSwitch(context, theme, "Dock strip", layoutState.dockEnabled) { checked ->
+                    store.updateLayout { it.copy(dockEnabled = checked) }
+                })
+                addSwitchRow(EntropicSwitch(context, theme, "Search", layoutState.searchEnabled) { checked ->
+                    store.updateLayout { it.copy(searchEnabled = checked) }
+                })
+                addSwitchRow(EntropicSwitch(context, theme, "App drawer", layoutState.appDrawerEnabled) { checked ->
+                    store.updateLayout { it.copy(appDrawerEnabled = checked) }
+                })
+                if (layoutState.appDrawerEnabled) {
+                    body.addView(makeChoiceRow(
+                        theme,
+                        listOf(
+                            "Start menu" to (layoutState.appDrawerStyle == AppDrawerStyle.START_MENU),
+                            "Ubuntu grid" to (layoutState.appDrawerStyle == AppDrawerStyle.UBUNTU_GRID)
+                        )
+                    ) { idx ->
+                        val style = if (idx == 0) AppDrawerStyle.START_MENU else AppDrawerStyle.UBUNTU_GRID
+                        store.updateLayout(recordUndo = false) { it.copy(appDrawerStyle = style) }
+                    }.apply {
+                        layoutParams = LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                        ).apply { topMargin = context.dp(8) }
+                    })
+                }
             }
         }
 
-        addCollapsibleSection(
-            id = "grid",
-            title = "Grid & tiles",
-            subtitle = "Layout presets, spacing, corners, tile scale",
-            theme = theme,
-            hasReset = true
+        if (sectionMatchesQuery(
+                q, "Grid & tiles", "Layout presets, spacing, corners, tile scale",
+                "columns rows gap margin corner radius hero quadrant scale label font"
+            )
         ) {
-            renderGridAndTilesSection(it, theme, layoutState)
+            matchedCount++
+            addCollapsibleSection(
+                id = "grid",
+                title = "Grid & tiles",
+                subtitle = "Layout presets, spacing, corners, tile scale",
+                theme = theme,
+                hasReset = true,
+                forceExpanded = q.isNotEmpty()
+            ) {
+                renderGridAndTilesSection(it, theme, layoutState)
+            }
         }
-        addCollapsibleSection(
-            id = "search",
-            title = "Search",
-            subtitle = "Band 1 search sheet toggle and shortcut",
-            theme = theme,
-            hasReset = true
+        if (sectionMatchesQuery(
+                q, "Search", "Band 1 search sheet toggle and shortcut",
+                "top rail spine shortcut slash spacebar find"
+            )
         ) {
-            renderSearchSection(it, theme, layoutState)
+            matchedCount++
+            addCollapsibleSection(
+                id = "search",
+                title = "Search",
+                subtitle = "Band 1 search sheet toggle and shortcut",
+                theme = theme,
+                hasReset = true,
+                forceExpanded = q.isNotEmpty()
+            ) {
+                renderSearchSection(it, theme, layoutState)
+            }
         }
-        addCollapsibleSection(
-            id = "tray",
-            title = "Status tray",
-            subtitle = "Tray icons, order, clock format",
-            theme = theme,
-            hasReset = true
+        if (sectionMatchesQuery(
+                q, "Status tray", "Tray icons, order, clock format",
+                "wifi bluetooth battery clock 24h cast settings power order reorder"
+            )
         ) {
-            renderTraySection(it, theme, layoutState)
+            matchedCount++
+            addCollapsibleSection(
+                id = "tray",
+                title = "Status tray",
+                subtitle = "Tray icons, order, clock format",
+                theme = theme,
+                hasReset = true,
+                forceExpanded = q.isNotEmpty()
+            ) {
+                renderTraySection(it, theme, layoutState)
+            }
         }
-        addCollapsibleSection(
-            id = "dock",
-            title = "Dock",
-            subtitle = "Bottom strip position, pinned apps, hover labels",
-            theme = theme,
-            hasReset = true
+        if (sectionMatchesQuery(
+                q, "Dock", "Bottom strip position, pinned apps, hover labels",
+                "bottom left right pinned apps icon size opacity hover labels"
+            )
         ) {
-            renderDockSection(it, theme, layoutState)
+            matchedCount++
+            addCollapsibleSection(
+                id = "dock",
+                title = "Dock",
+                subtitle = "Bottom strip position, pinned apps, hover labels",
+                theme = theme,
+                hasReset = true,
+                forceExpanded = q.isNotEmpty()
+            ) {
+                renderDockSection(it, theme, layoutState)
+            }
         }
-        addCollapsibleSection(
-            id = "theme",
-            title = "Theme & system",
-            subtitle = "Presets, wallpaper, audio, EntropicLinux",
-            theme = theme,
-            hasReset = true
+        if (sectionMatchesQuery(
+                q, "Theme & system", "Presets, wallpaper, audio, EntropicLinux",
+                "theme studio color palette wallpaper background phone tv profile safe margin audio wizard reset route linux distro"
+            )
         ) {
-            renderThemeAndSystemSection(it, theme, layoutState)
+            matchedCount++
+            addCollapsibleSection(
+                id = "theme",
+                title = "Theme & system",
+                subtitle = "Presets, wallpaper, audio, EntropicLinux",
+                theme = theme,
+                hasReset = true,
+                forceExpanded = q.isNotEmpty()
+            ) {
+                renderThemeAndSystemSection(it, theme, layoutState)
+            }
+        }
+
+        if (matchedCount == 0) {
+            sectionsContainer.addView(TextView(context).apply {
+                text = "No matching settings"
+                textSize = 12.5f
+                setTextColor(DatumTokens.inkMutedColor(theme))
+                gravity = Gravity.CENTER
+                setPadding(context.dp(16), context.dp(28), context.dp(16), context.dp(28))
+            })
         }
     }
 
@@ -406,9 +581,10 @@ class SettingsDrawerOverlay(
         subtitle: String,
         theme: ThemeState,
         hasReset: Boolean,
+        forceExpanded: Boolean = false,
         populateBody: (LinearLayout) -> Unit
     ) {
-        val isOpen = expandedSections.contains(id)
+        val isOpen = forceExpanded || expandedSections.contains(id)
         val ruleCol = DatumTokens.ruleColor(theme)
         val section = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -715,46 +891,6 @@ class SettingsDrawerOverlay(
         })
     }
 
-    private fun renderLegacySearchPlaceholder(body: LinearLayout, theme: ThemeState, layoutState: LayoutState) {
-        val cfg = layoutState.search
-        addFineTuneBlock("search", theme, body) { sub ->
-            sub.addView(makeScaleSlider(
-                label = "Text Scale", min = 11, max = 24, current = cfg.textSp, unit = "sp",
-                target = HighlightTarget.SEARCH_CAPSULE, theme = theme
-            ) { v -> store.updateLayout(recordUndo = false) { st -> st.copy(search = st.search.copy(textSp = v)) } })
-            sub.addView(makeScaleSlider(
-                label = "Corner Radius", min = 0, max = 36, current = theme.capsuleCornerDp, unit = "dp",
-                target = HighlightTarget.SEARCH_CAPSULE, theme = theme
-            ) { v -> store.updateTheme(recordUndo = false) { it.copy(capsuleCornerDp = v) } })
-            sub.addView(makeScaleSlider(
-                label = "Opacity", min = 0, max = 255, current = theme.capsuleAlpha, unit = "",
-                target = HighlightTarget.SEARCH_CAPSULE, theme = theme
-            ) { v -> store.updateTheme(recordUndo = false) { it.copy(capsuleAlpha = v) } })
-
-            val actionRow = LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { topMargin = context.dp(6) }
-            }
-            actionRow.addView(makeChipBtn(context, theme, "Custom Icon", accent = false) {
-                onPickSearchIcon()
-            }.apply {
-                gravity = Gravity.CENTER
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            })
-            actionRow.addView(makeChipBtn(context, theme, "Snap Dock-Left", accent = false) {
-                store.updateLayout { st -> st.copy(search = st.search.copy(pinnedAboveDockLeft = true)) }
-            }.apply {
-                gravity = Gravity.CENTER
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    marginStart = context.dp(8)
-                }
-            })
-            sub.addView(actionRow)
-        }
-    }
-
     // ========================================================================
     // 3. STATUS TRAY
     // ========================================================================
@@ -946,7 +1082,8 @@ class SettingsDrawerOverlay(
                 }
                 card.addView(View(context).apply {
                     background = GradientDrawable().apply {
-                        shape = GradientDrawable.OVAL
+                        shape = GradientDrawable.RECTANGLE
+                        cornerRadius = context.dpF(1f)
                         setColor(safeColor(preset.accent))
                     }
                     layoutParams = LinearLayout.LayoutParams(context.dp(12), context.dp(12)).apply {

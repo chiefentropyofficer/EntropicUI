@@ -27,7 +27,7 @@ import java.util.Locale
 import kotlin.math.min
 
 /**
- * Desktop-first Bottom-Right Corner App Drawer Overlay.
+ * Flat matte DATUM App Drawer sheet welded directly above Band 3.
  *
  * Design principles:
  * - Compact anchored floating popup (NEVER a full-screen mobile overlay).
@@ -234,7 +234,8 @@ class AppDrawerOverlay(
         if (rt.runningDistroCount > 0) {
             cornerTrigger.addView(View(context).apply {
                 background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
+                    shape = GradientDrawable.RECTANGLE
+                        cornerRadius = context.dpF(1f)
                     setColor(DatumTokens.PROVEN)
                 }
                 layoutParams = LinearLayout.LayoutParams(context.dp(7), context.dp(7)).apply {
@@ -300,22 +301,23 @@ class AppDrawerOverlay(
             ruleColor = DatumTokens.ruleActiveColor(theme)
         )
 
-        // 1. Top Search + Style Switcher Row
+        // 1. Full-width DATUM Search Row + compact Mode Switcher row below
         val topRow = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+            orientation = LinearLayout.VERTICAL
         }
 
         val searchBox = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(context.dp(10), context.dp(6), context.dp(8), context.dp(6))
+            setPadding(context.dp(10), context.dp(8), context.dp(8), context.dp(8))
             background = DatumDrawables.recessedWell(
                 context = context,
                 wellColor = DatumTokens.wellColor(theme),
                 ruleColor = DatumTokens.ruleColor(theme)
             )
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            )
         }
         searchBox.addView(object : View(context) {
             private val d = GlyphDrawable(TrayGlyph.SEARCH, muted, accent)
@@ -362,18 +364,25 @@ class AppDrawerOverlay(
         searchBox.addView(clearBtn)
         topRow.addView(searchBox)
 
-        // Start Menu | Ubuntu Grid segmented switcher
+        // Start Menu | Ubuntu Grid segmented switcher (own compact row so search is never crowded)
+        val modeRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL or Gravity.END
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = context.dp(6) }
+        }
         val modeToggle = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(context.dp(3), context.dp(3), context.dp(3), context.dp(3))
-            background = GradientDrawable().apply {
-                setColor(withAlpha(safeColor(theme.canvasBg), 200))
-                cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
-                setStroke(context.dp(1), safeColor(theme.border))
-            }
+            setPadding(context.dp(2), context.dp(2), context.dp(2), context.dp(2))
+            background = DatumDrawables.recessedWell(
+                context = context,
+                wellColor = DatumTokens.wellColor(theme),
+                ruleColor = DatumTokens.ruleColor(theme)
+            )
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { marginStart = context.dp(8) }
+            )
         }
         val startBtn = makeModePill("Start", style == AppDrawerStyle.START_MENU, theme) {
             if (store.layout.appDrawerStyle != AppDrawerStyle.START_MENU) {
@@ -387,7 +396,8 @@ class AppDrawerOverlay(
         }
         modeToggle.addView(startBtn)
         modeToggle.addView(gridBtn)
-        topRow.addView(modeToggle)
+        modeRow.addView(modeToggle)
+        topRow.addView(modeRow)
 
         popupCard.addView(topRow)
 
@@ -628,7 +638,8 @@ class AppDrawerOverlay(
                 if (d.isRunning) {
                     chip.addView(View(context).apply {
                         background = GradientDrawable().apply {
-                            shape = GradientDrawable.OVAL
+                            shape = GradientDrawable.RECTANGLE
+                        cornerRadius = context.dpF(1f)
                             setColor(green)
                         }
                         layoutParams = LinearLayout.LayoutParams(context.dp(6), context.dp(6)).apply {
@@ -1087,7 +1098,8 @@ class AppDrawerOverlay(
             if (app.isRunning) {
                 addView(View(context).apply {
                     background = GradientDrawable().apply {
-                        shape = GradientDrawable.OVAL
+                        shape = GradientDrawable.RECTANGLE
+                        cornerRadius = context.dpF(1f)
                         setColor(DatumTokens.PROVEN)
                     }
                     layoutParams = LinearLayout.LayoutParams(context.dp(6), context.dp(6)).apply {

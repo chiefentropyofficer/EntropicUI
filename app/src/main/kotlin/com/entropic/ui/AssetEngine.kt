@@ -998,7 +998,7 @@ object BackdropBrowserModal {
                         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                         gravity = Gravity.BOTTOM or Gravity.START
                         val startC = safeColor(gp.startHex)
-                        setTextColor(if (isLightColor(startC)) Color.parseColor("#14181F") else Color.WHITE)
+                        setTextColor(if (isLightColor(startC)) DatumTokens.GROUND else Color.WHITE)
                         setPadding(context.dp(10), context.dp(10), context.dp(10), context.dp(8))
                         background = GradientDrawable(
                             GradientDrawable.Orientation.TL_BR,
@@ -1047,7 +1047,7 @@ object BackdropBrowserModal {
                         text = pair.first
                         textSize = 12f
                         gravity = Gravity.CENTER
-                        setTextColor(if (isLightColor(colInt)) Color.parseColor("#14181F") else Color.WHITE)
+                        setTextColor(if (isLightColor(colInt)) DatumTokens.GROUND else Color.WHITE)
                         background = GradientDrawable().apply {
                             setColor(colInt)
                             cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)

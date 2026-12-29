@@ -25,7 +25,7 @@ import kotlin.math.max
  * - Full-bleed backdrops (Wallhaven / local files / directional gradients / Metro solids / transparent)
  * - Decoupled inner content inset (`scales.tileInsetDp`) vs outer inter-grid padding
  * - Density-aware scaling for 4x8 outer grids and 4x4 nested subgrids
- * - Top-layer specular border & accent hover glow overlay
+ * - Flat DATUM 1dp hairline border & active signal focus tick overlay
  */
 class TileCardView(
     context: Context,
@@ -307,7 +307,7 @@ class TileCardView(
             ).apply { setMargins(0, inset, inset, 0) })
         }
 
-        // Layer 4: Top Border & Accent Hover Glow Overlay
+        // Layer 4: Flat 1dp Hairline Border & Active Signal Focus Overlay
         borderOverlay.isClickable = false
         borderOverlay.isFocusable = false
         addView(borderOverlay, FrameLayout.LayoutParams(
@@ -448,7 +448,7 @@ class FloatingDockView(
 
         background = GradientDrawable().apply {
             setColor(withAlpha(safeColor(theme.dockBg), theme.dockAlpha))
-            cornerRadius = context.dpF(theme.dockCornerDp.toFloat())
+            cornerRadius = context.dpF(DatumDrawables.clampRadiusDp(theme.dockCornerDp.toFloat()))
             setStroke(context.dp(1).coerceAtLeast(1), safeColor(theme.border))
         }
         elevation = 0f

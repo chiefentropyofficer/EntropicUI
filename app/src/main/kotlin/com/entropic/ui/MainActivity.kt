@@ -1527,7 +1527,7 @@ class MainActivity : Activity() {
             ContextAction(if (ls.searchEnabled) "Hide Search" else "Show Search") {
                 store.updateLayout { it.copy(searchEnabled = !it.searchEnabled) }
             },
-            ContextAction(if (ls.appDrawerEnabled) "Hide Corner App Drawer" else "Show Corner App Drawer") {
+            ContextAction(if (ls.appDrawerEnabled) "Hide App Drawer" else "Show App Drawer") {
                 store.updateLayout { it.copy(appDrawerEnabled = !it.appDrawerEnabled) }
             },
             ContextAction("Audio Setup Wizard", dividerAbove = true) { openAudioWizard(isFirstLaunch = false) }

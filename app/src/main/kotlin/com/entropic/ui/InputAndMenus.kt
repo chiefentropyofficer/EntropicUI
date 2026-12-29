@@ -1566,7 +1566,7 @@ object AudioSetupWizardModal {
                     setTextColor(safeColor(theme.accent))
                     setPadding(context.dp(12), context.dp(10), context.dp(12), context.dp(10))
                     background = GradientDrawable().apply {
-                        setColor(Color.parseColor("#070B10"))
+                        setColor(DatumTokens.GROUND)
                         cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                         setStroke(context.dp(1), safeColor(theme.accent))
                     }
