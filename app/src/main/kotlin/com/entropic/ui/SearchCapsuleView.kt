@@ -822,7 +822,7 @@ class SearchCapsuleOverlay(
         moveBanner.removeAllViews()
         moveBanner.setPadding(context.dp(14), context.dp(8), context.dp(10), context.dp(8))
         moveBanner.background = GradientDrawable().apply {
-            setColor(withAlpha(safeColor(theme.surfaceBg), 248))
+            setColor(DatumTokens.plateColor(theme))
             cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
             setStroke(context.dp(1), safeColor(theme.accent))
         }

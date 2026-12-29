@@ -544,17 +544,9 @@ class MainActivity : Activity() {
     }
 
     private fun renderCanvas(theme: ThemeState) {
-        val bgStart = safeColor(theme.canvasBg)
-        val bgEnd = safeColor(theme.canvasBgEnd, bgStart)
-        if (bgStart == bgEnd) {
-            rootFrame.background = null
-            rootFrame.setBackgroundColor(bgStart)
-        } else {
-            rootFrame.background = GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                intArrayOf(bgStart, bgEnd)
-            )
-        }
+        val bgStart = DatumTokens.groundColor(theme)
+        rootFrame.background = null
+        rootFrame.setBackgroundColor(bgStart)
 
         if (theme.canvasImageFile.isNotBlank()) {
             canvasWallpaperView.visibility = View.VISIBLE

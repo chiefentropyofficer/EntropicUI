@@ -194,7 +194,7 @@ class AppDrawerOverlay(
         cornerTrigger.setPadding(context.dp(12), context.dp(8), context.dp(13), context.dp(8))
 
         val idleBg = GradientDrawable().apply {
-            setColor(withAlpha(if (isOpen) accent else safeColor(theme.surfaceBg), if (isOpen) 48 else 224))
+            setColor(if (isOpen) DatumTokens.signalWashColor(theme) else DatumTokens.plateColor(theme))
             cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
             setStroke(context.dp(1), if (isOpen) accent else withAlpha(safeColor(theme.border), 215))
         }
@@ -556,7 +556,7 @@ class AppDrawerOverlay(
             gravity = Gravity.CENTER_VERTICAL
             setPadding(context.dp(10), context.dp(7), context.dp(8), context.dp(7))
             background = GradientDrawable().apply {
-                setColor(withAlpha(safeColor(theme.canvasBg), 195))
+                setColor(DatumTokens.wellColor(theme))
                 cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                 setStroke(
                     context.dp(1),
@@ -594,7 +594,7 @@ class AppDrawerOverlay(
                     setPadding(context.dp(7), context.dp(4), context.dp(9), context.dp(4))
                     val borderC = if (d.isRunning) green else safeColor(theme.border)
                     val idle = GradientDrawable().apply {
-                        setColor(withAlpha(safeColor(theme.surfaceBg), 220))
+                        setColor(DatumTokens.plateColor(theme))
                         cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                         setStroke(context.dp(1), borderC)
                     }
@@ -847,7 +847,7 @@ class AppDrawerOverlay(
                         isClickable = true
                         isFocusable = true
                         val idleBg = GradientDrawable().apply {
-                            setColor(withAlpha(safeColor(theme.canvasBg), 95))
+                            setColor(DatumTokens.wellColor(theme))
                             cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                             setStroke(
                                 context.dp(1),
@@ -916,7 +916,7 @@ class AppDrawerOverlay(
                             setTextColor(bColor)
                             setPadding(context.dp(4), context.dp(1), context.dp(4), context.dp(1))
                             background = GradientDrawable().apply {
-                                setColor(withAlpha(safeColor(theme.canvasBg), 225))
+                                setColor(DatumTokens.wellColor(theme))
                                 cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                                 setStroke(context.dp(1), withAlpha(bColor, 160))
                             }
@@ -1164,7 +1164,7 @@ class AppDrawerOverlay(
             gravity = Gravity.CENTER_VERTICAL
             setPadding(context.dp(9), context.dp(5), context.dp(10), context.dp(5))
             val idle = GradientDrawable().apply {
-                setColor(if (active) withAlpha(accent, 42) else withAlpha(safeColor(theme.canvasBg), 160))
+                setColor(if (active) DatumTokens.signalWashColor(theme) else DatumTokens.wellColor(theme))
                 cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                 setStroke(context.dp(1), if (active) accent else withAlpha(safeColor(theme.border), 170))
             }

@@ -547,20 +547,37 @@ class SettingsDrawerOverlay(
             }
         }
         if (sectionMatchesQuery(
-                q, "Theme & system", "Presets, wallpaper, audio, EntropicLinux",
-                "theme studio color palette wallpaper background phone tv profile safe margin audio wizard reset route linux distro"
+                q, "Theme", "Active palette, quick presets, Theme Studio",
+                "theme studio color palette dark light preset wallpaper"
             )
         ) {
             matchedCount++
             addCollapsibleSection(
                 id = "theme",
-                title = "Theme & system",
-                subtitle = "Presets, wallpaper, audio, EntropicLinux",
+                title = "Theme",
+                subtitle = "Active palette, quick presets, Theme Studio",
                 theme = theme,
                 hasReset = true,
                 forceExpanded = q.isNotEmpty()
             ) {
-                renderThemeAndSystemSection(it, theme, layoutState)
+                renderThemeSection(it, theme)
+            }
+        }
+        if (sectionMatchesQuery(
+                q, "Display, audio & Linux", "Phone/TV profile, safe margin, audio, EntropicLinux",
+                "phone tv profile safe margin audio wizard reset route linux distro coexistence"
+            )
+        ) {
+            matchedCount++
+            addCollapsibleSection(
+                id = "system",
+                title = "Display, audio & Linux",
+                subtitle = "Phone/TV profile, safe margin, audio, EntropicLinux",
+                theme = theme,
+                hasReset = false,
+                forceExpanded = q.isNotEmpty()
+            ) {
+                renderSystemSection(it, theme, layoutState)
             }
         }
 
@@ -904,11 +921,12 @@ class SettingsDrawerOverlay(
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(context.dp(8), context.dp(4), context.dp(6), context.dp(4))
-                background = GradientDrawable().apply {
-                    setColor(withAlpha(safeColor(theme.surfaceBg), if (item.enabled) 160 else 85))
-                    cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
-                    setStroke(context.dp(1), withAlpha(safeColor(theme.border), 140))
-                }
+                background = DatumDrawables.hairlineBorder(
+                    context = context,
+                    bgColor = if (item.enabled) DatumTokens.plateColor(theme) else DatumTokens.wellColor(theme),
+                    bottom = true,
+                    ruleColor = DatumTokens.ruleColor(theme)
+                )
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply { bottomMargin = context.dp(6) }
@@ -1032,109 +1050,121 @@ class SettingsDrawerOverlay(
     }
 
     // ========================================================================
-    // 5. THEME & SYSTEM
+    // 5. THEME
     // ========================================================================
 
-    private fun renderThemeAndSystemSection(body: LinearLayout, theme: ThemeState, layoutState: LayoutState) {
-        val scales = layoutState.scales
+    private fun renderThemeSection(body: LinearLayout, theme: ThemeState) {
+        val ruleCol = DatumTokens.ruleColor(theme)
 
-        body.addView(makeChipBtn(context, theme, "Open Theme Studio", accent = true) {
+        // Active theme summary row with 3 square swatch chips + Customize action
+        val activeRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(context.dp(10), context.dp(9), context.dp(10), context.dp(9))
+            background = DatumDrawables.selectionRow(
+                context = context,
+                bgColor = DatumTokens.wellColor(theme),
+                signalWash = DatumTokens.signalWashColor(theme),
+                signalColor = DatumTokens.signalColor(theme),
+                bottomRuleColor = ruleCol
+            )
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = context.dp(8) }
+        }
+        listOf(theme.canvasBg, theme.accent, theme.accentSecondary).forEach { hex ->
+            activeRow.addView(View(context).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = context.dpF(1f)
+                    setColor(safeColor(hex))
+                    setStroke(context.dp(1).coerceAtLeast(1), ruleCol)
+                }
+                layoutParams = LinearLayout.LayoutParams(context.dp(12), context.dp(12)).apply {
+                    marginEnd = context.dp(4)
+                }
+            })
+        }
+        activeRow.addView(TextView(context).apply {
+            text = theme.name
+            textSize = 13f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setTextColor(DatumTokens.inkColor(theme))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = context.dp(6)
+            }
+        })
+        activeRow.addView(makeChipBtn(context, theme, "Customize", accent = true) {
             onOpenThemeStudio()
         }.apply {
             gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = context.dp(10) }
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            )
         })
+        body.addView(activeRow)
 
-        val gap = context.dp(8)
-        store.allAvailableThemes().chunked(2).forEach { rowPresets ->
+        body.addView(makeSubLabel("Quick presets", theme))
+        store.allAvailableThemes().take(4).forEach { preset ->
+            val active = preset.name == theme.name
             val row = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = gap }
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(context.dp(10), context.dp(8), context.dp(10), context.dp(8))
+                background = if (active) {
+                    DatumDrawables.selectionRow(
+                        context = context,
+                        bgColor = Color.TRANSPARENT,
+                        signalWash = DatumTokens.signalWashColor(theme),
+                        signalColor = DatumTokens.signalColor(theme),
+                        bottomRuleColor = ruleCol
+                    )
+                } else {
+                    DatumDrawables.hairlineBorder(
+                        context = context,
+                        bgColor = Color.TRANSPARENT,
+                        bottom = true,
+                        ruleColor = ruleCol
+                    )
+                }
+                setOnClickListener {
+                    store.updateTheme { cur -> preset.copy(canvasImageFile = cur.canvasImageFile) }
+                }
             }
-            for (i in 0 until 2) {
-                val preset = rowPresets.getOrNull(i)
-                if (preset == null) {
-                    row.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f).apply {
-                        if (i > 0) marginStart = gap
-                    })
-                    continue
+            row.addView(View(context).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = context.dpF(1f)
+                    setColor(safeColor(preset.accent))
                 }
-                val active = preset.name == theme.name
-                val card = LinearLayout(context).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    setPadding(context.dp(10), context.dp(9), context.dp(10), context.dp(9))
-                    background = GradientDrawable().apply {
-                        setColor(safeColor(preset.surfaceBg))
-                        cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
-                        setStroke(
-                            context.dp(if (active) 2 else 1),
-                            if (active) safeColor(preset.accent) else safeColor(preset.border)
-                        )
-                    }
-                    setOnClickListener {
-                        store.updateTheme { cur -> preset.copy(canvasImageFile = cur.canvasImageFile) }
-                    }
+                layoutParams = LinearLayout.LayoutParams(context.dp(10), context.dp(10)).apply {
+                    marginEnd = context.dp(8)
                 }
-                card.addView(View(context).apply {
-                    background = GradientDrawable().apply {
-                        shape = GradientDrawable.RECTANGLE
-                        cornerRadius = context.dpF(1f)
-                        setColor(safeColor(preset.accent))
-                    }
-                    layoutParams = LinearLayout.LayoutParams(context.dp(12), context.dp(12)).apply {
-                        marginEnd = context.dp(8)
-                    }
-                })
-                card.addView(TextView(context).apply {
-                    text = preset.name
-                    textSize = 12f
-                    typeface = Typeface.create("sans-serif-medium", if (active) Typeface.BOLD else Typeface.NORMAL)
-                    setTextColor(safeColor(preset.textPrimary))
-                })
-                row.addView(card, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    if (i > 0) marginStart = gap
+            })
+            row.addView(TextView(context).apply {
+                text = preset.name
+                textSize = 12.5f
+                setTextColor(if (active) DatumTokens.inkColor(theme) else DatumTokens.inkSecondaryColor(theme))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            if (active) {
+                row.addView(TextView(context).apply {
+                    text = "Active"
+                    textSize = 10.5f
+                    typeface = Typeface.MONOSPACE
+                    setTextColor(DatumTokens.signalColor(theme))
                 })
             }
             body.addView(row)
         }
+    }
 
-        val bgRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-        bgRow.addView(makeChipBtn(context, theme, "Browse Wallpaper", accent = false) {
-            BackdropBrowserModal.show(
-                context = context, theme = store.theme, titleText = "Desktop Canvas Wallpaper",
-                allowTransparent = false, onPickLocalFile = onPickCanvasLocalImage
-            ) { selection ->
-                when (selection) {
-                    BackdropSelection.ThemeSurface, BackdropSelection.Transparent ->
-                        store.updateTheme { it.copy(canvasImageFile = "") }
-                    is BackdropSelection.SolidColor ->
-                        store.updateTheme { it.copy(canvasImageFile = "", canvasBg = selection.hex, canvasBgEnd = selection.hex) }
-                    is BackdropSelection.Gradient ->
-                        store.updateTheme { it.copy(canvasImageFile = "", canvasBg = selection.startHex, canvasBgEnd = selection.endHex) }
-                    is BackdropSelection.ImageFile ->
-                        store.updateTheme { it.copy(canvasImageFile = selection.fileName) }
-                }
-            }
-        }.apply {
-            gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        })
-        if (theme.canvasImageFile.isNotBlank()) {
-            bgRow.addView(makeChipBtn(context, theme, "Clear", accent = false) {
-                store.updateTheme { it.copy(canvasImageFile = "") }
-            }.apply {
-                gravity = Gravity.CENTER
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { marginStart = context.dp(8) }
-            })
-        }
-        body.addView(bgRow)
+    // ========================================================================
+    // 6. DISPLAY, AUDIO & LINUX
+    // ========================================================================
+
+    private fun renderSystemSection(body: LinearLayout, theme: ThemeState, layoutState: LayoutState) {
+        val scales = layoutState.scales
 
         body.addView(makeSubLabel("Display and audio", theme))
         body.addView(makeChoiceRow(
@@ -1310,10 +1340,10 @@ class SettingsDrawerOverlay(
     }
 
     private fun makeSubLabel(textStr: String, theme: ThemeState): TextView = TextView(context).apply {
-        text = textStr.uppercase(Locale.getDefault())
-        textSize = 10.5f
-        typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-        setTextColor(safeColor(theme.textMuted))
+        text = textStr
+        textSize = 11f
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        setTextColor(DatumTokens.inkMutedColor(theme))
         setPadding(context.dp(2), context.dp(12), 0, context.dp(6))
     }
 

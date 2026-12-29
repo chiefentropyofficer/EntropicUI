@@ -873,7 +873,7 @@ object DesktopPopovers {
                     gravity = Gravity.CENTER_VERTICAL
                     setPadding(context.dp(9), context.dp(8), context.dp(8), context.dp(8))
                     val idleBg = GradientDrawable().apply {
-                        setColor(withAlpha(safeColor(theme.canvasBg), 175))
+                        setColor(DatumTokens.wellColor(theme))
                         cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                         setStroke(
                             context.dp(1),
@@ -946,7 +946,7 @@ object DesktopPopovers {
                 infoCol.addView(nameRow)
                 val subParts = buildList {
                     if (d.gpuBackend.isNotBlank()) add(d.gpuBackend)
-                    if (d.deFlavor.isNotBlank()) add(d.deFlavor.uppercase(Locale.getDefault()))
+                    if (d.deFlavor.isNotBlank()) add(d.deFlavor)
                     if (d.isRunning && d.rssMb > 0) add("${d.rssMb} MB")
                 }
                 infoCol.addView(TextView(context).apply {
@@ -1300,7 +1300,7 @@ object DesktopPopovers {
         setTextColor(if (destructive) danger else safeColor(theme.textPrimary))
         setPadding(context.dp(12), context.dp(9), context.dp(12), context.dp(9))
         val idleBg = GradientDrawable().apply {
-            setColor(withAlpha(safeColor(theme.canvasBg), 140))
+            setColor(DatumTokens.wellColor(theme))
             cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
             setStroke(context.dp(1), withAlpha(safeColor(theme.border), 120))
         }
@@ -1341,7 +1341,7 @@ object AudioSetupWizardModal {
             val pad = context.dp(18)
             setPadding(pad, pad, pad, pad)
             background = GradientDrawable().apply {
-                setColor(withAlpha(safeColor(theme.surfaceBg), 250))
+                setColor(DatumTokens.plateColor(theme))
                 cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                 setStroke(context.dp(1), safeColor(theme.border))
             }
@@ -1400,7 +1400,7 @@ object AudioSetupWizardModal {
                 background = GradientDrawable().apply {
                     setColor(
                         if (selected) withAlpha(safeColor(theme.accent), 30)
-                        else withAlpha(safeColor(theme.canvasBg), 185)
+                        else DatumTokens.wellColor(theme)
                     )
                     cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                     setStroke(
@@ -1473,7 +1473,7 @@ object AudioSetupWizardModal {
                         orientation = LinearLayout.VERTICAL
                         setPadding(context.dp(14), context.dp(10), context.dp(14), context.dp(10))
                         background = GradientDrawable().apply {
-                            setColor(withAlpha(safeColor(theme.canvasBg), 175))
+                            setColor(DatumTokens.wellColor(theme))
                             cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                             setStroke(context.dp(1), safeColor(theme.border))
                         }
@@ -1940,7 +1940,7 @@ object DesktopDialogs {
             setHintTextColor(safeColor(theme.textMuted))
             setPadding(context.dp(12), context.dp(10), context.dp(12), context.dp(10))
             background = GradientDrawable().apply {
-                setColor(withAlpha(safeColor(theme.canvasBg), 220))
+                setColor(DatumTokens.wellColor(theme))
                 cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                 setStroke(context.dp(1), safeColor(theme.border))
             }
@@ -2082,7 +2082,7 @@ object DesktopDialogs {
         val pad = context.dp(16)
         setPadding(pad, pad, pad, pad)
         background = GradientDrawable().apply {
-            setColor(withAlpha(safeColor(theme.surfaceBg), 248))
+            setColor(DatumTokens.plateColor(theme))
             cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
             setStroke(context.dp(1), safeColor(theme.border))
         }
@@ -2114,7 +2114,7 @@ object DesktopDialogs {
             setHintTextColor(safeColor(theme.textMuted))
             setPadding(context.dp(12), context.dp(9), context.dp(12), context.dp(9))
             background = GradientDrawable().apply {
-                setColor(withAlpha(safeColor(theme.canvasBg), 210))
+                setColor(DatumTokens.wellColor(theme))
                 cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                 setStroke(context.dp(1), safeColor(theme.border))
             }
@@ -2132,7 +2132,7 @@ fun makeChipBtn(
     textSize = 12.5f
     typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     val accentCol = safeColor(theme.accent)
-    val idleFill = if (accent) withAlpha(accentCol, 42) else withAlpha(safeColor(theme.canvasBg), 185)
+    val idleFill = if (accent) withAlpha(accentCol, 42) else DatumTokens.wellColor(theme)
     val hoverFill = if (accent) withAlpha(accentCol, 72) else withAlpha(accentCol, 34)
     val idleStroke = if (accent) accentCol else safeColor(theme.border)
 

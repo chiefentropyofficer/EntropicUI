@@ -483,7 +483,7 @@ object IconifyBrowserModal {
             val pad = context.dp(16)
             setPadding(pad, pad, pad, pad)
             background = GradientDrawable().apply {
-                setColor(withAlpha(safeColor(theme.surfaceBg), 248))
+                setColor(DatumTokens.plateColor(theme))
                 cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                 setStroke(context.dp(1), safeColor(theme.border))
             }
@@ -534,7 +534,7 @@ object IconifyBrowserModal {
             setHintTextColor(safeColor(theme.textMuted))
             setPadding(context.dp(14), context.dp(10), context.dp(14), context.dp(10))
             background = GradientDrawable().apply {
-                setColor(withAlpha(safeColor(theme.canvasBg), 210))
+                setColor(DatumTokens.wellColor(theme))
                 cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                 setStroke(context.dp(1), safeColor(theme.border))
             }
@@ -616,7 +616,7 @@ object IconifyBrowserModal {
                                 gravity = Gravity.CENTER
                                 setPadding(context.dp(8), context.dp(10), context.dp(8), context.dp(8))
                                 val idleBg = GradientDrawable().apply {
-                                    setColor(withAlpha(safeColor(theme.canvasBg), 175))
+                                    setColor(DatumTokens.wellColor(theme))
                                     cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                                     setStroke(context.dp(1), safeColor(theme.border))
                                 }
@@ -732,7 +732,7 @@ object BackdropBrowserModal {
             val pad = context.dp(16)
             setPadding(pad, pad, pad, pad)
             background = GradientDrawable().apply {
-                setColor(withAlpha(safeColor(theme.surfaceBg), 248))
+                setColor(DatumTokens.plateColor(theme))
                 cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                 setStroke(context.dp(1), safeColor(theme.border))
             }
@@ -806,7 +806,7 @@ object BackdropBrowserModal {
                 setHintTextColor(safeColor(theme.textMuted))
                 setPadding(context.dp(14), context.dp(10), context.dp(14), context.dp(10))
                 background = GradientDrawable().apply {
-                    setColor(withAlpha(safeColor(theme.canvasBg), 210))
+                    setColor(DatumTokens.wellColor(theme))
                     cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                     setStroke(context.dp(1), safeColor(theme.border))
                 }
@@ -879,7 +879,7 @@ object BackdropBrowserModal {
                                 }
                                 val tileFrame = FrameLayout(context).apply {
                                     val idleBg = GradientDrawable().apply {
-                                        setColor(withAlpha(safeColor(theme.canvasBg), 210))
+                                        setColor(DatumTokens.wellColor(theme))
                                         cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                                         setStroke(context.dp(1), safeColor(theme.border))
                                     }
@@ -1182,7 +1182,7 @@ private fun makeModalActionBtn(
     textSize = 12.5f
     typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     val accentCol = safeColor(theme.accent)
-    val fill = if (accent) withAlpha(accentCol, 42) else withAlpha(safeColor(theme.canvasBg), 190)
+    val fill = if (accent) DatumTokens.signalWashColor(theme) else DatumTokens.wellColor(theme)
     val stroke = if (accent) accentCol else safeColor(theme.border)
     setTextColor(if (accent) accentCol else safeColor(theme.textPrimary))
     setPadding(context.dp(12), context.dp(7), context.dp(12), context.dp(7))

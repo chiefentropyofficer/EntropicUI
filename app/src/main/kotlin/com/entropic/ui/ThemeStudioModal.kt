@@ -416,6 +416,7 @@ object ThemeStudioModal {
         var activeTab = 0 // 0 = Palette & Randomizer, 1 = Opacity & Radii, 2 = Saved Library
         var selectedHarmony = PaletteHarmony.ANALOGOUS
         var darkMode = !isLightColor(safeColor(draft.canvasBg))
+        var showGeneratorControls = false
         val lockedKeys = HashSet<String>()
 
         val originalTheme = store.theme
@@ -427,11 +428,12 @@ object ThemeStudioModal {
             orientation = LinearLayout.VERTICAL
             val pad = context.dp(16)
             setPadding(pad, pad, pad, pad)
-            background = GradientDrawable().apply {
-                setColor(withAlpha(safeColor(chromeTheme.surfaceBg), 238))
-                cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
-                setStroke(context.dp(1), safeColor(chromeTheme.border))
-            }
+            background = DatumDrawables.hairlineBorder(
+                context = context,
+                bgColor = DatumTokens.plateColor(chromeTheme),
+                top = true,
+                ruleColor = DatumTokens.ruleActiveColor(chromeTheme)
+            )
         }
 
         // Header
@@ -573,61 +575,106 @@ object ThemeStudioModal {
         fun renderGeneratorTab() {
             tabContent.removeAllViews()
 
-            // Dark / Light Mode Toggle
-            val modeRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-            modeRow.addView(makeChipBtn(context, chromeTheme, "Dark Mode", accent = darkMode) {
-                darkMode = true
-                draft = HarmonicThemeGenerator.generate(draft, selectedHarmony, darkMode, lockedKeys)
-                refreshPreview()
-                renderActiveTab()
-            }.apply {
-                gravity = Gravity.CENTER
+            // Collapsible generator disclosure row so Palette opens cleanly to the color tokens
+            val genToggle = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(context.dp(10), context.dp(9), context.dp(10), context.dp(9))
+                background = if (showGeneratorControls) {
+                    DatumDrawables.selectionRow(
+                        context = context,
+                        bgColor = DatumTokens.wellColor(chromeTheme),
+                        signalWash = DatumTokens.signalWashColor(chromeTheme),
+                        signalColor = DatumTokens.signalColor(chromeTheme),
+                        bottomRuleColor = DatumTokens.ruleColor(chromeTheme)
+                    )
+                } else {
+                    DatumDrawables.hairlineBorder(
+                        context = context,
+                        bgColor = DatumTokens.wellColor(chromeTheme),
+                        bottom = true,
+                        ruleColor = DatumTokens.ruleColor(chromeTheme)
+                    )
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = context.dp(8) }
+                setOnClickListener {
+                    showGeneratorControls = !showGeneratorControls
+                    renderActiveTab()
+                }
+            }
+            genToggle.addView(TextView(context).apply {
+                text = if (showGeneratorControls) "▾  Generate palette" else "▸  Generate palette"
+                textSize = 12.5f
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                setTextColor(DatumTokens.inkColor(chromeTheme))
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             })
-            modeRow.addView(makeChipBtn(context, chromeTheme, "Light Mode", accent = !darkMode) {
-                darkMode = false
-                draft = HarmonicThemeGenerator.generate(draft, selectedHarmony, darkMode, lockedKeys)
-                refreshPreview()
-                renderActiveTab()
-            }.apply {
-                gravity = Gravity.CENTER
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    marginStart = context.dp(8)
-                }
+            genToggle.addView(TextView(context).apply {
+                text = "${if (darkMode) "Dark" else "Light"} · ${selectedHarmony.label}"
+                textSize = 11f
+                typeface = Typeface.MONOSPACE
+                setTextColor(DatumTokens.inkMutedColor(chromeTheme))
             })
-            tabContent.addView(modeRow)
+            tabContent.addView(genToggle)
 
-            // Harmony Selector Strip
-            tabContent.addView(TextView(context).apply {
-                text = "Color harmony"
-                textSize = 10.5f
-                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                setTextColor(safeColor(chromeTheme.textMuted))
-                setPadding(0, context.dp(10), 0, context.dp(6))
-            })
-            val chipRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-            PaletteHarmony.values().forEach { h ->
-                chipRow.addView(makeChipBtn(context, chromeTheme, h.label, accent = h == selectedHarmony) {
-                    selectedHarmony = h
+            if (showGeneratorControls) {
+                val modeRow = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = context.dp(8) }
+                }
+                modeRow.addView(makeChipBtn(context, chromeTheme, "Dark Mode", accent = darkMode) {
+                    darkMode = true
                     draft = HarmonicThemeGenerator.generate(draft, selectedHarmony, darkMode, lockedKeys)
                     refreshPreview()
                     renderActiveTab()
-                }, LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { marginEnd = context.dp(6) })
+                }.apply {
+                    gravity = Gravity.CENTER
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                })
+                modeRow.addView(makeChipBtn(context, chromeTheme, "Light Mode", accent = !darkMode) {
+                    darkMode = false
+                    draft = HarmonicThemeGenerator.generate(draft, selectedHarmony, darkMode, lockedKeys)
+                    refreshPreview()
+                    renderActiveTab()
+                }.apply {
+                    gravity = Gravity.CENTER
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        marginStart = context.dp(8)
+                    }
+                })
+                tabContent.addView(modeRow)
+
+                val chipRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+                PaletteHarmony.values().forEach { h ->
+                    chipRow.addView(makeChipBtn(context, chromeTheme, h.label, accent = h == selectedHarmony) {
+                        selectedHarmony = h
+                        draft = HarmonicThemeGenerator.generate(draft, selectedHarmony, darkMode, lockedKeys)
+                        refreshPreview()
+                        renderActiveTab()
+                    }, LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { marginEnd = context.dp(6) })
+                }
+                tabContent.addView(HorizontalScrollView(context).apply {
+                    isHorizontalScrollBarEnabled = false
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = context.dp(8) }
+                    addView(chipRow)
+                })
             }
-            tabContent.addView(HorizontalScrollView(context).apply {
-                isHorizontalScrollBarEnabled = false
-                addView(chipRow)
-            })
 
             // Lockable & Editable Color Tokens
             tabContent.addView(TextView(context).apply {
-                text = "Palette tokens (TAP SWATCH OR HEX • LOCK TO FREEZE)"
-                textSize = 10.5f
-                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                setTextColor(safeColor(chromeTheme.textMuted))
-                setPadding(0, context.dp(12), 0, context.dp(6))
+                text = "Palette tokens"
+                textSize = 11f
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                setTextColor(DatumTokens.inkMutedColor(chromeTheme))
+                setPadding(0, context.dp(6), 0, context.dp(6))
             })
 
             val tokens = listOf(
@@ -672,11 +719,12 @@ object ThemeStudioModal {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
                     setPadding(context.dp(10), context.dp(7), context.dp(8), context.dp(7))
-                    background = GradientDrawable().apply {
-                        setColor(withAlpha(safeColor(chromeTheme.canvasBg), 170))
-                        cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
-                        setStroke(context.dp(1), safeColor(chromeTheme.border))
-                    }
+                    background = DatumDrawables.hairlineBorder(
+                        context = context,
+                        bgColor = DatumTokens.wellColor(chromeTheme),
+                        bottom = true,
+                        ruleColor = DatumTokens.ruleColor(chromeTheme)
+                    )
                     layoutParams = LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
                     ).apply { bottomMargin = context.dp(6) }
@@ -708,7 +756,7 @@ object ThemeStudioModal {
                     setTextColor(safeColor(chromeTheme.accent))
                     setPadding(context.dp(8), context.dp(4), context.dp(8), context.dp(4))
                     background = GradientDrawable().apply {
-                        setColor(withAlpha(safeColor(chromeTheme.surfaceBg), 200))
+                        setColor(DatumTokens.plateColor(chromeTheme))
                         cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                     }
                     setOnClickListener { openColorPicker() }
@@ -747,33 +795,44 @@ object ThemeStudioModal {
         fun renderSurfacesTab() {
             tabContent.removeAllViews()
             tabContent.addView(EntropicSlider(
-                context, chromeTheme, "Tile Glass Opacity", 0, 255, draft.surfaceAlpha,
-                onValueChanged = { v -> draft = draft.copy(surfaceAlpha = v); refreshPreview() }
+                context, chromeTheme, "Surface opacity", 180, 255, draft.surfaceAlpha.coerceIn(180, 255),
+                onValueChanged = { v ->
+                    draft = draft.copy(surfaceAlpha = v, dockAlpha = v, capsuleAlpha = v)
+                    refreshPreview()
+                }
             ))
             tabContent.addView(EntropicSlider(
-                context, chromeTheme, "Dock Opacity", 0, 255, draft.dockAlpha,
-                onValueChanged = { v -> draft = draft.copy(dockAlpha = v); refreshPreview() }
-            ))
-            tabContent.addView(EntropicSlider(
-                context, chromeTheme, "Search Capsule Opacity", 0, 255, draft.capsuleAlpha,
-                onValueChanged = { v -> draft = draft.copy(capsuleAlpha = v); refreshPreview() }
-            ))
-            tabContent.addView(EntropicSlider(
-                context, chromeTheme, "Wallpaper Dim", 0, 230, draft.canvasDimAlpha,
+                context, chromeTheme, "Wallpaper dim", 0, 230, draft.canvasDimAlpha,
                 onValueChanged = { v -> draft = draft.copy(canvasDimAlpha = v); refreshPreview() }
             ))
-            tabContent.addView(EntropicSlider(
-                context, chromeTheme, "Hero Corner Radius", 0, 36, draft.heroCornerDp, "dp",
-                onValueChanged = { v -> draft = draft.copy(heroCornerDp = v); refreshPreview() }
-            ))
-            tabContent.addView(EntropicSlider(
-                context, chromeTheme, "Sub-Tile Corner Radius", 0, 28, draft.quadrantCornerDp, "dp",
-                onValueChanged = { v -> draft = draft.copy(quadrantCornerDp = v); refreshPreview() }
-            ))
-            tabContent.addView(EntropicSlider(
-                context, chromeTheme, "Dock Corner Radius", 0, 42, draft.dockCornerDp, "dp",
-                onValueChanged = { v -> draft = draft.copy(dockCornerDp = v); refreshPreview() }
-            ))
+            tabContent.addView(TextView(context).apply {
+                text = "Corner style"
+                textSize = 11f
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                setTextColor(DatumTokens.inkMutedColor(chromeTheme))
+                setPadding(0, context.dp(10), 0, context.dp(6))
+            })
+            val isSharp = draft.heroCornerDp == 0
+            val cornerRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+            cornerRow.addView(makeChipBtn(context, chromeTheme, "Sharp · 0dp", accent = isSharp) {
+                draft = draft.copy(heroCornerDp = 0, quadrantCornerDp = 0, dockCornerDp = 0, capsuleCornerDp = 0)
+                refreshPreview()
+                renderActiveTab()
+            }.apply {
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            cornerRow.addView(makeChipBtn(context, chromeTheme, "Standard · 2dp", accent = !isSharp) {
+                draft = draft.copy(heroCornerDp = 2, quadrantCornerDp = 2, dockCornerDp = 2, capsuleCornerDp = 2)
+                refreshPreview()
+                renderActiveTab()
+            }.apply {
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginStart = context.dp(8)
+                }
+            })
+            tabContent.addView(cornerRow)
         }
 
         fun renderLibraryTab() {
@@ -788,17 +847,25 @@ object ThemeStudioModal {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
                     setPadding(context.dp(10), context.dp(9), context.dp(10), context.dp(9))
-                    background = GradientDrawable().apply {
-                        setColor(safeColor(item.surfaceBg))
-                        cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
-                        setStroke(
-                            context.dp(if (isDraft) 2 else 1),
-                            if (isDraft) safeColor(item.accent) else safeColor(item.border)
+                    background = if (isDraft) {
+                        DatumDrawables.selectionRow(
+                            context = context,
+                            bgColor = safeColor(item.surfaceBg),
+                            signalWash = DatumTokens.signalWashColor(item),
+                            signalColor = safeColor(item.accent),
+                            bottomRuleColor = safeColor(item.border)
+                        )
+                    } else {
+                        DatumDrawables.hairlineBorder(
+                            context = context,
+                            bgColor = safeColor(item.surfaceBg),
+                            bottom = true,
+                            ruleColor = safeColor(item.border)
                         )
                     }
                     layoutParams = LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply { bottomMargin = context.dp(7) }
+                    )
                     setOnClickListener {
                         draft = item.copy(canvasImageFile = draft.canvasImageFile)
                         darkMode = !isLightColor(safeColor(draft.canvasBg))
@@ -807,11 +874,12 @@ object ThemeStudioModal {
                     }
                 }
 
-                // 3-dot palette preview strip
+                // 3-chip square palette preview strip
                 listOf(item.canvasBg, item.accent, item.accentSecondary).forEach { hex ->
                     row.addView(View(context).apply {
                         background = GradientDrawable().apply {
-                            shape = GradientDrawable.OVAL
+                            shape = GradientDrawable.RECTANGLE
+                            cornerRadius = context.dpF(1f)
                             setColor(safeColor(hex))
                         }
                         layoutParams = LinearLayout.LayoutParams(context.dp(11), context.dp(11)).apply {
@@ -1047,7 +1115,7 @@ object ThemeStudioModal {
             setHintTextColor(safeColor(theme.textMuted))
             setPadding(context.dp(10), context.dp(7), context.dp(10), context.dp(7))
             background = GradientDrawable().apply {
-                setColor(withAlpha(safeColor(theme.canvasBg), 210))
+                setColor(DatumTokens.wellColor(theme))
                 cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                 setStroke(context.dp(1), safeColor(theme.border))
             }

@@ -447,9 +447,9 @@ class FloatingDockView(
         setPadding(padH, padV, padH, padV)
 
         background = GradientDrawable().apply {
-            setColor(withAlpha(safeColor(theme.dockBg), theme.dockAlpha))
+            setColor(DatumTokens.plateColor(theme))
             cornerRadius = context.dpF(DatumDrawables.clampRadiusDp(theme.dockCornerDp.toFloat()))
-            setStroke(context.dp(1).coerceAtLeast(1), safeColor(theme.border))
+            setStroke(context.dp(1).coerceAtLeast(1), DatumTokens.ruleColor(theme))
         }
         elevation = 0f
 
