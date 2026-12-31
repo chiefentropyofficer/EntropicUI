@@ -140,21 +140,6 @@ object DatumDrawables {
     }
 
     /**
-     * Machined 2dp rectangular toggle switch track (never vermilion).
-     */
-    fun machinedSwitchTrack(
-        context: Context,
-        isOn: Boolean,
-        theme: ThemeState
-    ): GradientDrawable = flatPlate(
-        context = context,
-        bgColor = if (isOn) DatumTokens.ruleActiveColor(theme) else DatumTokens.ruleColor(theme),
-        strokeColor = if (isOn) DatumTokens.inkSecondaryColor(theme) else DatumTokens.ruleActiveColor(theme),
-        strokeDp = DatumTokens.RULE_STROKE_DP,
-        radiusDp = DatumTokens.RADIUS_WELL_DP
-    )
-
-    /**
      * Top-right Entropic Datum window controls: [ _ ] [ □ / half-size ] [ × ].
      * When maximized is true, the maximize square shifts to half-size to emphasize minimize/restore.
      */

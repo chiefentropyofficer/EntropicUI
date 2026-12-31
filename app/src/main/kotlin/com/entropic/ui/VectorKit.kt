@@ -1278,12 +1278,6 @@ class EntropicSlider(
         }
     }
 
-    fun setValue(newVal: Int) {
-        currentValue = newVal.coerceIn(minVal, maxVal)
-        valueBadge.text = formatVal(currentValue)
-        trackBar.invalidate()
-    }
-
     private fun formatVal(v: Int): String = if (unit.isBlank()) v.toString() else "$v$unit"
 }
 
