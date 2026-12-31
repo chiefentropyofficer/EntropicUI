@@ -469,6 +469,21 @@ class MainActivity : Activity() {
         }
 
         setContentView(rootFrame)
+
+        // targetSdk 36 enforces edge-to-edge on Android 15+: keep the wallpaper
+        // full-bleed behind the bars while inset-safeing the shell chrome against
+        // system bars and display cutouts (e.g. camera hole in landscape).
+        rootFrame.setOnApplyWindowInsetsListener { _, insets ->
+            val bars = insets.getInsets(WindowInsets.Type.systemBars())
+            val cutout = insets.getInsets(WindowInsets.Type.displayCutout())
+            shellContainer.setPadding(
+                maxOf(bars.left, cutout.left),
+                maxOf(bars.top, cutout.top),
+                maxOf(bars.right, cutout.right),
+                maxOf(bars.bottom, cutout.bottom)
+            )
+            WindowInsets.CONSUMED
+        }
     }
 
     // ========================================================================

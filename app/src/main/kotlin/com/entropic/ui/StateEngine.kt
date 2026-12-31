@@ -686,7 +686,7 @@ data class RuntimeState(
     val clockTickEpochMin: Long = 0L
 )
 
-class EntropicStore(context: Context) {
+class EntropicStore(private val context: Context) {
     private val themeFile = File(context.filesDir, "ThemeState.json")
     private val layoutFile = File(context.filesDir, "LayoutState.json")
     private val customThemesFile = File(context.filesDir, "CustomThemes.json")
@@ -918,7 +918,7 @@ class EntropicStore(context: Context) {
                                 it.copy(packageName = launchKey, title = label)
                             })
                         }
-                        VectorMaskHelper.autoResolveVectorIconForTile(appContext, this, r, c, null, null, launchKey, label)
+                        VectorMaskHelper.autoResolveVectorIconForTile(context, this, r, c, null, null, launchKey, label)
                         return true
                     }
                 } else {
@@ -930,7 +930,7 @@ class EntropicStore(context: Context) {
                                         it.copy(packageName = launchKey, title = label)
                                     })
                                 }
-                                VectorMaskHelper.autoResolveVectorIconForTile(appContext, this, r, c, sr, sc, launchKey, label)
+                                VectorMaskHelper.autoResolveVectorIconForTile(context, this, r, c, sr, sc, launchKey, label)
                                 return true
                             }
                         }

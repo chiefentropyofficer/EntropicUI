@@ -54,6 +54,7 @@ class AppDrawerOverlay(
     private var selectedCategory: String = CAT_ALL
     private var lastTriggerSig: String = ""
     private var lastPopupDataSig: String = ""
+    private var isMaximized: Boolean = false
 
     private val backdropScrim = View(context).apply {
         visibility = GONE
