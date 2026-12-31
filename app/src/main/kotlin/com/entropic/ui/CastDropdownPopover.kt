@@ -83,6 +83,7 @@ object CastDropdownPopover {
         var savedForSsid: List<CastSavedProfile> = emptyList()
         var winner: CastWinnerLink? = null
         var pendingLabel = ""
+        var typedLabel: Pair<String, String>? = null
         var currentError: CastUiError? = null
         var closed = false
         var pollRunnable: Runnable? = null
@@ -97,7 +98,13 @@ object CastDropdownPopover {
                 text = label
                 textSize = 12f
                 typeface = Typeface.create("sans-serif-medium", if (primary) Typeface.BOLD else Typeface.NORMAL)
-                setTextColor(if (primary) Color.WHITE else inkCol)
+                // Derive primary-button contrast from the accent so custom light accents
+                // can't produce washed-out white-on-pale text.
+                setTextColor(
+                    if (primary) {
+                        if (isLightColor(accentCol)) DatumTokens.GROUND else Color.WHITE
+                    } else inkCol
+                )
                 gravity = Gravity.CENTER
                 setPadding(context.dp(12), context.dp(7), context.dp(12), context.dp(7))
                 background = DatumDrawables.flatPlate(
@@ -197,7 +204,12 @@ object CastDropdownPopover {
                     if (res.ok && res.winner != null) {
                         winner = res.winner
                         if (res.ssid.isNotBlank()) currentSsid = res.ssid
-                        pendingLabel = res.winner.savedLabel.ifBlank { res.winner.label }
+                        // Reuse a label the user typed for this same display earlier in the
+                        // session instead of discarding it on every Back -> re-solve round trip.
+                        pendingLabel = typedLabel
+                            ?.takeIf { it.first == hostIp && it.second.isNotBlank() }
+                            ?.second
+                            ?: res.winner.savedLabel.ifBlank { res.winner.label }
                         currentStep = Step.READY_TO_CAST
                     } else {
                         currentError = res.error ?: CastUiError(
@@ -522,7 +534,11 @@ object CastDropdownPopover {
                             orientation = LinearLayout.HORIZONTAL
                             gravity = Gravity.END
                         }
-                        actions.addView(makeActionBtn("Back", primary = false) { runScan() }.apply {
+                        actions.addView(makeActionBtn("Back", primary = false) {
+                            val typed = labelInput.text?.toString()?.trim().orEmpty()
+                            if (typed.isNotBlank()) typedLabel = w.targetHost to typed
+                            runScan()
+                        }.apply {
                             layoutParams = LinearLayout.LayoutParams(
                                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
                             ).apply { marginEnd = context.dp(8) }
