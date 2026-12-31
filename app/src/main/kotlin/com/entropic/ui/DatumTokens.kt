@@ -31,6 +31,7 @@ object DatumTokens {
     const val HEX_PROVEN = "#7DA678"
     const val HEX_CAUTION = "#D4A14A"
     const val HEX_STOP = "#C94A4A"
+    const val HEX_SCRIM = "#8A000000"
 
     // Drafting Paper (optional light preset)
     const val HEX_PAPER_GROUND = "#ECE9E2"
@@ -43,9 +44,11 @@ object DatumTokens {
     const val HEX_PAPER_INK_SECONDARY = "#52504A"
     const val HEX_PAPER_INK_MUTED = "#8A867C"
     const val HEX_PAPER_SIGNAL = "#C8431A"
+    const val HEX_PAPER_SIGNAL_WASH = "#1FC8431A"
     const val HEX_PAPER_PROVEN = "#4B7546"
     const val HEX_PAPER_CAUTION = "#9E6E1A"
     const val HEX_PAPER_STOP = "#A62E2E"
+    const val HEX_PAPER_SCRIM = "#6617181A"
 
     // Pinned matte dark HUD tokens (never invert pale over live Wayland/Linux canvases)
     const val HEX_HUD_GROUND = "#111214"
@@ -66,6 +69,7 @@ object DatumTokens {
     val PROVEN: Int = Color.parseColor(HEX_PROVEN)
     val CAUTION: Int = Color.parseColor(HEX_CAUTION)
     val STOP: Int = Color.parseColor(HEX_STOP)
+    val SCRIM: Int = Color.parseColor(HEX_SCRIM)
 
     // Spatial constants (dp)
     const val RAIL_HEIGHT_PHONE_DP = 40

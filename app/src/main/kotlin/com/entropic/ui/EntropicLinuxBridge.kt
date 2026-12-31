@@ -65,10 +65,11 @@ data class EntropicDistroEntry(
 
     val statusBadge: String
         get() = when {
-            isRunning -> "LIVE"
-            guiTier.equals("fat", ignoreCase = true) -> "FAT"
-            guiTier.equals("thin", ignoreCase = true) -> "THIN"
-            isDeployed -> "READY"
+            isRunning -> "Live"
+            guiTier.equals("entropic", ignoreCase = true) -> "Entropic"
+            guiTier.equals("fat", ignoreCase = true) -> "Fat"
+            guiTier.equals("thin", ignoreCase = true) -> "Thin"
+            isDeployed -> "Ready"
             else -> ""
         }
 }
@@ -102,6 +103,7 @@ object EntropicLinuxBridge {
     val PROVIDER_DISTROS_URI: Uri = Uri.parse("content://$PROVIDER_AUTHORITY/distros")
 
     const val TRAMPOLINE_CLASS = "com.entropic.linux.ui.trampoline.DistroLaunchTrampolineActivity"
+    const val CONTROL_TRAMPOLINE_CLASS = "com.entropic.linux.ui.trampoline.DistroControlTrampolineActivity"
     const val EXTRA_DISTRO_ID = "com.entropic.linux.DISTRO_ID"
     const val EXTRA_SAFE_GRAPHICS = "com.entropic.linux.SAFE_GRAPHICS"
     const val EXTRA_UI_ACTION = "com.entropic.linux.UI_ACTION"
@@ -306,18 +308,25 @@ object EntropicLinuxBridge {
             openConsole(context)
             return
         }
-        val intent = Intent(Intent.ACTION_VIEW).apply {
-            component = ComponentName(PACKAGE_NAME, TRAMPOLINE_CLASS)
-            putExtra(EXTRA_DISTRO_ID, distroId)
-            putExtra(EXTRA_SAFE_GRAPHICS, safe2d)
-            putExtra(EXTRA_UI_ACTION, if (safe2d) UI_ACTION_SAFE_2D else UI_ACTION_LAUNCH)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        val targetClasses = if (safe2d) {
+            listOf(CONTROL_TRAMPOLINE_CLASS, TRAMPOLINE_CLASS)
+        } else {
+            listOf(TRAMPOLINE_CLASS)
         }
-        val started = runCatching {
-            context.startActivity(intent)
-            true
-        }.getOrDefault(false)
-        if (started) return
+        for (cls in targetClasses) {
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                component = ComponentName(PACKAGE_NAME, cls)
+                putExtra(EXTRA_DISTRO_ID, distroId)
+                putExtra(EXTRA_SAFE_GRAPHICS, safe2d)
+                putExtra(EXTRA_UI_ACTION, if (safe2d) UI_ACTION_SAFE_2D else UI_ACTION_LAUNCH)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            }
+            val started = runCatching {
+                context.startActivity(intent)
+                true
+            }.getOrDefault(false)
+            if (started) return
+        }
 
         // Fallback: try launching via enabled activity-alias if trampoline direct call failed
         val aliasClass = findDistro(distroId)?.launchComponent?.ifBlank { knownDistroIdToAlias[distroId].orEmpty() }
@@ -335,18 +344,23 @@ object EntropicLinuxBridge {
     }
 
     fun sendDistroAction(context: Context, distroId: String, action: String) {
-        val intent = Intent(Intent.ACTION_VIEW).apply {
-            component = ComponentName(PACKAGE_NAME, TRAMPOLINE_CLASS)
-            putExtra(EXTRA_DISTRO_ID, distroId)
-            putExtra(EXTRA_UI_ACTION, action)
-            if (action == UI_ACTION_SAFE_2D) {
-                putExtra(EXTRA_SAFE_GRAPHICS, true)
+        for (cls in listOf(CONTROL_TRAMPOLINE_CLASS, TRAMPOLINE_CLASS)) {
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                component = ComponentName(PACKAGE_NAME, cls)
+                putExtra(EXTRA_DISTRO_ID, distroId)
+                putExtra(EXTRA_UI_ACTION, action)
+                if (action == UI_ACTION_SAFE_2D) {
+                    putExtra(EXTRA_SAFE_GRAPHICS, true)
+                }
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             }
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            val started = runCatching {
+                context.startActivity(intent)
+                true
+            }.getOrDefault(false)
+            if (started) return
         }
-        runCatching { context.startActivity(intent) }.onFailure {
-            openConsole(context)
-        }
+        openConsole(context)
     }
 
     fun openConsole(context: Context, focusDistroId: String? = null) {

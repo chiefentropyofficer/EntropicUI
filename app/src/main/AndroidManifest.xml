@@ -27,6 +27,9 @@
     <!-- Incoming Drop shelf direct APK installation -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
+    <!-- Signature-protected companion control permission for EntropicLinux sessions -->
+    <uses-permission android:name="com.entropic.linux.permission.CONTROL_SESSION" />
+
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />
