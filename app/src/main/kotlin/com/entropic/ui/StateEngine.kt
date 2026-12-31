@@ -278,6 +278,18 @@ data class GridCellSpec(
         return copy(subTiles = next)
     }
 
+    /** Drops sub-tiles that fall outside the current subRows×subCols bounds (subdivision shrink orphans). */
+    fun pruned(): GridCellSpec {
+        if (subTiles.isEmpty()) return this
+        val kept = LinkedHashMap<String, TileSpec>()
+        for (sr in 0 until subRows) {
+            for (sc in 0 until subCols) {
+                subTiles["$sr,$sc"]?.let { kept["$sr,$sc"] = it }
+            }
+        }
+        return if (kept.size == subTiles.size) this else copy(subTiles = kept)
+    }
+
     fun toJson(): JSONObject = JSONObject().apply {
         put("subRows", subRows)
         put("subCols", subCols)
@@ -335,6 +347,22 @@ data class WorkspaceGridConfig(
         return withCellAt(r, c, updatedCell)
     }
 
+    /**
+     * Drops persisted cells whose "r,c" key falls outside the current rows×cols bounds.
+     * Shrinking the grid otherwise strands entries (e.g. "3,5") in LayoutState.json forever —
+     * invisible at render time but bloating every save and structural comparison.
+     */
+    fun pruned(): WorkspaceGridConfig {
+        if (cells.isEmpty()) return this
+        val kept = LinkedHashMap<String, GridCellSpec>()
+        for (r in 0 until rows) {
+            for (c in 0 until cols) {
+                cells["$r,$c"]?.let { kept["$r,$c"] = it }
+            }
+        }
+        return if (kept.size == cells.size) this else copy(cells = kept)
+    }
+
     fun toJson(): JSONObject = JSONObject().apply {
         put("rows", rows)
         put("cols", cols)
@@ -356,7 +384,7 @@ data class WorkspaceGridConfig(
                     cellsObj.optJSONObject(k)?.let { map[k] = GridCellSpec.fromJson(it) }
                 }
             }
-            return WorkspaceGridConfig(r, c, map)
+            return WorkspaceGridConfig(r, c, map).pruned()
         }
 
         fun migrateLegacyColumns(splitCount: Int, colArr: JSONArray?): WorkspaceGridConfig {
@@ -395,10 +423,7 @@ data class SearchCapsuleConfig(
     val widthDp: Int = 224,
     val iconDp: Int = 20,
     val textSp: Int = 14,
-    val pinnedAboveDockLeft: Boolean = true,
-    val expandLeftOnRight: Boolean = true,
-    val xFrac: Float = 0.04f,
-    val yFrac: Float = 0.78f
+    val expandLeftOnRight: Boolean = true
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("mode", mode.name)
@@ -406,18 +431,13 @@ data class SearchCapsuleConfig(
         put("widthDp", widthDp)
         put("iconDp", iconDp)
         put("textSp", textSp)
-        put("pinnedAboveDockLeft", pinnedAboveDockLeft)
         put("expandLeftOnRight", expandLeftOnRight)
-        put("xFrac", xFrac.toDouble())
-        put("yFrac", yFrac.toDouble())
     }
 
     companion object {
         fun fromJson(o: JSONObject): SearchCapsuleConfig {
             val mode = runCatching { SearchCapsuleMode.valueOf(o.optString("mode", "PILL")) }
                 .getOrDefault(SearchCapsuleMode.PILL)
-            val xf = o.optDouble("xFrac", 0.04).toFloat()
-            val yf = o.optDouble("yFrac", 0.78).toFloat()
             val expandLeft = if (o.has("expandLeftOnRight")) {
                 o.optBoolean("expandLeftOnRight", true)
             } else {
@@ -429,10 +449,7 @@ data class SearchCapsuleConfig(
                 widthDp = o.optInt("widthDp", 224).coerceIn(130, 560),
                 iconDp = o.optInt("iconDp", 20).coerceIn(14, 42),
                 textSp = o.optInt("textSp", 14).coerceIn(11, 24),
-                pinnedAboveDockLeft = o.optBoolean("pinnedAboveDockLeft", true),
-                expandLeftOnRight = expandLeft,
-                xFrac = if (xf.isFinite()) xf.coerceIn(0f, 1f) else 0.04f,
-                yFrac = if (yf.isFinite()) yf.coerceIn(0f, 1f) else 0.78f
+                expandLeftOnRight = expandLeft
             )
         }
     }
@@ -670,7 +687,6 @@ data class RuntimeState(
     val latestDropApkUri: String = "",
     val highlightTarget: HighlightTarget = HighlightTarget.NONE,
     val highlightBadgeText: String = "",
-    val capsuleMoveMode: Boolean = false,
     val touchEditMode: Boolean = false,
     val appCatalogVersion: Int = 0,
     val entropicLinuxInstalled: Boolean = false,
@@ -776,9 +792,15 @@ class EntropicStore(private val context: Context) {
     }
 
     fun updateLayout(recordUndo: Boolean = true, transform: (LayoutState) -> LayoutState) {
-        if (recordUndo) pushUndoSnapshot()
-        val next = transform(layout)
-        if (next != layout) {
+        val prev = layout
+        var next = transform(prev)
+        // Resize paths (Settings sliders, context-menu presets) must not strand cells
+        // outside the new rows×cols bounds in LayoutState.json forever.
+        if (next.grid.rows != prev.grid.rows || next.grid.cols != prev.grid.cols) {
+            next = next.copy(grid = next.grid.pruned())
+        }
+        if (next != prev) {
+            if (recordUndo) pushUndoSnapshot()
             layout = next
             notifyListeners()
             scheduleSave()
@@ -786,9 +808,9 @@ class EntropicStore(private val context: Context) {
     }
 
     fun updateTheme(recordUndo: Boolean = true, transform: (ThemeState) -> ThemeState) {
-        if (recordUndo) pushUndoSnapshot()
         val next = transform(theme)
         if (next != theme) {
+            if (recordUndo) pushUndoSnapshot()
             theme = next
             notifyListeners()
             scheduleSave()
