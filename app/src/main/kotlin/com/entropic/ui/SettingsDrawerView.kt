@@ -33,8 +33,7 @@ class SettingsDrawerOverlay(
     private val onOpenThemeStudio: () -> Unit,
     private val onPickCanvasLocalImage: () -> Unit,
     private val onPickSearchIcon: () -> Unit,
-    private val onPickDropFolder: () -> Unit,
-    private val onClosed: () -> Unit = {}
+    private val onPickDropFolder: () -> Unit
 ) : FrameLayout(context) {
 
     var isDrawerOpen: Boolean = false
@@ -143,7 +142,6 @@ class SettingsDrawerOverlay(
         pendingRebuildAfterDrag = false
         store.clearHighlight()
         visibility = GONE
-        onClosed()
     }
 
     fun toggle() {
@@ -184,6 +182,7 @@ class SettingsDrawerOverlay(
             append(rt.isProjecting).append('|').append(rt.accessibilityActive).append('|')
             append(rt.entropicLinuxInstalled).append('|').append(rt.entropicDistroSignature).append('|')
             append(store.canUndo()).append('|')
+            append(EntropicNotificationListenerService.isNotificationAccessEnabled(context)).append('|')
             append(expandedSections.joinToString(",")).append('|')
             append(fineTuneSections.joinToString(","))
         }
@@ -479,7 +478,7 @@ class SettingsDrawerOverlay(
                         )
                     ) { idx ->
                         val style = if (idx == 0) AppDrawerStyle.START_MENU else AppDrawerStyle.UBUNTU_GRID
-                        store.updateLayout(recordUndo = false) { it.copy(appDrawerStyle = style) }
+                        store.updateLayout { it.copy(appDrawerStyle = style) }
                     }.apply {
                         layoutParams = LinearLayout.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
@@ -568,7 +567,7 @@ class SettingsDrawerOverlay(
                 title = "Theme",
                 subtitle = "Active palette, quick presets, Theme Studio",
                 theme = theme,
-                hasReset = true,
+                hasReset = false,
                 forceExpanded = q.isNotEmpty()
             ) {
                 renderThemeSection(it, theme)
@@ -585,7 +584,7 @@ class SettingsDrawerOverlay(
                 title = "Display, audio & Linux",
                 subtitle = "Phone/TV profile, safe margin, audio, EntropicLinux",
                 theme = theme,
-                hasReset = false,
+                hasReset = true,
                 forceExpanded = q.isNotEmpty()
             ) {
                 renderSystemSection(it, theme, layoutState)
@@ -705,7 +704,12 @@ class SettingsDrawerOverlay(
                     radiusDp = DatumTokens.RADIUS_WELL_DP
                 )
                 setOnClickListener {
-                    if (id == "tray") store.resetTrayItems() else store.resetSectionScales(id)
+                    if (id == "tray") {
+                        store.resetTrayItems()
+                        store.resetSectionScales("tray")
+                    } else {
+                        store.resetSectionScales(id)
+                    }
                     lastStructuralSignature = ""
                     rebuildDrawer(preserveScroll = true)
                 }
@@ -881,19 +885,19 @@ class SettingsDrawerOverlay(
                 target = HighlightTarget.QUADRANT_TILES, theme = theme
             ) { v -> store.updateLayout(recordUndo = false) { st -> st.withScales { it.copy(quadrantGapDp = v) } } })
             sub.addView(makeScaleSlider(
-                label = "Hero Icon Scale", min = 28, max = 144, current = scales.heroIconDp, unit = "dp",
+                label = "Hero Icon Scale", min = 28, max = 148, current = scales.heroIconDp, unit = "dp",
                 target = HighlightTarget.HERO_TILES, theme = theme
             ) { v -> store.updateLayout(recordUndo = false) { st -> st.withScales { it.copy(heroIconDp = v) } } })
             sub.addView(makeScaleSlider(
-                label = "Hero Title Scale", min = 12, max = 42, current = scales.heroTextSp, unit = "sp",
+                label = "Hero Title Scale", min = 12, max = 44, current = scales.heroTextSp, unit = "sp",
                 target = HighlightTarget.HERO_TILES, theme = theme
             ) { v -> store.updateLayout(recordUndo = false) { st -> st.withScales { it.copy(heroTextSp = v) } } })
             sub.addView(makeScaleSlider(
-                label = "Sub-Cell Icon Scale", min = 16, max = 82, current = scales.quadrantIconDp, unit = "dp",
+                label = "Sub-Cell Icon Scale", min = 16, max = 86, current = scales.quadrantIconDp, unit = "dp",
                 target = HighlightTarget.QUADRANT_TILES, theme = theme
             ) { v -> store.updateLayout(recordUndo = false) { st -> st.withScales { it.copy(quadrantIconDp = v) } } })
             sub.addView(makeScaleSlider(
-                label = "Sub-Cell Title Scale", min = 9, max = 24, current = scales.quadrantTextSp, unit = "sp",
+                label = "Sub-Cell Title Scale", min = 9, max = 26, current = scales.quadrantTextSp, unit = "sp",
                 target = HighlightTarget.QUADRANT_TILES, theme = theme
             ) { v -> store.updateLayout(recordUndo = false) { st -> st.withScales { it.copy(quadrantTextSp = v) } } })
             sub.addView(makeScaleSlider(
@@ -916,6 +920,17 @@ class SettingsDrawerOverlay(
         })
         body.addView(EntropicSwitch(context, theme, "Show Search in top rail", layoutState.searchEnabled) { checked ->
             store.updateLayout { it.copy(searchEnabled = checked) }
+        })
+
+        // Direct entry point for the capsule icon picker (previously only reachable from
+        // the capsule's own right-click context menu).
+        body.addView(makeChipBtn(context, theme, "Choose Search Icon", accent = false) {
+            onPickSearchIcon()
+        }.apply {
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = context.dp(8) }
         })
     }
 
@@ -990,11 +1005,11 @@ class SettingsDrawerOverlay(
             target = HighlightTarget.CLOCK, theme = theme
         ) { v -> store.updateLayout(recordUndo = false) { st -> st.withScales { it.copy(clockScaleSp = v) } } })
         body.addView(makeScaleSlider(
-            label = "Tray Icons Scale", min = 14, max = 38, current = scales.trayIconDp, unit = "dp",
+            label = "Tray Icons Scale", min = 14, max = 40, current = scales.trayIconDp, unit = "dp",
             target = HighlightTarget.TRAY_ICONS, theme = theme
         ) { v -> store.updateLayout(recordUndo = false) { st -> st.withScales { it.copy(trayIconDp = v) } } })
         body.addView(makeScaleSlider(
-            label = "Settings Gear Scale", min = 14, max = 42, current = scales.settingsGearDp, unit = "dp",
+            label = "Settings Gear Scale", min = 14, max = 44, current = scales.settingsGearDp, unit = "dp",
             target = HighlightTarget.SETTINGS_GEAR, theme = theme
         ) { v -> store.updateLayout(recordUndo = false) { st -> st.withScales { it.copy(settingsGearDp = v) } } })
 
@@ -1029,7 +1044,7 @@ class SettingsDrawerOverlay(
         ) { idx -> store.updateLayout { it.copy(dockPosition = DockPosition.values()[idx]) } })
 
         body.addView(makeScaleSlider(
-            label = "Icon Scale", min = 24, max = 78, current = scales.dockIconDp, unit = "dp",
+            label = "Icon Scale", min = 24, max = 80, current = scales.dockIconDp, unit = "dp",
             target = HighlightTarget.DOCK, theme = theme
         ) { v -> store.updateLayout(recordUndo = false) { st -> st.withScales { it.copy(dockIconDp = v) } } })
         body.addView(makeScaleSlider(
@@ -1047,7 +1062,7 @@ class SettingsDrawerOverlay(
                 target = HighlightTarget.DOCK, theme = theme
             ) { v -> store.updateTheme(recordUndo = false) { it.copy(dockCornerDp = v) } })
             sub.addView(makeScaleSlider(
-                label = "Padding", min = 4, max = 26, current = scales.dockPaddingDp, unit = "dp",
+                label = "Padding", min = 4, max = 28, current = scales.dockPaddingDp, unit = "dp",
                 target = HighlightTarget.DOCK, theme = theme
             ) { v -> store.updateLayout(recordUndo = false) { st -> st.withScales { it.copy(dockPaddingDp = v) } } })
             sub.addView(makeScaleSlider(
@@ -1116,7 +1131,9 @@ class SettingsDrawerOverlay(
         body.addView(activeRow)
 
         body.addView(makeSubLabel("Quick presets", theme))
-        store.allAvailableThemes().take(4).forEach { preset ->
+        // Built-in presets first, then the most recent custom themes; the full saved
+        // library (with delete) stays in Theme Studio → Library.
+        store.allAvailableThemes().take(8).forEach { preset ->
             val active = preset.name == theme.name
             val row = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -1192,7 +1209,7 @@ class SettingsDrawerOverlay(
             store.updateLayout { it.copy(autoSwitchProfiles = checked) }
         })
         body.addView(makeScaleSlider(
-            label = "Safe Margin", min = 0, max = 56, current = scales.tvSafeMarginDp, unit = "dp",
+            label = "Safe Margin", min = 0, max = 64, current = scales.tvSafeMarginDp, unit = "dp",
             target = HighlightTarget.WORKSPACE_FRAME, theme = theme
         ) { v -> store.updateLayout(recordUndo = false) { st -> st.withScales { it.copy(tvSafeMarginDp = v) } } })
 
@@ -1281,7 +1298,45 @@ class SettingsDrawerOverlay(
         }
         body.addView(linuxCard)
 
-        addFineTuneBlock("theme", theme, body) { sub ->
+        // Notification Bridge status: the listener forwards posted notifications to the
+        // EntropicLinux spool. Only meaningful when EntropicLinux is installed.
+        if (rt.entropicLinuxInstalled) {
+            val bridgeEnabled = EntropicNotificationListenerService.isNotificationAccessEnabled(context)
+            val bridgeRow = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(context.dp(12), context.dp(9), context.dp(12), context.dp(9))
+                background = DatumDrawables.recessedWell(
+                    context = context,
+                    wellColor = DatumTokens.wellColor(theme),
+                    ruleColor = DatumTokens.ruleColor(theme)
+                )
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = context.dp(8) }
+            }
+            bridgeRow.addView(TextView(context).apply {
+                text = "Notification Bridge"
+                textSize = 12.5f
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                setTextColor(DatumTokens.inkColor(theme))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            bridgeRow.addView(TextView(context).apply {
+                text = if (bridgeEnabled) "Forwarding" else "Off"
+                textSize = 10.5f
+                typeface = Typeface.MONOSPACE
+                setTextColor(if (bridgeEnabled) DatumTokens.PROVEN else DatumTokens.inkMutedColor(theme))
+                setPadding(0, 0, context.dp(8), 0)
+            })
+            bridgeRow.addView(makeChipBtn(context, theme, if (bridgeEnabled) "Settings" else "Enable", accent = !bridgeEnabled) {
+                close()
+                EntropicNotificationListenerService.openNotificationAccessSettings(context)
+            })
+            body.addView(bridgeRow)
+        }
+
+        addFineTuneBlock("system", theme, body) { sub ->
             sub.addView(makeScaleSlider(
                 label = "Wallpaper Dim", min = 0, max = 230, current = theme.canvasDimAlpha, unit = "",
                 target = HighlightTarget.WORKSPACE_FRAME, theme = theme
@@ -1386,26 +1441,37 @@ class SettingsDrawerOverlay(
         target: HighlightTarget,
         theme: ThemeState,
         onChanged: (Int) -> Unit
-    ): EntropicSlider = EntropicSlider(
-        context = context, theme = theme, label = label, minVal = min, maxVal = max,
-        initialVal = current, unit = unit,
-        onHoverState = { active, badge ->
-            if (active) store.setHighlight(target, badge) else store.clearHighlight()
-        },
-        onGestureStart = {
-            isSliderDragging = true
-            store.pushUndoSnapshot()
-            updateScrimForDrag(true)
-        },
-        onValueChanged = { v -> onChanged(v) },
-        onGestureEnd = {
-            isSliderDragging = false
-            updateScrimForDrag(false)
-            store.clearHighlight()
-            if (pendingRebuildAfterDrag) {
-                pendingRebuildAfterDrag = false
-                syncWithState()
+    ): EntropicSlider {
+        // Snapshot lazily on the first actual value change of a gesture: a press-release
+        // drag that never moves the value must not consume an undo slot.
+        var snapshotPushedForGesture = false
+        return EntropicSlider(
+            context = context, theme = theme, label = label, minVal = min, maxVal = max,
+            initialVal = current, unit = unit,
+            onHoverState = { active, badge ->
+                if (active) store.setHighlight(target, badge) else store.clearHighlight()
+            },
+            onGestureStart = {
+                isSliderDragging = true
+                snapshotPushedForGesture = false
+                updateScrimForDrag(true)
+            },
+            onValueChanged = { v ->
+                if (!snapshotPushedForGesture) {
+                    snapshotPushedForGesture = true
+                    store.pushUndoSnapshot()
+                }
+                onChanged(v)
+            },
+            onGestureEnd = {
+                isSliderDragging = false
+                updateScrimForDrag(false)
+                store.clearHighlight()
+                if (pendingRebuildAfterDrag) {
+                    pendingRebuildAfterDrag = false
+                    syncWithState()
+                }
             }
-        }
-    )
+        )
+    }
 }
