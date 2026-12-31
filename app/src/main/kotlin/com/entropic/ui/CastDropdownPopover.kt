@@ -1,0 +1,661 @@
+package com.entropic.ui
+
+import android.content.Context
+import android.content.Intent
+import android.graphics.Color
+import android.graphics.Typeface
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import android.text.InputType
+import android.text.TextUtils
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+import java.util.concurrent.Executors
+
+/**
+ * 7-step seamless Cast dropdown anchored below EntropicUI's top-rail Cast pill:
+ *   1. Open dropdown (falls back to system Cast settings when EntropicCast isn't installed)
+ *   2. Verify Wi-Fi (inline prompt + Open Wi-Fi button if disconnected)
+ *   3.1 Probe & list nearby displays (+ saved casts for current SSID; auto-advance if 1 found)
+ *   3.2 Auto-probe & solve single winning connection
+ *   4. Short Label input + Cast button
+ *   5. Watch for VERIFIED_LIVE transmission and prompt "Save this Cast?"
+ *   6. Save on (SSID, deviceFingerprint, adapterKey)
+ *   7. Zero-shell plain-English error overlay with 1-tap fix button
+ */
+object CastDropdownPopover {
+
+    private enum class Step {
+        CHECKING_WIFI,
+        WIFI_REQUIRED,
+        SCANNING,
+        DEVICE_LIST,
+        SOLVING,
+        READY_TO_CAST,
+        CASTING,
+        ASK_SAVE,
+        ERROR
+    }
+
+    private val bgExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "entropic-cast-ui").apply { isDaemon = true }
+    }
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    fun show(
+        context: Context,
+        anchorRoot: View,
+        anchorView: View,
+        store: EntropicStore,
+        hardware: HardwareBridge
+    ) {
+        if (!EntropicCastBridge.isInstalled(context)) {
+            hardware.openCastSurface()
+            return
+        }
+
+        val theme = store.theme
+        val inkCol = DatumTokens.inkColor(theme)
+        val mutedCol = DatumTokens.inkMutedColor(theme)
+        val accentCol = DatumTokens.signalColor(theme)
+        val provenCol = DatumTokens.provenColor(theme)
+        val ruleCol = DatumTokens.ruleColor(theme)
+        val wellCol = DatumTokens.wellColor(theme)
+        val stopCol = DatumTokens.stopColor(theme)
+
+        val root = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+
+        val body = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+
+        var currentStep = Step.CHECKING_WIFI
+        var currentSsid = ""
+        var devices: List<CastDiscoveredDevice> = emptyList()
+        var savedForSsid: List<CastSavedProfile> = emptyList()
+        var winner: CastWinnerLink? = null
+        var pendingLabel = ""
+        var currentError: CastUiError? = null
+        var closed = false
+        var pollRunnable: Runnable? = null
+
+        fun stopPolling() {
+            pollRunnable?.let { mainHandler.removeCallbacks(it) }
+            pollRunnable = null
+        }
+
+        fun makeActionBtn(label: String, primary: Boolean, onClick: () -> Unit): TextView =
+            TextView(context).apply {
+                text = label
+                textSize = 12f
+                typeface = Typeface.create("sans-serif-medium", if (primary) Typeface.BOLD else Typeface.NORMAL)
+                setTextColor(if (primary) Color.WHITE else inkCol)
+                gravity = Gravity.CENTER
+                setPadding(context.dp(12), context.dp(7), context.dp(12), context.dp(7))
+                background = DatumDrawables.flatPlate(
+                    context = context,
+                    bgColor = if (primary) accentCol else wellCol,
+                    strokeColor = if (primary) accentCol else ruleCol,
+                    strokeDp = DatumTokens.RULE_STROKE_DP,
+                    radiusDp = DatumTokens.RADIUS_BUTTON_DP
+                )
+                setOnClickListener { onClick() }
+            }
+
+        lateinit var render: () -> Unit
+        lateinit var runWifiCheck: () -> Unit
+        lateinit var runScan: () -> Unit
+        lateinit var runSolve: (hostIp: String, airPlayPort: Int) -> Unit
+
+        fun startLivePoll() {
+            stopPolling()
+            val tick = object : Runnable {
+                override fun run() {
+                    if (closed) return
+                    bgExecutor.execute {
+                        val snap = EntropicCastBridge.probeSnapshot(context)
+                        mainHandler.post {
+                            if (closed) return@post
+                            if (snap.isBlocked) {
+                                currentError = CastUiError(
+                                    code = snap.errorCode.ifBlank { "CAST_ERROR" },
+                                    title = snap.errorTitle.ifBlank { "Cast Stopped" },
+                                    explanation = snap.errorExplanation.ifBlank {
+                                        "The display stopped receiving the stream."
+                                    },
+                                    fixAction = snap.errorFixAction.ifBlank { EntropicCastBridge.FIX_RETRY },
+                                    fixLabel = snap.errorFixLabel.ifBlank { "Retry" }
+                                )
+                                currentStep = Step.ERROR
+                                stopPolling()
+                                render()
+                                return@post
+                            }
+                            if (snap.isLive && snap.verifiedLive && currentStep == Step.CASTING) {
+                                val alreadySaved = savedForSsid.any {
+                                    it.deviceFingerprint == snap.activeFingerprint &&
+                                        it.adapterKey == snap.activeAdapterKey
+                                }
+                                if (!alreadySaved) {
+                                    currentStep = Step.ASK_SAVE
+                                    stopPolling()
+                                    render()
+                                    return@post
+                                }
+                            }
+                            if (snap.phase == EntropicCastBridge.PHASE_IDLE && currentStep == Step.CASTING) {
+                                runWifiCheck()
+                                return@post
+                            }
+                            mainHandler.postDelayed(this, 900L)
+                        }
+                    }
+                }
+            }
+            pollRunnable = tick
+            mainHandler.postDelayed(tick, 900L)
+        }
+
+        fun applyFixAction(action: String) {
+            when (action) {
+                EntropicCastBridge.FIX_OPEN_WIFI -> {
+                    DesktopPopovers.dismiss()
+                    hardware.openInternetPanel()
+                }
+                EntropicCastBridge.FIX_DISABLE_VPN -> {
+                    DesktopPopovers.dismiss()
+                    runCatching {
+                        context.startActivity(
+                            Intent(Settings.ACTION_VPN_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    }.onFailure { hardware.openInternetPanel() }
+                }
+                EntropicCastBridge.FIX_OPEN_APP -> {
+                    DesktopPopovers.dismiss()
+                    EntropicCastBridge.openPicker(context)
+                }
+                else -> runWifiCheck()
+            }
+        }
+
+        runSolve = { hostIp, airPlayPort ->
+            currentStep = Step.SOLVING
+            currentError = null
+            render()
+            bgExecutor.execute {
+                val res = EntropicCastBridge.probeAndSolve(context, hostIp, airPlayPort)
+                mainHandler.post {
+                    if (closed) return@post
+                    if (res.ok && res.winner != null) {
+                        winner = res.winner
+                        if (res.ssid.isNotBlank()) currentSsid = res.ssid
+                        pendingLabel = res.winner.savedLabel.ifBlank { res.winner.label }
+                        currentStep = Step.READY_TO_CAST
+                    } else {
+                        currentError = res.error ?: CastUiError(
+                            code = "SOLVE_FAILED",
+                            title = "Could Not Prepare Link",
+                            explanation = "EntropicCast could not find a working link for this display.",
+                            fixAction = EntropicCastBridge.FIX_RETRY,
+                            fixLabel = "Retry"
+                        )
+                        currentStep = Step.ERROR
+                    }
+                    render()
+                }
+            }
+        }
+
+        runScan = {
+            currentStep = Step.SCANNING
+            currentError = null
+            render()
+            bgExecutor.execute {
+                val res = EntropicCastBridge.scanDevices(context)
+                mainHandler.post {
+                    if (closed) return@post
+                    if (res.ssid.isNotBlank()) currentSsid = res.ssid
+                    devices = res.devices
+                    savedForSsid = res.savedCasts
+                    if (res.error != null && devices.isEmpty()) {
+                        currentError = res.error
+                        currentStep = Step.ERROR
+                        render()
+                    } else if (devices.size == 1) {
+                        // Step 3.1 -> 3.2: auto-advance when a single display is discovered
+                        val d = devices.first()
+                        runSolve(d.ip, d.airPlayPort)
+                    } else {
+                        currentStep = Step.DEVICE_LIST
+                        render()
+                    }
+                }
+            }
+        }
+
+        runWifiCheck = {
+            currentStep = Step.CHECKING_WIFI
+            currentError = null
+            render()
+            bgExecutor.execute {
+                val snap = EntropicCastBridge.probeSnapshot(context)
+                if (snap.isLive || snap.isProbing) {
+                    mainHandler.post {
+                        if (closed) return@post
+                        currentSsid = snap.activeSsid
+                        pendingLabel = snap.activeShortLabel.ifBlank { snap.targetName }
+                        currentStep = if (snap.isLive && snap.verifiedLive) Step.ASK_SAVE else Step.CASTING
+                        render()
+                        if (currentStep == Step.CASTING) startLivePoll()
+                    }
+                    return@execute
+                }
+                val wifi = EntropicCastBridge.checkWifi(context)
+                mainHandler.post {
+                    if (closed) return@post
+                    currentSsid = wifi.ssid
+                    savedForSsid = wifi.savedCasts
+                    if (!wifi.connected) {
+                        currentStep = Step.WIFI_REQUIRED
+                        render()
+                    } else {
+                        runScan()
+                    }
+                }
+            }
+        }
+
+        // Header
+        val header = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, context.dp(8))
+        }
+        val titleCol = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        titleCol.addView(TextView(context).apply {
+            text = "EntropicCast"
+            textSize = 15f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setTextColor(inkCol)
+        })
+        val subtitleView = TextView(context).apply {
+            text = "Checking link…"
+            textSize = 11f
+            setTextColor(mutedCol)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        titleCol.addView(subtitleView)
+        header.addView(titleCol)
+        header.addView(makeActionBtn("Full App", primary = false) {
+            DesktopPopovers.dismiss()
+            EntropicCastBridge.openPicker(context)
+        })
+        root.addView(header)
+
+        // Hairline divider
+        root.addView(View(context).apply {
+            setBackgroundColor(ruleCol)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, context.dp(1)
+            ).apply { bottomMargin = context.dp(10) }
+        })
+
+        root.addView(body)
+
+        render = {
+            body.removeAllViews()
+            subtitleView.text = when (currentStep) {
+                Step.CHECKING_WIFI -> "Checking Wi-Fi…"
+                Step.WIFI_REQUIRED -> "Wi-Fi disconnected"
+                Step.SCANNING -> if (currentSsid.isNotBlank()) "Scanning $currentSsid…" else "Scanning Wi-Fi…"
+                Step.DEVICE_LIST -> if (currentSsid.isNotBlank()) "$currentSsid • ${devices.size} found" else "${devices.size} found"
+                Step.SOLVING -> "Solving best link…"
+                Step.READY_TO_CAST -> "Ready to cast"
+                Step.CASTING -> "Live • $pendingLabel"
+                Step.ASK_SAVE -> "Connected • $pendingLabel"
+                Step.ERROR -> currentError?.title ?: "Cast issue"
+            }
+            subtitleView.setTextColor(
+                when (currentStep) {
+                    Step.CASTING, Step.ASK_SAVE -> provenCol
+                    Step.ERROR, Step.WIFI_REQUIRED -> stopCol
+                    else -> mutedCol
+                }
+            )
+
+            when (currentStep) {
+                Step.CHECKING_WIFI, Step.SCANNING, Step.SOLVING -> {
+                    val msg = when (currentStep) {
+                        Step.CHECKING_WIFI -> "Checking Wi-Fi connection…"
+                        Step.SCANNING -> "Probing nearby displays on Wi-Fi…"
+                        else -> "Solving best link…"
+                    }
+                    body.addView(TextView(context).apply {
+                        text = msg
+                        textSize = 13f
+                        setTextColor(inkCol)
+                        setPadding(0, context.dp(8), 0, context.dp(10))
+                    })
+                }
+
+                Step.WIFI_REQUIRED -> {
+                    body.addView(TextView(context).apply {
+                        text = "Connect to the same Wi-Fi network as your display to cast."
+                        textSize = 12.5f
+                        setTextColor(inkCol)
+                        setPadding(0, context.dp(4), 0, context.dp(10))
+                    })
+                    body.addView(makeActionBtn("Open Wi-Fi", primary = true) {
+                        applyFixAction(EntropicCastBridge.FIX_OPEN_WIFI)
+                    })
+                }
+
+                Step.DEVICE_LIST -> {
+                    if (savedForSsid.isNotEmpty()) {
+                        body.addView(TextView(context).apply {
+                            text = "SAVED ON THIS WI-FI"
+                            textSize = 10f
+                            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                            setTextColor(mutedCol)
+                            setPadding(0, 0, 0, context.dp(4))
+                        })
+                        savedForSsid.take(3).forEach { sp ->
+                            val row = LinearLayout(context).apply {
+                                orientation = LinearLayout.HORIZONTAL
+                                gravity = Gravity.CENTER_VERTICAL
+                                setPadding(context.dp(10), context.dp(8), context.dp(10), context.dp(8))
+                                background = DatumDrawables.flatPlate(
+                                    context, wellCol, ruleCol, DatumTokens.RULE_STROKE_DP, DatumTokens.RADIUS_WELL_DP
+                                )
+                                layoutParams = LinearLayout.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                                ).apply { bottomMargin = context.dp(6) }
+                                setOnClickListener {
+                                    if (sp.hostIp.isNotBlank()) runSolve(sp.hostIp, 0)
+                                }
+                            }
+                            row.addView(TextView(context).apply {
+                                text = sp.shortLabel
+                                textSize = 13f
+                                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                                setTextColor(inkCol)
+                                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                            })
+                            row.addView(TextView(context).apply {
+                                text = "Saved"
+                                textSize = 10.5f
+                                setTextColor(provenCol)
+                            })
+                            body.addView(row)
+                        }
+                    }
+
+                    if (devices.isEmpty()) {
+                        body.addView(TextView(context).apply {
+                            text = "No displays found on this Wi-Fi network yet."
+                            textSize = 12.5f
+                            setTextColor(mutedCol)
+                            setPadding(0, context.dp(6), 0, context.dp(10))
+                        })
+                    } else {
+                        body.addView(TextView(context).apply {
+                            text = "NEARBY DISPLAYS"
+                            textSize = 10f
+                            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                            setTextColor(mutedCol)
+                            setPadding(0, context.dp(4), 0, context.dp(4))
+                        })
+                        devices.forEach { d ->
+                            val row = LinearLayout(context).apply {
+                                orientation = LinearLayout.HORIZONTAL
+                                gravity = Gravity.CENTER_VERTICAL
+                                setPadding(context.dp(10), context.dp(8), context.dp(10), context.dp(8))
+                                background = DatumDrawables.hairlineBorder(
+                                    context, Color.TRANSPARENT, bottom = true, ruleColor = ruleCol
+                                )
+                                setOnClickListener { runSolve(d.ip, d.airPlayPort) }
+                            }
+                            val col = LinearLayout(context).apply {
+                                orientation = LinearLayout.VERTICAL
+                                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                            }
+                            col.addView(TextView(context).apply {
+                                text = d.name
+                                textSize = 13f
+                                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                                setTextColor(inkCol)
+                                maxLines = 1
+                                ellipsize = TextUtils.TruncateAt.END
+                            })
+                            col.addView(TextView(context).apply {
+                                text = d.services.joinToString(" · ").ifBlank { d.ip }
+                                textSize = 10.5f
+                                setTextColor(mutedCol)
+                            })
+                            row.addView(col)
+                            if (d.warningBadge.isNotBlank()) {
+                                row.addView(TextView(context).apply {
+                                    text = d.warningBadge
+                                    textSize = 10f
+                                    setTextColor(stopCol)
+                                })
+                            }
+                            body.addView(row)
+                        }
+                    }
+
+                    body.addView(LinearLayout(context).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.END
+                        setPadding(0, context.dp(10), 0, 0)
+                        addView(makeActionBtn("Rescan", primary = false) { runScan() })
+                    })
+                }
+
+                Step.READY_TO_CAST -> {
+                    val w = winner ?: return@render
+                    val card = LinearLayout(context).apply {
+                        orientation = LinearLayout.VERTICAL
+                        setPadding(context.dp(10), context.dp(8), context.dp(10), context.dp(8))
+                        background = DatumDrawables.flatPlate(
+                            context, wellCol, ruleCol, DatumTokens.RULE_STROKE_DP, DatumTokens.RADIUS_WELL_DP
+                        )
+                        layoutParams = LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                        ).apply { bottomMargin = context.dp(10) }
+                    }
+                    card.addView(TextView(context).apply {
+                        text = w.rawLabel.ifBlank { w.targetHost }
+                        textSize = 13.5f
+                        typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                        setTextColor(inkCol)
+                    })
+                    card.addView(TextView(context).apply {
+                        text = listOfNotNull(
+                            w.deliveryTier.takeIf { it.isNotBlank() },
+                            w.latencyClass.takeIf { it.isNotBlank() },
+                            if (w.isHardwareDecoded) "HW" else null
+                        ).joinToString(" · ").ifBlank { w.summary }
+                        textSize = 11f
+                        setTextColor(provenCol)
+                    })
+                    body.addView(card)
+
+                    body.addView(TextView(context).apply {
+                        text = "SHORT LABEL"
+                        textSize = 10f
+                        typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                        setTextColor(mutedCol)
+                        setPadding(0, 0, 0, context.dp(4))
+                    })
+                    val labelInput = EditText(context).apply {
+                        setText(pendingLabel)
+                        hint = "e.g. Living Room TV"
+                        textSize = 13f
+                        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
+                        setTextColor(inkCol)
+                        setHintTextColor(mutedCol)
+                        isSingleLine = true
+                        setPadding(context.dp(10), context.dp(8), context.dp(10), context.dp(8))
+                        background = DatumDrawables.flatPlate(
+                            context, wellCol, ruleCol, DatumTokens.RULE_STROKE_DP, DatumTokens.RADIUS_WELL_DP
+                        )
+                    }
+                    body.addView(labelInput, LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = context.dp(10) })
+
+                    val actions = LinearLayout(context).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.END
+                    }
+                    actions.addView(makeActionBtn("Back", primary = false) { runScan() }.apply {
+                        layoutParams = LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                        ).apply { marginEnd = context.dp(8) }
+                    })
+                    actions.addView(makeActionBtn("Cast", primary = true) {
+                        val chosen = labelInput.text?.toString()?.trim().orEmpty()
+                            .ifBlank { w.label }
+                        pendingLabel = chosen
+                        currentStep = Step.CASTING
+                        render()
+                        bgExecutor.execute {
+                            val res = EntropicCastBridge.startCast(context, chosen)
+                            mainHandler.post {
+                                if (closed) return@post
+                                if (!res.ok) {
+                                    currentError = res.error ?: CastUiError(
+                                        code = "START_FAILED",
+                                        title = "Could Not Start Cast",
+                                        explanation = "Unable to begin casting to this display.",
+                                        fixAction = EntropicCastBridge.FIX_RETRY,
+                                        fixLabel = "Retry"
+                                    )
+                                    currentStep = Step.ERROR
+                                    render()
+                                } else {
+                                    startLivePoll()
+                                }
+                            }
+                        }
+                    })
+                    body.addView(actions)
+                }
+
+                Step.CASTING -> {
+                    body.addView(TextView(context).apply {
+                        text = "Verifying active transmission to $pendingLabel…"
+                        textSize = 12.5f
+                        setTextColor(inkCol)
+                        setPadding(0, context.dp(4), 0, context.dp(10))
+                    })
+                    body.addView(makeActionBtn("Stop Cast", primary = false) {
+                        stopPolling()
+                        EntropicCastBridge.stopActiveCast(context)
+                        DesktopPopovers.dismiss()
+                    })
+                }
+
+                Step.ASK_SAVE -> {
+                    val snap = EntropicCastBridge.latestSnapshot
+                    body.addView(TextView(context).apply {
+                        text = "Transmission verified! Save this Cast for $currentSsid?"
+                        textSize = 12.5f
+                        setTextColor(inkCol)
+                        setPadding(0, context.dp(4), 0, context.dp(10))
+                    })
+                    val row = LinearLayout(context).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.END
+                    }
+                    row.addView(makeActionBtn("Stop", primary = false) {
+                        EntropicCastBridge.stopActiveCast(context)
+                        DesktopPopovers.dismiss()
+                    }.apply {
+                        layoutParams = LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                        ).apply { marginEnd = context.dp(8) }
+                    })
+                    row.addView(makeActionBtn("Not Now", primary = false) {
+                        DesktopPopovers.dismiss()
+                    }.apply {
+                        layoutParams = LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                        ).apply { marginEnd = context.dp(8) }
+                    })
+                    row.addView(makeActionBtn("Save Cast", primary = true) {
+                        val w = winner
+                        val ssid = currentSsid.ifBlank { snap.activeSsid }
+                        val fp = w?.fingerprint?.ifBlank { null } ?: snap.activeFingerprint
+                        val key = w?.adapterKey?.ifBlank { null } ?: snap.activeAdapterKey
+                        val host = w?.targetHost?.ifBlank { null } ?: snap.activeHostIp
+                        val label = pendingLabel.ifBlank { snap.activeShortLabel.ifBlank { snap.targetName } }
+                        bgExecutor.execute {
+                            val ok = EntropicCastBridge.saveCast(context, ssid, fp, key, label, host)
+                            mainHandler.post {
+                                Toast.makeText(
+                                    context,
+                                    if (ok) "Saved \"$label\" for $ssid" else "Could not save Cast profile",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                                DesktopPopovers.dismiss()
+                            }
+                        }
+                    })
+                    body.addView(row)
+                }
+
+                Step.ERROR -> {
+                    val err = currentError
+                    val overlay = LinearLayout(context).apply {
+                        orientation = LinearLayout.VERTICAL
+                        setPadding(context.dp(10), context.dp(10), context.dp(10), context.dp(10))
+                        background = DatumDrawables.flatPlate(
+                            context, wellCol, stopCol, DatumTokens.RULE_STROKE_DP, DatumTokens.RADIUS_WELL_DP
+                        )
+                        layoutParams = LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                        ).apply { bottomMargin = context.dp(10) }
+                    }
+                    overlay.addView(TextView(context).apply {
+                        text = err?.title ?: "Cast Issue"
+                        textSize = 13.5f
+                        typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                        setTextColor(stopCol)
+                    })
+                    overlay.addView(TextView(context).apply {
+                        text = err?.explanation.orEmpty().ifBlank { "Something interrupted casting." }
+                        textSize = 12f
+                        setTextColor(inkCol)
+                        setPadding(0, context.dp(4), 0, context.dp(10))
+                    })
+                    overlay.addView(makeActionBtn(err?.fixLabel ?: "Retry", primary = true) {
+                        applyFixAction(err?.fixAction ?: EntropicCastBridge.FIX_RETRY)
+                    })
+                    body.addView(overlay)
+                }
+            }
+        }
+
+        render()
+        val popup = DesktopPopovers.showAnchored(context, anchorRoot, anchorView, theme, widthDp = 320, content = root)
+        popup.setOnDismissListener {
+            closed = true
+            stopPolling()
+        }
+        runWifiCheck()
+    }
+}

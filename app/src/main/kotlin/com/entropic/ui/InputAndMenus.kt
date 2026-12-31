@@ -636,14 +636,14 @@ object DesktopPopovers {
 
     fun isShowing(): Boolean = activePopup?.isShowing == true
 
-    private fun showAnchored(
+    internal fun showAnchored(
         context: Context,
         anchorRoot: View,
         anchorView: View,
         theme: ThemeState,
         widthDp: Int,
         content: View
-    ) {
+    ): PopupWindow {
         DesktopContextMenu.dismiss()
         dismiss()
 
@@ -693,10 +693,11 @@ object DesktopPopovers {
         val maxY = (anchorRoot.height - card.measuredHeight).coerceAtLeast(0)
         val clampedY = relBottom.coerceIn(0, maxY)
 
-        activePopup = PopupWindow(card, widthPx, ViewGroup.LayoutParams.WRAP_CONTENT, true).apply {
+        return PopupWindow(card, widthPx, ViewGroup.LayoutParams.WRAP_CONTENT, true).apply {
             isOutsideTouchable = true
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             showAtLocation(anchorRoot, Gravity.NO_GRAVITY, clampedX, clampedY)
+            activePopup = this
         }
     }
 

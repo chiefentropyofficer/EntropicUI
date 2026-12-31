@@ -600,7 +600,7 @@ class HardwareBridge(
         store.updateRuntime { it.copy(hasMouse = mouse, hasKeyboard = keyboard) }
     }
 
-    private fun refreshWifi() {
+    fun refreshWifi() {
         val activeNet = connectivityManager.activeNetwork
         val caps = activeNet?.let { connectivityManager.getNetworkCapabilities(it) }
         val connected = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
@@ -637,7 +637,7 @@ class HardwareBridge(
         } else true
     }
 
-    private fun refreshBluetooth() {
+    fun refreshBluetooth() {
         val adapter = bluetoothManager?.adapter
         val enabled = adapter?.isEnabled == true
         val connectedNames = mutableListOf<String>()

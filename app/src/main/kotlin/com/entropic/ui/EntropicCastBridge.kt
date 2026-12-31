@@ -5,6 +5,9 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
+import org.json.JSONArray
+import org.json.JSONObject
 
 /**
  * Coexistence bridge between standalone EntropicUI and EntropicCast (`com.entropic.cast`).
@@ -14,7 +17,8 @@ import android.os.Build
  *   and [openPicker] returns false so EntropicUI gracefully falls back to Android Cast Settings.
  * - When installed together, EntropicUI observes `content://com.entropic.cast.provider/state`
  *   for in-place top-rail updates (`Cast` -> `Cast · Probing` -> `Cast · Q-713` -> `Cast · Blocked`),
- *   launches EntropicCast as a nested sheet via `ACTION_OPEN_PICKER`, and exposes a 1-tap `Stop`.
+ *   drives the 7-step Cast dropdown via signature-gated `ContentProvider.call()` methods,
+ *   and exposes a 1-tap `Stop`.
  */
 data class EntropicCastSnapshot(
     val installed: Boolean = false,
@@ -24,7 +28,18 @@ data class EntropicCastSnapshot(
     val sealed: Boolean = false,
     val bitrateKbps: Int = 0,
     val fps: Float = 0f,
-    val lastWriteMs: Float = 0f
+    val lastWriteMs: Float = 0f,
+    val verifiedLive: Boolean = false,
+    val activeSsid: String = "",
+    val activeFingerprint: String = "",
+    val activeAdapterKey: String = "",
+    val activeHostIp: String = "",
+    val activeShortLabel: String = "",
+    val errorCode: String = "",
+    val errorTitle: String = "",
+    val errorExplanation: String = "",
+    val errorFixAction: String = "",
+    val errorFixLabel: String = ""
 ) {
     val isLive: Boolean
         get() = phase.equals(EntropicCastBridge.PHASE_CASTING, ignoreCase = true)
@@ -42,8 +57,85 @@ data class EntropicCastSnapshot(
         get() = isLive || isProbing || isPaused
 
     val signature: String
-        get() = "$installed|$phase|$targetName|$activePack|$sealed"
+        get() = "$installed|$phase|$targetName|$activePack|$sealed|$verifiedLive|$errorCode"
 }
+
+data class CastUiError(
+    val code: String,
+    val title: String,
+    val explanation: String,
+    val fixAction: String,
+    val fixLabel: String
+)
+
+data class CastSavedProfile(
+    val ssid: String,
+    val deviceFingerprint: String,
+    val adapterKey: String,
+    val shortLabel: String,
+    val hostIp: String
+)
+
+data class CastWifiCheckResult(
+    val connected: Boolean,
+    val ssid: String,
+    val hasInternet: Boolean,
+    val vpnActive: Boolean,
+    val savedCasts: List<CastSavedProfile>,
+    val error: CastUiError? = null
+)
+
+data class CastDiscoveredDevice(
+    val ip: String,
+    val name: String,
+    val rawName: String,
+    val services: List<String>,
+    val airPlayPort: Int,
+    val warningSeverity: String,
+    val warningBadge: String,
+    val warningDetail: String,
+    val savedLabel: String,
+    val savedFingerprint: String,
+    val savedAdapterKey: String
+)
+
+data class CastScanResult(
+    val ok: Boolean,
+    val ssid: String,
+    val devices: List<CastDiscoveredDevice>,
+    val savedCasts: List<CastSavedProfile>,
+    val error: CastUiError? = null
+)
+
+data class CastWinnerLink(
+    val fingerprint: String,
+    val adapterKey: String,
+    val label: String,
+    val rawLabel: String,
+    val targetHost: String,
+    val stackArchetype: String,
+    val deliveryTier: String,
+    val latencyClass: String,
+    val summary: String,
+    val activePack: String,
+    val sealed: Boolean,
+    val isHardwareDecoded: Boolean,
+    val savedLabel: String,
+    val services: List<String>
+)
+
+data class CastSolveResult(
+    val ok: Boolean,
+    val ssid: String,
+    val winner: CastWinnerLink? = null,
+    val error: CastUiError? = null
+)
+
+data class CastStartResult(
+    val ok: Boolean,
+    val needsPermission: Boolean = false,
+    val error: CastUiError? = null
+)
 
 object EntropicCastBridge {
 
@@ -58,6 +150,17 @@ object EntropicCastBridge {
     const val PHASE_CASTING = "CASTING"
     const val PHASE_PAUSED = "PAUSED"
     const val PHASE_ERROR = "ERROR"
+
+    const val FIX_OPEN_WIFI = "OPEN_WIFI"
+    const val FIX_DISABLE_VPN = "DISABLE_VPN"
+    const val FIX_RETRY = "RETRY"
+    const val FIX_OPEN_APP = "OPEN_APP"
+
+    private const val METHOD_CHECK_WIFI = "check_wifi"
+    private const val METHOD_SCAN_DEVICES = "scan_devices"
+    private const val METHOD_PROBE_AND_SOLVE = "probe_and_solve"
+    private const val METHOD_START_CAST = "start_cast"
+    private const val METHOD_SAVE_CAST = "save_cast"
 
     val PROVIDER_STATE_URI: Uri = Uri.parse("content://$PROVIDER_AUTHORITY/state")
 
@@ -87,6 +190,17 @@ object EntropicCastBridge {
         var bitrateKbps = 0
         var fps = 0f
         var lastWriteMs = 0f
+        var verifiedLive = false
+        var activeSsid = ""
+        var activeFp = ""
+        var activeAdapterKey = ""
+        var activeHostIp = ""
+        var activeShortLabel = ""
+        var errorCode = ""
+        var errorTitle = ""
+        var errorExplanation = ""
+        var errorFixAction = ""
+        var errorFixLabel = ""
 
         runCatching {
             context.contentResolver.query(PROVIDER_STATE_URI, null, null, null, null)?.use { c ->
@@ -110,6 +224,17 @@ object EntropicCastBridge {
                     bitrateKbps = intCol("bitrate_kbps")
                     fps = floatCol("fps")
                     lastWriteMs = floatCol("last_write_ms")
+                    verifiedLive = intCol("verified_live") != 0
+                    activeSsid = strCol("active_ssid")
+                    activeFp = strCol("active_fingerprint")
+                    activeAdapterKey = strCol("active_adapter_key")
+                    activeHostIp = strCol("active_host_ip")
+                    activeShortLabel = strCol("active_short_label")
+                    errorCode = strCol("error_code")
+                    errorTitle = strCol("error_title")
+                    errorExplanation = strCol("error_explanation")
+                    errorFixAction = strCol("error_fix_action")
+                    errorFixLabel = strCol("error_fix_label")
                 }
             }
         }
@@ -122,8 +247,136 @@ object EntropicCastBridge {
             sealed = sealed,
             bitrateKbps = bitrateKbps,
             fps = fps,
-            lastWriteMs = lastWriteMs
+            lastWriteMs = lastWriteMs,
+            verifiedLive = verifiedLive,
+            activeSsid = activeSsid,
+            activeFingerprint = activeFp,
+            activeAdapterKey = activeAdapterKey,
+            activeHostIp = activeHostIp,
+            activeShortLabel = activeShortLabel,
+            errorCode = errorCode,
+            errorTitle = errorTitle,
+            errorExplanation = errorExplanation,
+            errorFixAction = errorFixAction,
+            errorFixLabel = errorFixLabel
         ).also { latestSnapshot = it }
+    }
+
+    fun checkWifi(context: Context): CastWifiCheckResult {
+        val bundle = callProvider(context, METHOD_CHECK_WIFI, null)
+            ?: return CastWifiCheckResult(
+                connected = false,
+                ssid = "",
+                hasInternet = false,
+                vpnActive = false,
+                savedCasts = emptyList(),
+                error = CastUiError(
+                    code = "BRIDGE_UNAVAILABLE",
+                    title = "EntropicCast Unavailable",
+                    explanation = "EntropicCast did not respond. Open the app or retry in a moment.",
+                    fixAction = FIX_OPEN_APP,
+                    fixLabel = "Open EntropicCast"
+                )
+            )
+        return CastWifiCheckResult(
+            connected = bundle.getBoolean("connected", false),
+            ssid = bundle.getString("active_ssid").orEmpty(),
+            hasInternet = bundle.getBoolean("has_internet", false),
+            vpnActive = bundle.getBoolean("vpn_active", false),
+            savedCasts = parseSavedProfiles(bundle.getString("saved_casts_json")),
+            error = parseError(bundle)
+        )
+    }
+
+    fun scanDevices(context: Context, timeoutMs: Long = 3500L): CastScanResult {
+        val args = Bundle().apply { putLong("timeout_ms", timeoutMs) }
+        val bundle = callProvider(context, METHOD_SCAN_DEVICES, args)
+            ?: return CastScanResult(
+                ok = false,
+                ssid = "",
+                devices = emptyList(),
+                savedCasts = emptyList(),
+                error = CastUiError(
+                    code = "SCAN_FAILED",
+                    title = "Could Not Scan Displays",
+                    explanation = "EntropicCast could not scan your local Wi-Fi network.",
+                    fixAction = FIX_RETRY,
+                    fixLabel = "Retry"
+                )
+            )
+        val devices = parseDevices(bundle.getString("devices_json"))
+        return CastScanResult(
+            ok = bundle.getBoolean("ok", false),
+            ssid = bundle.getString("active_ssid").orEmpty(),
+            devices = devices,
+            savedCasts = parseSavedProfiles(bundle.getString("saved_casts_json")),
+            error = parseError(bundle)
+        )
+    }
+
+    fun probeAndSolve(context: Context, hostIp: String, airPlayPort: Int = 0): CastSolveResult {
+        val args = Bundle().apply {
+            putString("host_ip", hostIp)
+            putInt("airplay_port", airPlayPort)
+        }
+        val bundle = callProvider(context, METHOD_PROBE_AND_SOLVE, args)
+            ?: return CastSolveResult(
+                ok = false,
+                ssid = "",
+                error = CastUiError(
+                    code = "PROBE_FAILED",
+                    title = "Could Not Reach Display",
+                    explanation = "EntropicCast did not finish probing this display.",
+                    fixAction = FIX_RETRY,
+                    fixLabel = "Retry"
+                )
+            )
+        val winnerStr = bundle.getString("winner_json").orEmpty()
+        val winner = if (winnerStr.isNotBlank()) parseWinner(winnerStr) else null
+        return CastSolveResult(
+            ok = bundle.getBoolean("ok", false) && winner != null,
+            ssid = bundle.getString("active_ssid").orEmpty(),
+            winner = winner,
+            error = parseError(bundle)
+        )
+    }
+
+    fun startCast(context: Context, shortLabel: String): CastStartResult {
+        val args = Bundle().apply { putString("short_label", shortLabel) }
+        val bundle = callProvider(context, METHOD_START_CAST, args)
+            ?: return CastStartResult(
+                ok = false,
+                error = CastUiError(
+                    code = "START_FAILED",
+                    title = "Could Not Start Cast",
+                    explanation = "EntropicCast could not start mirroring right now.",
+                    fixAction = FIX_RETRY,
+                    fixLabel = "Retry"
+                )
+            )
+        return CastStartResult(
+            ok = bundle.getBoolean("ok", false),
+            needsPermission = bundle.getBoolean("needs_permission", false),
+            error = parseError(bundle)
+        )
+    }
+
+    fun saveCast(
+        context: Context,
+        ssid: String,
+        fingerprint: String,
+        adapterKey: String,
+        shortLabel: String,
+        hostIp: String
+    ): Boolean {
+        val args = Bundle().apply {
+            putString("ssid", ssid)
+            putString("fingerprint", fingerprint)
+            putString("adapter_key", adapterKey)
+            putString("short_label", shortLabel)
+            putString("host_ip", hostIp)
+        }
+        return callProvider(context, METHOD_SAVE_CAST, args)?.getBoolean("ok", false) == true
     }
 
     /**
@@ -159,4 +412,111 @@ object EntropicCastBridge {
             true
         }.getOrDefault(false)
     }
+
+    private fun callProvider(context: Context, method: String, extras: Bundle?): Bundle? {
+        if (!isInstalled(context)) return null
+        return runCatching {
+            context.contentResolver.call(PROVIDER_AUTHORITY, method, null, extras)
+        }.getOrNull()
+    }
+
+    private fun parseError(bundle: Bundle): CastUiError? {
+        val code = bundle.getString("error_code").orEmpty()
+        if (code.isBlank()) return null
+        return CastUiError(
+            code = code,
+            title = bundle.getString("error_title").orEmpty().ifBlank { "Cast Issue" },
+            explanation = bundle.getString("error_explanation").orEmpty(),
+            fixAction = bundle.getString("error_fix_action").orEmpty().ifBlank { FIX_RETRY },
+            fixLabel = bundle.getString("error_fix_label").orEmpty().ifBlank { "Retry" }
+        )
+    }
+
+    private fun parseSavedProfiles(raw: String?): List<CastSavedProfile> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val label = o.optString("short_label").trim()
+                    if (label.isBlank()) continue
+                    add(
+                        CastSavedProfile(
+                            ssid = o.optString("ssid"),
+                            deviceFingerprint = o.optString("device_fingerprint"),
+                            adapterKey = o.optString("adapter_key"),
+                            shortLabel = label,
+                            hostIp = o.optString("host_ip")
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun parseDevices(raw: String?): List<CastDiscoveredDevice> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val ip = o.optString("ip").trim()
+                    if (ip.isBlank()) continue
+                    val svcs = mutableListOf<String>()
+                    val sArr = o.optJSONArray("services")
+                    if (sArr != null) {
+                        for (j in 0 until sArr.length()) {
+                            val s = sArr.optString(j).trim()
+                            if (s.isNotBlank()) svcs.add(s)
+                        }
+                    }
+                    add(
+                        CastDiscoveredDevice(
+                            ip = ip,
+                            name = o.optString("name").ifBlank { ip },
+                            rawName = o.optString("raw_name").ifBlank { ip },
+                            services = svcs,
+                            airPlayPort = o.optInt("airplay_port", 0),
+                            warningSeverity = o.optString("warning_severity"),
+                            warningBadge = o.optString("warning_badge"),
+                            warningDetail = o.optString("warning_detail"),
+                            savedLabel = o.optString("saved_label"),
+                            savedFingerprint = o.optString("saved_fingerprint"),
+                            savedAdapterKey = o.optString("saved_adapter_key")
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun parseWinner(raw: String): CastWinnerLink? = runCatching {
+        val o = JSONObject(raw)
+        val svcs = mutableListOf<String>()
+        val sArr = o.optJSONArray("services")
+        if (sArr != null) {
+            for (j in 0 until sArr.length()) {
+                val s = sArr.optString(j).trim()
+                if (s.isNotBlank()) svcs.add(s)
+            }
+        }
+        CastWinnerLink(
+            fingerprint = o.optString("fingerprint"),
+            adapterKey = o.optString("adapter_key"),
+            label = o.optString("label"),
+            rawLabel = o.optString("raw_label"),
+            targetHost = o.optString("target_host"),
+            stackArchetype = o.optString("stack_archetype"),
+            deliveryTier = o.optString("delivery_tier"),
+            latencyClass = o.optString("latency_class"),
+            summary = o.optString("summary"),
+            activePack = o.optString("active_pack"),
+            sealed = o.optBoolean("sealed", false),
+            isHardwareDecoded = o.optBoolean("is_hardware_decoded", false),
+            savedLabel = o.optString("saved_label"),
+            services = svcs
+        )
+    }.getOrNull()
 }

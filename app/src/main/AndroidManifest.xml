@@ -32,6 +32,9 @@
     <!-- Signature-protected companion control permission for EntropicLinux sessions -->
     <uses-permission android:name="com.entropic.linux.permission.CONTROL_SESSION" />
 
+    <!-- Signature-protected companion control permission for EntropicCast bridge -->
+    <uses-permission android:name="com.entropic.cast.permission.CONTROL_CAST" />
+
     <!-- Shizuku API permission for querying Shizuku service status -->
     <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
 

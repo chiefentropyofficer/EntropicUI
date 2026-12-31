@@ -739,8 +739,14 @@ class MainActivity : Activity() {
             activeUnderlineColor = castUnderline,
             bold = castIsLive,
             maxWidthDp = if (isTv) 240 else 180
-        ) {
-            hardware.openCastSurface()
+        ) { anchor ->
+            CastDropdownPopover.show(
+                context = this@MainActivity,
+                anchorRoot = rootFrame,
+                anchorView = anchor,
+                store = store,
+                hardware = hardware
+            )
         })
 
         // 2. Conditional 1-tap Stop segment directly beside Cast when an EntropicCast session is active/paused
