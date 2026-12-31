@@ -536,7 +536,7 @@ class AppDrawerOverlay(
                     chip.addView(View(context).apply {
                         background = GradientDrawable().apply {
                             shape = GradientDrawable.RECTANGLE
-                            cornerRadius = context.dpF(1f)
+                        cornerRadius = context.dpF(1f)
                             setColor(green)
                         }
                         layoutParams = LinearLayout.LayoutParams(context.dp(6), context.dp(6)).apply {
