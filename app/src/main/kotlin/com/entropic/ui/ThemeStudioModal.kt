@@ -8,11 +8,9 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
-import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
-import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.HorizontalScrollView
@@ -90,10 +88,14 @@ object HarmonicThemeGenerator {
             else hslToHex(baseHue, randRange(0.12f, 0.22f), randRange(0.75f, 0.83f))
         }
 
-        val surfaceInt = safeColor(surfaceBgHex)
-        val surfaceIsLight = isLightColor(surfaceInt)
-        val textPrimaryHex = if (surfaceIsLight) DatumTokens.HEX_GROUND else DatumTokens.HEX_INK
+        // Text polarity must follow the SAME rule used everywhere else in the app
+        // (DatumTokens.isLightTheme decides by canvasBg, not surfaceBg) or mixed
+        // themes can end up with white ink on a light canvas.
+        val canvasIsLight = isLightColor(safeColor(canvasBgHex))
+        val textPrimaryHex = if (canvasIsLight) DatumTokens.HEX_GROUND else DatumTokens.HEX_INK
         val textMutedHex = DatumTokens.HEX_INK_MUTED
+
+        val surfaceInt = safeColor(surfaceBgHex)
 
         val dockBgHex = colorToHex(blendColors(safeColor(canvasBgHex), surfaceInt, 0.55f))
         val capsuleBgHex = colorToHex(blendColors(safeColor(canvasBgHex), surfaceInt, 0.72f))
@@ -308,7 +310,7 @@ class SkeletonHomePreviewView(
         // 5. Dock Strip Skeleton
         if (layoutState.dockEnabled) {
             val dockR = context.dpF(DatumDrawables.clampRadiusDp(draftTheme.dockCornerDp.toFloat()).coerceAtMost(2f))
-            fillPaint.color = safeColor(draftTheme.dockBg)
+            fillPaint.color = withAlpha(safeColor(draftTheme.dockBg), draftTheme.dockAlpha)
             strokePaint.color = borderCol
             strokePaint.strokeWidth = context.dpF(1f)
 
@@ -333,15 +335,15 @@ class SkeletonHomePreviewView(
             canvas.drawRoundRect(rect, dockR, dockR, strokePaint)
         }
 
-        // 6. Search Sheet Skeleton
+        // 6. Search Sheet Skeleton (capsule is welded flush below Band 1, right-of-center)
         if (layoutState.searchEnabled) {
             val capW = if (layoutState.search.mode == SearchCapsuleMode.PILL) context.dpF(56f) else context.dpF(16f)
             val capH = context.dpF(14f)
             val capR = context.dpF(DatumDrawables.clampRadiusDp(draftTheme.capsuleCornerDp.toFloat()).coerceAtMost(2f))
-            val capX = (wsLeft + (wsRight - wsLeft - capW) * layoutState.search.xFrac).coerceIn(wsLeft, wsRight - capW)
-            val capY = (wsTop + (wsBottom - wsTop - capH) * layoutState.search.yFrac).coerceIn(wsTop, wsBottom - capH)
+            val capX = (wsRight - capW).coerceAtLeast(wsLeft)
+            val capY = pad + topBarH
             rect.set(capX, capY, capX + capW, capY + capH)
-            fillPaint.color = safeColor(draftTheme.capsuleBg)
+            fillPaint.color = withAlpha(safeColor(draftTheme.capsuleBg), draftTheme.capsuleAlpha)
             canvas.drawRoundRect(rect, capR, capR, fillPaint)
             strokePaint.color = accentCol
             strokePaint.strokeWidth = context.dpF(1f)
@@ -792,8 +794,10 @@ object ThemeStudioModal {
 
         fun renderSurfacesTab() {
             tabContent.removeAllViews()
+            // Bounds match Settings → Theme → "Glass Opacity" (0..255) so the same token
+            // has the same range everywhere it is edited.
             tabContent.addView(EntropicSlider(
-                context, chromeTheme, "Surface opacity", 180, 255, draft.surfaceAlpha.coerceIn(180, 255),
+                context, chromeTheme, "Surface opacity", 0, 255, draft.surfaceAlpha.coerceIn(0, 255),
                 onValueChanged = { v ->
                     draft = draft.copy(surfaceAlpha = v, dockAlpha = v, capsuleAlpha = v)
                     refreshPreview()
