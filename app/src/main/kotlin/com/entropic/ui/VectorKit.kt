@@ -27,6 +27,7 @@ import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.math.tan
@@ -719,15 +720,56 @@ object MiniSvgParser {
     private fun parseSvgColor(raw: String): Int? {
         val s = raw.trim()
         if (s.startsWith("#")) {
-            val hex = if (s.length == 4) {
-                "#${s[1]}${s[1]}${s[2]}${s[2]}${s[3]}${s[3]}"
-            } else s
-            return runCatching { Color.parseColor(hex) }.getOrNull()
+            // Normalize the compact/alpha hex forms Color.parseColor can't take on every
+            // API level: #RGB (3), #RGBA (5), #RRGGBB (7), #RRGGBBAA (9).
+            val body = s.substring(1)
+            val argb = when (body.length) {
+                3 -> {
+                    val r = body[0].digitToIntOrNull(16) ?: return null
+                    val g = body[1].digitToIntOrNull(16) ?: return null
+                    val b = body[2].digitToIntOrNull(16) ?: return null
+                    Color.rgb(r * 17, g * 17, b * 17)
+                }
+                4 -> {
+                    val r = body[0].digitToIntOrNull(16) ?: return null
+                    val g = body[1].digitToIntOrNull(16) ?: return null
+                    val b = body[2].digitToIntOrNull(16) ?: return null
+                    val a = body[3].digitToIntOrNull(16) ?: return null
+                    Color.argb(a * 17, r * 17, g * 17, b * 17)
+                }
+                6 -> runCatching { Color.parseColor("#$body") }.getOrNull()
+                8 -> {
+                    val argbHex = body.substring(6, 8) + body.substring(0, 6) // RRGGBBAA -> AARRGGBB
+                    runCatching { Color.parseColor("#$argbHex") }.getOrNull()
+                }
+                else -> null
+            }
+            return argb
         }
         if (s.startsWith("rgb", ignoreCase = true)) {
-            val nums = Regex("""\d+""").findAll(s).mapNotNull { it.value.toIntOrNull() }.toList()
-            if (nums.size >= 3) {
-                return Color.rgb(nums[0].coerceIn(0, 255), nums[1].coerceIn(0, 255), nums[2].coerceIn(0, 255))
+            // Handles rgb(r,g,b), rgb(r% g% b%) and rgba(r,g,b,a) / rgba(r% g% b% / a%).
+            val inner = s.substringAfter("(", "").substringBefore(")", "")
+            val parts = inner.split(',', '/', ' ')
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+            if (parts.size >= 3) {
+                fun channel(tok: String, pctScale: Boolean): Int? {
+                    val clean = tok.removeSuffix("%")
+                    val v = clean.toFloatOrNull() ?: return null
+                    return if (pctScale) (v * 2.55f).roundToInt().coerceIn(0, 255)
+                    else v.roundToInt().coerceIn(0, 255)
+                }
+                val hasPct = parts.take(3).any { it.endsWith("%") }
+                val r = channel(parts[0], hasPct) ?: return null
+                val g = channel(parts[1], hasPct) ?: return null
+                val b = channel(parts[2], hasPct) ?: return null
+                val alpha = if (parts.size >= 4) {
+                    val aTok = parts[3]
+                    val aVal = aTok.removeSuffix("%").toFloatOrNull() ?: return Color.rgb(r, g, b)
+                    val a = if (aTok.endsWith("%")) aVal / 100f else aVal
+                    (a.coerceIn(0f, 1f) * 255f).roundToInt()
+                } else 255
+                return Color.argb(alpha, r, g, b)
             }
         }
         return runCatching { Color.parseColor(s) }.getOrNull()
@@ -1111,10 +1153,15 @@ class EntropicSwitch(
         }
     }
 
+    private var thumbAnimator: ValueAnimator? = null
+
     fun setChecked(checked: Boolean, notify: Boolean = false) {
         if (isChecked == checked) return
         isChecked = checked
-        ValueAnimator.ofFloat(thumbProgress, if (checked) 1f else 0f).apply {
+        // Cancel the previous toggle's animator so rapid taps can't run two concurrent
+        // 120ms animations writing thumbProgress to conflicting values each frame.
+        thumbAnimator?.cancel()
+        thumbAnimator = ValueAnimator.ofFloat(thumbProgress, if (checked) 1f else 0f).apply {
             duration = 120L
             interpolator = DecelerateInterpolator()
             addUpdateListener {

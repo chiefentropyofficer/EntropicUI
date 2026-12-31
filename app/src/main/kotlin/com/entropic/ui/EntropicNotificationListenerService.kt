@@ -15,7 +15,10 @@ import android.service.notification.StatusBarNotification
  */
 class EntropicNotificationListenerService : NotificationListenerService() {
 
-    override fun onNotificationPosted(sbn: StatusBarNotification?) {
+    // Ranking-aware override (API 24+). The framework's two-arg callback is the only
+    // entry point: the default implementation forwards to the one-arg variant, so the
+    // one-arg override is intentionally NOT defined to avoid double handling.
+    override fun onNotificationPosted(sbn: StatusBarNotification?, rankingMap: RankingMap?) {
         sbn ?: return
         if (sbn.isOngoing) return
 
@@ -35,20 +38,28 @@ class EntropicNotificationListenerService : NotificationListenerService() {
             packageManager.getApplicationLabel(ai).toString()
         }.getOrDefault(pkg)
 
-        // Channel importance is the source of truth since API 26 (notification.priority is
-        // ignored for channel-based posts, i.e. every notification on this minSdk 30 app);
-        // the legacy priority heuristic remains only as a channel-less fallback.
-        val nm = getSystemService(NotificationManager::class.java)
-        val channel = notification.channelId?.let { id -> runCatching { nm?.getNotificationChannel(id) }.getOrNull() }
+        // Effective importance comes from the listener ranking: `NotificationManager.
+        // getNotificationChannel` only resolves channels owned by the calling package,
+        // so it always returns null for foreign apps' channels here. The ranking (API
+        // for getImportance/getChannel is 24; minSdk is 30) carries the posting app's
+        // channel importance across the process boundary. The legacy priority heuristic
+        // remains only as the ranking-miss fallback (e.g. pre-channel posts).
+        val ranking = Ranking()
+        val importance = if (rankingMap?.getRanking(sbn.key, ranking) == true) ranking.importance else null
         @Suppress("DEPRECATION")
-        val urgency = when {
-            channel != null && channel.importance >= NotificationManager.IMPORTANCE_HIGH -> 2
-            channel != null && channel.importance <= NotificationManager.IMPORTANCE_LOW -> 0
-            channel != null -> 1
-            notification.channelId != null -> 1
-            notification.priority >= Notification.PRIORITY_HIGH -> 2
-            notification.priority <= Notification.PRIORITY_LOW -> 0
-            else -> 1
+        val urgency = when (importance) {
+            NotificationManager.IMPORTANCE_UNSPECIFIED -> 1
+            null -> when {
+                notification.channelId != null -> 1
+                notification.priority >= Notification.PRIORITY_HIGH -> 2
+                notification.priority <= Notification.PRIORITY_LOW -> 0
+                else -> 1
+            }
+            else -> when {
+                importance >= NotificationManager.IMPORTANCE_HIGH -> 2
+                importance >= NotificationManager.IMPORTANCE_DEFAULT -> 1
+                else -> 0 // LOW, MIN, NONE
+            }
         }
 
         val intent = Intent(ACTION_FORWARD_NOTIFICATION).apply {

@@ -88,7 +88,7 @@ EntropicUI rejects the stretched-phone aesthetic of conventional Android launche
 - [ ] **Multi-Desktop / Virtual Workspaces:** Optional 2–4 switchable workspace pages in the top bar (`Workspace 1 | 2 | Linux`) with keyboard shortcut switching (`Ctrl+Alt+Arrow`)
 - [ ] **Portrait / Foldable Adaptive Layout Option:** Optional orientation unlock setting (`Auto` / `Landscape Desktop` / `Portrait`) for handheld pocket use without sacrificing casting ergonomics
 - [ ] **Keyboard Navigation Inside App Drawer:** Arrow-key grid traversal and `Enter` to launch directly from the bottom-right Start Menu / Ubuntu Grid search bar
-- [ ] **Notification Counter Badges:** Optional NotificationListenerService integration for unread dot indicators on pinned tiles and dock icons (strictly opt-in, privacy-locked)
+- [ ] **Notification Counter Badges:** Unread-dot indicators on pinned tiles and dock icons built on the shipped `EntropicNotificationListenerService` (the 5-field forward-to-EntropicLinux spool bridge already ships, is off by default, and is enabled from Settings → Display, audio & Linux; strictly opt-in, privacy-locked)
 - [ ] **Direct Tile Icon Pack Support:** Optional Android Icon Pack loader alongside the built-in keyless Iconify vector browser
 
 ---

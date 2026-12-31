@@ -308,15 +308,21 @@ class HardwareBridge(
         }
     }
 
+    // Held so stop() can detach it: AppCatalog's listener list is global and outlives
+    // activity recreation (locale/layoutDirection config changes rebuild the whole
+    // bridge), and an un-removed capture of store+mainHandler would both leak and keep
+    // posting catalog bumps into a store with no listeners.
+    private val catalogLoadedListener: () -> Unit = {
+        mainHandler.post {
+            store.updateRuntime { it.copy(appCatalogVersion = it.appCatalogVersion + 1) }
+        }
+    }
+
     init {
         // AppCatalog self-initiated background reloads (cold-start prewarm and the
         // main-thread snapshot miss-path) land through here so open sheets re-render
         // with the fresh snapshot instead of staying on a stale/empty catalog.
-        AppCatalog.addOnCatalogLoadedListener {
-            mainHandler.post {
-                store.updateRuntime { it.copy(appCatalogVersion = it.appCatalogVersion + 1) }
-            }
-        }
+        AppCatalog.addOnCatalogLoadedListener(catalogLoadedListener)
     }
 
     fun start() {
@@ -402,6 +408,7 @@ class HardwareBridge(
         foregroundActive = false
         mainHandler.removeCallbacks(foregroundPulseRunnable)
         mainHandler.removeCallbacks(catalogRefreshRunnable)
+        AppCatalog.removeOnCatalogLoadedListener(catalogLoadedListener)
         EntropicAccessibilityService.onConnectionChanged = null
         runCatching { displayManager.unregisterDisplayListener(displayListener) }
         runCatching { inputManager.unregisterInputDeviceListener(inputListener) }
@@ -1199,6 +1206,27 @@ class HardwareBridge(
     fun installDropApk() {
         val uriStr = store.runtime.latestDropApkUri
         if (uriStr.isBlank()) return
+        // The "Install unknown apps" special access is off by default even though
+        // REQUEST_INSTALL_PACKAGES is declared — without it the system installer just
+        // dead-ends. Route the user to the grant screen instead of failing silently.
+        val canInstall = runCatching {
+            appCtx.packageManager.canRequestPackageInstalls()
+        }.getOrDefault(false)
+        if (!canInstall) {
+            Toast.makeText(
+                context,
+                "Allow EntropicUI to install unknown apps first, then tap Install again",
+                Toast.LENGTH_LONG
+            ).show()
+            runCatching {
+                context.startActivity(
+                    Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES)
+                        .setData(Uri.parse("package:${appCtx.packageName}"))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
+            return
+        }
         val intent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(Uri.parse(uriStr), "application/vnd.android.package-archive")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)

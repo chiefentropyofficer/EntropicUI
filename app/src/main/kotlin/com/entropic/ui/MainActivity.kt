@@ -179,6 +179,9 @@ class MainActivity : Activity() {
         super.onResume()
         applyImmersiveMode()
         hardware.onForegroundResume()
+        // The notification-bridge grant may have changed while another activity
+        // (Notification access settings) was on top; drop the drawer's cached bit.
+        settingsOverlay.refreshNotificationBridgeCache()
         updateClockText()
         scheduleNextClockTick()
         syncGeometryOverlays()
@@ -758,6 +761,23 @@ class MainActivity : Activity() {
         topBar.setBackgroundColor(DatumTokens.groundColor(theme))
         topBar.gravity = Gravity.CENTER_VERTICAL
 
+        // Two-rail layout: the contextual LEFT rail (cast state, session, systems) is the
+        // flexible one (layout_weight=1, clips its own overflow), while the status RIGHT
+        // rail (drop chip, search, tray icons) is WRAP_CONTENT and can never be pushed
+        // off-screen by left-side growth. Previously a single LinearLayout meant that the
+        // cast pill widening to "Cast · <target>" + the conditional Stop segment during a
+        // probe laid the trailing tray icons (wifi, battery, clock, power) past the right
+        // screen edge — visibly "stripping" the status area until the phase returned to
+        // idle. Cast-state growth is now self-contained within the left rail.
+        val leftRail = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val rightRail = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
         // 1. Cast segment (typography carries state; zero decorative LED dots or icons)
         val castIsCasting = rt.castPhase.equals(EntropicCastBridge.PHASE_CASTING, ignoreCase = true)
         val castIsProbing = rt.castPhase.equals(EntropicCastBridge.PHASE_PROBING, ignoreCase = true)
@@ -786,7 +806,7 @@ class MainActivity : Activity() {
             castIsBlocked -> stopColor
             else -> null
         }
-        topBar.addView(makeRailTextSegment(
+        leftRail.addView(makeRailTextSegment(
             label = castLabel,
             textColor = castTextCol,
             activeUnderlineColor = castUnderline,
@@ -802,18 +822,21 @@ class MainActivity : Activity() {
             )
         })
 
-        // 2. Conditional 1-tap Stop segment directly beside Cast when an EntropicCast session is active/paused
-        if (rt.entropicCastInstalled && (castIsCasting || castIsProbing || castIsPaused)) {
-            topBar.addView(makeHairlineV())
-            topBar.addView(makeRailTextSegment("Stop", stopColor, bold = true) {
+        // 2. Conditional 1-tap Stop segment beside Cast while a stream is actually live or
+        //    paused. PROBING deliberately shows no Stop: the probe is a bounded 3.5s scan
+        //    (closing the dropdown ends it), and the extra segment only widened the rail
+        //    mid-probe — exactly the "not self-contained" growth being contained here.
+        if (rt.entropicCastInstalled && (castIsCasting || castIsPaused)) {
+            leftRail.addView(makeHairlineV())
+            leftRail.addView(makeRailTextSegment("Stop", stopColor, bold = true) {
                 hardware.stopActiveCast()
             })
         }
 
-        topBar.addView(makeHairlineV())
+        leftRail.addView(makeHairlineV())
 
         // 3. Session trigger (plain text, path of least resistance)
-        topBar.addView(makeRailTextSegment("Session", fgColor) { anchor ->
+        leftRail.addView(makeRailTextSegment("Session", fgColor) { anchor ->
             DesktopPopovers.showSessionPopover(
                 context = this@MainActivity, anchorRoot = rootFrame, anchorView = anchor,
                 store = store, hardware = hardware,
@@ -824,7 +847,7 @@ class MainActivity : Activity() {
 
         // 4. Coexistence Hook: EntropicLinux Systems segment (only when EntropicLinux is installed)
         if (rt.entropicLinuxInstalled) {
-            topBar.addView(makeHairlineV())
+            leftRail.addView(makeHairlineV())
             val hasRunning = rt.runningDistroCount > 0
             val systemsLabel = when {
                 hasRunning -> "Systems (${rt.runningDistroCount} live)"
@@ -852,17 +875,15 @@ class MainActivity : Activity() {
                     )
                 )
             }
-            topBar.addView(systemsSeg)
+            leftRail.addView(systemsSeg)
         }
 
         if (rt.touchEditMode) {
-            topBar.addView(makeHairlineV())
-            topBar.addView(makeRailTextSegment("Touch edit on", accentColor, accentColor) {
+            leftRail.addView(makeHairlineV())
+            leftRail.addView(makeRailTextSegment("Touch edit on", accentColor, accentColor) {
                 store.updateRuntime { it.copy(touchEditMode = false) }
             })
         }
-
-        topBar.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
 
         if (rt.latestDropApkName.isNotBlank()) {
             val dropSeg = LinearLayout(this).apply {
@@ -883,13 +904,13 @@ class MainActivity : Activity() {
                     override fun onDraw(canvas: Canvas) { d.bounds = Rect(0, 0, width, height); d.draw(canvas) }
                 }.apply { setOnClickListener { hardware.dismissCurrentDrop() } }, LinearLayout.LayoutParams(dp(14), dp(14)))
             }
-            topBar.addView(dropSeg, LinearLayout.LayoutParams(
+            rightRail.addView(dropSeg, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { marginEnd = gap })
         }
 
         if (layoutState.searchEnabled) {
-            topBar.addView(makeHairlineV())
+            rightRail.addView(makeHairlineV())
             val searchSeg = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -930,7 +951,7 @@ class MainActivity : Activity() {
                     searchOverlay.focusAndOpen()
                 }
             }
-            topBar.addView(searchSeg, LinearLayout.LayoutParams(
+            rightRail.addView(searchSeg, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT
             ))
         }
@@ -939,15 +960,20 @@ class MainActivity : Activity() {
             val activeItems = layoutState.trayItems.filter { it.enabled }
             activeItems.forEachIndexed { idx, cfg ->
                 if (idx == 0 || cfg.id == TrayItemId.CLOCK || cfg.id == TrayItemId.SETTINGS || cfg.id == TrayItemId.POWER) {
-                    topBar.addView(makeHairlineV())
+                    rightRail.addView(makeHairlineV())
                 }
                 val itemView = buildTrayItemView(cfg.id, theme, layoutState, rt, fgColor, accentColor)
                 trayIconViews.add(itemView)
-                topBar.addView(itemView, LinearLayout.LayoutParams(
+                rightRail.addView(itemView, LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT
                 ))
             }
         }
+
+        topBar.addView(leftRail, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+        topBar.addView(rightRail, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ))
     }
 
     private fun buildTrayItemView(
@@ -1540,8 +1566,8 @@ class MainActivity : Activity() {
     // ========================================================================
 
     private fun syncGeometryOverlays() {
-        val topRect = viewRectInRootInt(topBar) ?: Rect()
-        val dockRect = activeDockView?.let { viewRectInRootInt(it) }
+        val topRect = viewRectInBandInt(topBar) ?: Rect()
+        val dockRect = activeDockView?.let { viewRectInBandInt(it) }
         searchOverlay.syncWithState(topRect, dockRect)
         updateTargetHighlight()
     }
@@ -1553,34 +1579,42 @@ class MainActivity : Activity() {
             return
         }
         val rects = when (target) {
-            HighlightTarget.CLOCK -> listOfNotNull(clockAnchorView?.let { viewRectInRoot(it) })
-            HighlightTarget.TRAY_ICONS -> trayIconViews.mapNotNull { viewRectInRoot(it) }
-            HighlightTarget.SETTINGS_GEAR -> listOfNotNull(settingsGearView?.let { viewRectInRoot(it) })
-            HighlightTarget.HERO_TILES -> heroTileViews.mapNotNull { viewRectInRoot(it) }
-            HighlightTarget.QUADRANT_TILES -> subTileViews.mapNotNull { viewRectInRoot(it) }
-            HighlightTarget.DOCK -> listOfNotNull(activeDockView?.let { viewRectInRoot(it) })
+            HighlightTarget.CLOCK -> listOfNotNull(clockAnchorView?.let { viewRectInBand(it) })
+            HighlightTarget.TRAY_ICONS -> trayIconViews.mapNotNull { viewRectInBand(it) }
+            HighlightTarget.SETTINGS_GEAR -> listOfNotNull(settingsGearView?.let { viewRectInBand(it) })
+            HighlightTarget.HERO_TILES -> heroTileViews.mapNotNull { viewRectInBand(it) }
+            HighlightTarget.QUADRANT_TILES -> subTileViews.mapNotNull { viewRectInBand(it) }
+            HighlightTarget.DOCK -> listOfNotNull(activeDockView?.let { viewRectInBand(it) })
             HighlightTarget.SEARCH_CAPSULE -> listOfNotNull(searchOverlay.getCapsuleScreenRect())
-            HighlightTarget.WORKSPACE_FRAME -> listOfNotNull(viewRectInRoot(workspaceContainer))
+            HighlightTarget.WORKSPACE_FRAME -> listOfNotNull(viewRectInBand(workspaceContainer))
             HighlightTarget.NONE -> emptyList()
         }
         targetHighlightOverlay.updateHighlight(rects, store.runtime.highlightBadgeText, store.theme)
     }
 
-    private fun viewRectInRoot(view: View): RectF? {
+    /**
+     * Band-2-local rect of [view]. TargetHighlightOverlay, the search overlay, the app
+     * drawer, and the settings drawer all live inside band2Stage, so geometry shared
+     * with them must be expressed in band2Stage's coordinate space. (The highlight
+     * overlay was originally a rootFrame child where window-root coords were right;
+     * moving it under band2Stage without this subtraction made every slider target
+     * highlight render offset downward by the top-rail height + top inset.)
+     */
+    private fun viewRectInBand(view: View): RectF? {
         if (!view.isAttachedToWindow || view.visibility != View.VISIBLE || view.width <= 0 || view.height <= 0) {
             return null
         }
-        val rootLoc = IntArray(2)
+        val bandLoc = IntArray(2)
         val viewLoc = IntArray(2)
-        rootFrame.getLocationInWindow(rootLoc)
+        band2Stage.getLocationInWindow(bandLoc)
         view.getLocationInWindow(viewLoc)
-        val left = (viewLoc[0] - rootLoc[0]).toFloat()
-        val top = (viewLoc[1] - rootLoc[1]).toFloat()
+        val left = (viewLoc[0] - bandLoc[0]).toFloat()
+        val top = (viewLoc[1] - bandLoc[1]).toFloat()
         return RectF(left, top, left + view.width, top + view.height)
     }
 
-    private fun viewRectInRootInt(view: View): Rect? {
-        val rf = viewRectInRoot(view) ?: return null
+    private fun viewRectInBandInt(view: View): Rect? {
+        val rf = viewRectInBand(view) ?: return null
         return Rect(rf.left.toInt(), rf.top.toInt(), rf.right.toInt(), rf.bottom.toInt())
     }
 

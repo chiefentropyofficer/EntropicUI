@@ -172,17 +172,27 @@ object AssetRepository {
         ioPool.execute {
             val file = File(iconsDir(appCtx), iconFileName(iconKey))
             var svgXml: String? = if (file.exists()) runCatching { file.readText() }.getOrNull() else null
+            var parsed: ParsedSvg? = null
+            if (!svgXml.isNullOrBlank()) {
+                parsed = MiniSvgParser.parse(svgXml)
+                if (parsed == null) {
+                    // Self-heal: a truncated/corrupt cache entry (e.g. the process died
+                    // mid-write) must not poison this icon forever — evict and refetch.
+                    runCatching { file.delete() }
+                    svgXml = null
+                }
+            }
             if (svgXml.isNullOrBlank()) {
                 val parts = iconKey.split(":")
                 if (parts.size == 2) {
                     val url = "https://api.iconify.design/${parts[0]}/${parts[1]}.svg"
                     svgXml = httpGetString(url)
                     if (!svgXml.isNullOrBlank() && svgXml.contains("<svg")) {
-                        runCatching { file.writeText(svgXml) }
+                        writeTextAtomically(file, svgXml)
+                        parsed = MiniSvgParser.parse(svgXml)
                     }
                 }
             }
-            val parsed = svgXml?.let { MiniSvgParser.parse(it) }
             if (parsed != null) svgMemCache.put(iconKey, parsed)
             mainHandler.post { onLoaded(parsed) }
         }
@@ -192,7 +202,22 @@ object AssetRepository {
         svgMemCache.put(iconKey, parsed)
         val appCtx = context.applicationContext
         ioPool.execute {
-            runCatching { File(iconsDir(appCtx), iconFileName(iconKey)).writeText(svgXml) }
+            runCatching { writeTextAtomically(File(iconsDir(appCtx), iconFileName(iconKey)), svgXml) }
+        }
+    }
+
+    /**
+     * tmp-file + rename write (same contract as EntropicStore.atomicWrite) so a process
+     * kill mid-save can never leave a truncated cache file behind.
+     */
+    private fun writeTextAtomically(target: File, content: String) {
+        runCatching {
+            val tmp = File(target.parentFile, "${target.name}.tmp")
+            tmp.writeText(content)
+            if (!tmp.renameTo(target)) {
+                target.writeText(content)
+                tmp.delete()
+            }
         }
     }
 
@@ -354,9 +379,11 @@ object AssetRepository {
                         }
                     }
                 }
-                if (chunk.isNotEmpty()) {
-                    mainHandler.post { onBatchChunk(chunk) }
-                }
+                // Always deliver a chunk (empty on network/parse failure): callers hold
+                // per-key in-flight tokens that are only released inside the callback,
+                // so swallowing the failure would permanently disable future lookups
+                // for those keys.
+                mainHandler.post { onBatchChunk(chunk) }
             }
         }
     }
@@ -416,8 +443,17 @@ object AssetRepository {
         ioPool.execute {
             val saved = runCatching {
                 val bmp = httpGetBitmap(item.fullUrl, maxWidthPx = 1920) ?: return@runCatching null
-                FileOutputStream(destFile).use { fos ->
+                // Compress into a tmp file + rename so an interrupted download can never
+                // leave a truncated JPEG that the exists() fast path then reports as done.
+                val tmp = File(destFile.parentFile, "${destFile.name}.tmp")
+                FileOutputStream(tmp).use { fos ->
                     bmp.compress(Bitmap.CompressFormat.JPEG, 90, fos)
+                }
+                if (!tmp.renameTo(destFile)) {
+                    runCatching {
+                        FileOutputStream(destFile).use { fos -> bmp.compress(Bitmap.CompressFormat.JPEG, 90, fos) }
+                    }
+                    tmp.delete()
                 }
                 bitmapMemCache.put(fileName, bmp)
                 fileName

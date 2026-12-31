@@ -111,9 +111,9 @@ class SearchCapsuleOverlay(
     private var currentQuery = ""
     private var currentResults: List<SearchResultItem> = emptyList()
     private var selectedIndex = 0
-    private var lastExpandUpward = true
 
     private var lastBuildSignature = ""
+    private var lastCatalogVersion = -1
 
     private val dismissScrim = View(context).apply {
         visibility = GONE
@@ -173,6 +173,13 @@ class SearchCapsuleOverlay(
         val theme = store.theme
         val rt = store.runtime
 
+        // AppCatalog lands asynchronously (cold-start prewarm + background reloads) and
+        // bumps appCatalogVersion when it does. The drawer honors that contract via its
+        // popup signature; the search overlay re-runs the live query instead of keeping
+        // the stale cold-start empty-list rendering until the next keystroke.
+        val catalogLanded = rt.appCatalogVersion != lastCatalogVersion
+        lastCatalogVersion = rt.appCatalogVersion
+
         if (!layoutState.searchEnabled) {
             visibility = GONE
             collapseAndClear()
@@ -209,7 +216,11 @@ class SearchCapsuleOverlay(
 
         positionCapsule()
         if (isResultsVisible) {
-            positionAndRenderResults()
+            if (catalogLanded) {
+                runQuery(currentQuery)
+            } else {
+                positionAndRenderResults()
+            }
         }
     }
 
@@ -280,21 +291,34 @@ class SearchCapsuleOverlay(
         return false
     }
 
+    /**
+     * Capsule rect in band2Stage-local coordinates — the same space every other
+     * highlight target supplies (see MainActivity.viewRectInBand) and the space the
+     * TargetHighlightOverlay canvas draws in, since it is another band2Stage child.
+     */
     fun getCapsuleScreenRect(): RectF? {
         if (!store.layout.searchEnabled || visibility != VISIBLE || capsuleContainer.width <= 0) return null
-        val lp = capsuleContainer.layoutParams as? LayoutParams ?: return null
+        val band = parent as? View ?: return null
+        val bandLoc = IntArray(2)
+        val capLoc = IntArray(2)
+        band.getLocationInWindow(bandLoc)
+        capsuleContainer.getLocationInWindow(capLoc)
+        val left = (capLoc[0] - bandLoc[0]).toFloat()
+        val top = (capLoc[1] - bandLoc[1]).toFloat()
         return RectF(
-            lp.leftMargin.toFloat(),
-            lp.topMargin.toFloat(),
-            (lp.leftMargin + capsuleContainer.width).toFloat(),
-            (lp.topMargin + capsuleContainer.height).toFloat()
+            left,
+            top,
+            left + capsuleContainer.width.toFloat(),
+            top + capsuleContainer.height.toFloat()
         )
     }
 
     private fun computeTargetCapsuleWidthPx(): Int {
         val cfg = store.layout.search
         val showPill = cfg.mode == SearchCapsuleMode.PILL || isIconModeExpanded
-        return if (showPill) context.dp(cfg.widthDp) else context.dp(cfg.iconDp + 22)
+        // Icon-only mode keeps at least a 48dp-wide hit target now that the container is
+        // sized to the icon instead of an invisible 1/3-viewport strip.
+        return if (showPill) context.dp(cfg.widthDp) else maxOf(context.dp(cfg.iconDp + 22), context.dp(48))
     }
 
     private fun computeTargetCapsuleHeightPx(): Int {
@@ -477,10 +501,12 @@ class SearchCapsuleOverlay(
 
     private fun positionCapsule() {
         if (width <= 0 || height <= 0) return
-        val layoutState = store.layout
-        val isTv = layoutState.activeProfile == ScaleProfileMode.TV
+        val isTv = store.layout.activeProfile == ScaleProfileMode.TV
         val anchors = DatumAnchors.compute(context, width, height, isTv)
-        val capW = anchors.oneThirdWidthPx.coerceAtMost(width)
+        // Pill width follows SearchCapsuleConfig.widthDp (user-tunable, JSON-persisted,
+        // 130–560dp; icon mode uses the icon square) instead of a hardcoded 1/3 viewport —
+        // matching computeTargetCapsuleWidthPx() and the expand-left heuristic.
+        val capW = computeTargetCapsuleWidthPx().coerceAtMost(width)
         val capH = computeTargetCapsuleHeightPx().coerceAtLeast(context.dp(44))
 
         val left = if (anchors.isCompactWidth) 0 else (width - capW - context.dp(120)).coerceIn(0, max(0, width - capW))
@@ -520,12 +546,17 @@ class SearchCapsuleOverlay(
         val q = rawQuery.trim().lowercase(Locale.getDefault())
         val items = ArrayList<SearchResultItem>()
 
+        // Mirrors the Settings drawer's 7 collapsible sections (ids, real titles,
+        // keywords) so search can deep-link into every section, including the
+        // previously-unfindable "Workspace chrome" and "Display, audio & Linux".
         val settingsIndex = listOf(
-            Triple("grid", "Grid & Tiles", "grid 4x8 rows cols padding radius subgrid"),
-            Triple("search", "Search", "search pill icon width expand left position"),
-            Triple("tray", "Status Tray", "status tray clock wifi bluetooth power gear reorder"),
-            Triple("dock", "Dock", "dock bottom left right hover zoom opacity"),
-            Triple("theme", "Theme & System", "theme studio palette randomizer wallpaper audio json drop folder")
+            Triple("visibility", "Workspace chrome", "show hide status tray dock strip search app drawer start menu ubuntu grid visibility"),
+            Triple("grid", "Grid & tiles", "grid rows cols padding radius subgrid hero quadrant spacing corner scale preset"),
+            Triple("search", "Search", "search pill icon width expand left position capsule"),
+            Triple("tray", "Status Tray", "status tray clock wifi bluetooth power gear reorder battery volume 24h date"),
+            Triple("dock", "Dock", "dock bottom left right pinned apps icon size opacity hover labels"),
+            Triple("theme", "Theme", "theme studio palette presets wallpaper accent colors json"),
+            Triple("system", "Display, audio & Linux", "display audio linux safe margin profile distro notification bridge glass wallpaper json drop folder")
         )
 
         val systemActions = buildList {
@@ -645,7 +676,6 @@ class SearchCapsuleOverlay(
         val rowHeightPx = context.dp(46)
         val maxH = (height - resTop).coerceAtLeast(context.dp(80))
         val desiredH = (max(1, currentResults.size) * rowHeightPx + context.dp(20)).coerceIn(context.dp(74), min(context.dp(380), maxH))
-        lastExpandUpward = false
 
         resultsCard.visibility = VISIBLE
         resultsCard.setPadding(context.dp(8), context.dp(8), context.dp(8), context.dp(8))
@@ -669,10 +699,10 @@ class SearchCapsuleOverlay(
         lp.topMargin = resTop
         resultsCard.layoutParams = lp
 
-        renderResultRows(false)
+        renderResultRows()
     }
 
-    private fun renderResultRows(expandUpward: Boolean) {
+    private fun renderResultRows() {
         val theme = store.theme
         val accent = safeColor(theme.accent)
         resultsList.removeAllViews()
@@ -692,9 +722,9 @@ class SearchCapsuleOverlay(
         val signalCol = DatumTokens.signalColor(theme)
         val signalWash = DatumTokens.signalWashColor(theme)
         val hoverFill = DatumTokens.hoverPlateColor(theme)
+        val inkCol = DatumTokens.inkColor(theme)
 
-        val orderedIndices = if (expandUpward) (currentResults.lastIndex downTo 0).toList() else (0..currentResults.lastIndex).toList()
-        orderedIndices.forEach { rankIdx ->
+        (0..currentResults.lastIndex).forEach { rankIdx ->
             val item = currentResults[rankIdx]
             val selected = rankIdx == selectedIndex
 
@@ -741,8 +771,18 @@ class SearchCapsuleOverlay(
 
             val iconSize = context.dp(24)
             if (item.appIcon != null) {
+                // Monochrome vector mask — same standardized icon treatment as the app
+                // drawer, dock, and workspace tiles (never the raw full-color icon).
                 row.addView(ImageView(context).apply {
-                    setImageDrawable(item.appIcon)
+                    setImageDrawable(
+                        VectorMaskHelper.createMaskedDrawable(
+                            context = context,
+                            cacheKey = item.id,
+                            drawable = item.appIcon,
+                            sizePx = iconSize,
+                            tintColor = inkCol
+                        )
+                    )
                     scaleType = ImageView.ScaleType.FIT_CENTER
                     layoutParams = LinearLayout.LayoutParams(iconSize, iconSize).apply { marginEnd = context.dp(10) }
                 })
@@ -800,16 +840,13 @@ class SearchCapsuleOverlay(
             ))
         }
 
-        resultsScroll.post {
-            if (expandUpward) resultsScroll.fullScroll(View.FOCUS_DOWN) else resultsScroll.scrollTo(0, 0)
-        }
+        resultsScroll.post { resultsScroll.scrollTo(0, 0) }
     }
 
     private fun stepSelection(up: Boolean) {
         if (currentResults.isEmpty()) return
-        val delta = if (lastExpandUpward) (if (up) 1 else -1) else (if (up) -1 else 1)
-        selectedIndex = (selectedIndex + delta).coerceIn(0, currentResults.lastIndex)
-        renderResultRows(lastExpandUpward)
+        selectedIndex = (selectedIndex + if (up) -1 else 1).coerceIn(0, currentResults.lastIndex)
+        renderResultRows()
     }
 
     private fun executeSelectedResult() {

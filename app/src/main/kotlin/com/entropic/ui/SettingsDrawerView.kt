@@ -39,10 +39,26 @@ class SettingsDrawerOverlay(
     var isDrawerOpen: Boolean = false
         private set
 
-    private var isMaximized: Boolean = false
     private var isSliderDragging = false
     private var pendingRebuildAfterDrag = false
     private var lastStructuralSignature = ""
+
+    // isNotificationAccessEnabled() is a synchronous Settings.Secure provider read
+    // (binder IPC). Computing it on every store-driven syncWithState made an open
+    // drawer perform several main-thread IPC round-trips per second (telemetry pulse
+    // + cast ticks), so the bit is cached and only refreshed on drawer open / resume.
+    private var cachedNotificationAccessEnabled: Boolean? = null
+
+    private fun notificationBridgeEnabled(): Boolean {
+        cachedNotificationAccessEnabled?.let { return it }
+        val enabled = EntropicNotificationListenerService.isNotificationAccessEnabled(context)
+        cachedNotificationAccessEnabled = enabled
+        return enabled
+    }
+
+    fun refreshNotificationBridgeCache() {
+        cachedNotificationAccessEnabled = null
+    }
 
     private val expandedSections = linkedSetOf<String>()
     private val fineTuneSections = hashSetOf<String>()
@@ -122,6 +138,7 @@ class SettingsDrawerOverlay(
         }
         isDrawerOpen = true
         visibility = VISIBLE
+        refreshNotificationBridgeCache()
         lastStructuralSignature = ""
         rebuildDrawer(preserveScroll = focusSection == null)
 
@@ -182,7 +199,7 @@ class SettingsDrawerOverlay(
             append(rt.isProjecting).append('|').append(rt.accessibilityActive).append('|')
             append(rt.entropicLinuxInstalled).append('|').append(rt.entropicDistroSignature).append('|')
             append(store.canUndo()).append('|')
-            append(EntropicNotificationListenerService.isNotificationAccessEnabled(context)).append('|')
+            append(notificationBridgeEnabled()).append('|')
             append(expandedSections.joinToString(",")).append('|')
             append(fineTuneSections.joinToString(","))
         }
@@ -301,22 +318,8 @@ class SettingsDrawerOverlay(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { marginEnd = context.dp(6) })
 
-        titleRow.addView(
-            DatumDrawables.windowControlsBar(
-                context = context,
-                theme = theme,
-                maximized = isMaximized,
-                onMinimize = { close() },
-                onToggleMaximize = {
-                    isMaximized = !isMaximized
-                    rebuildDrawer(preserveScroll = true)
-                },
-                onClose = {
-                    isMaximized = false
-                    close()
-                }
-            )
-        )
+        // No window-control chrome ([ _ ] [ □ ] [ × ]): the drawer closes via the
+        // backdrop scrim, the Escape/back guard, or the undo button stays for edits.
         pinnedHeader.addView(titleRow)
     }
 
@@ -704,12 +707,9 @@ class SettingsDrawerOverlay(
                     radiusDp = DatumTokens.RADIUS_WELL_DP
                 )
                 setOnClickListener {
-                    if (id == "tray") {
-                        store.resetTrayItems()
-                        store.resetSectionScales("tray")
-                    } else {
-                        store.resetSectionScales(id)
-                    }
+                    // resetSectionScales("tray") folds the item-order/enabled reset in, so
+                    // every section Reset lands as exactly one undo-able change.
+                    store.resetSectionScales(id)
                     lastStructuralSignature = ""
                     rebuildDrawer(preserveScroll = true)
                 }
@@ -913,7 +913,7 @@ class SettingsDrawerOverlay(
 
     private fun renderSearchSection(body: LinearLayout, theme: ThemeState, layoutState: LayoutState) {
         body.addView(TextView(context).apply {
-            text = "Search opens welded beneath Band 1 (Top Spine) at 1/3 viewport width. Press / or Space from the workspace to jump straight in."
+            text = "Search opens welded beneath Band 1 (Top Spine). Press / or Space from the workspace to jump straight in. The pill width is tunable below; Reset Size on the capsule's context menu restores the 224dp default."
             textSize = 11.5f
             setTextColor(DatumTokens.inkSecondaryColor(theme))
             setPadding(0, context.dp(4), 0, context.dp(8))
@@ -921,6 +921,12 @@ class SettingsDrawerOverlay(
         body.addView(EntropicSwitch(context, theme, "Show Search in top rail", layoutState.searchEnabled) { checked ->
             store.updateLayout { it.copy(searchEnabled = checked) }
         })
+        // Pill width now actually drives positionCapsule() (previously persisted but
+        // never applied). Bounds mirror SearchCapsuleConfig.fromJson's coerceIn(130, 560).
+        body.addView(makeScaleSlider(
+            label = "Pill Width", min = 130, max = 560, current = layoutState.search.widthDp, unit = "dp",
+            target = HighlightTarget.SEARCH_CAPSULE, theme = theme
+        ) { v -> store.updateLayout(recordUndo = false) { st -> st.copy(search = st.search.copy(widthDp = v)) } })
 
         // Direct entry point for the capsule icon picker (previously only reachable from
         // the capsule's own right-click context menu).
@@ -1301,7 +1307,7 @@ class SettingsDrawerOverlay(
         // Notification Bridge status: the listener forwards posted notifications to the
         // EntropicLinux spool. Only meaningful when EntropicLinux is installed.
         if (rt.entropicLinuxInstalled) {
-            val bridgeEnabled = EntropicNotificationListenerService.isNotificationAccessEnabled(context)
+            val bridgeEnabled = notificationBridgeEnabled()
             val bridgeRow = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -1338,7 +1344,7 @@ class SettingsDrawerOverlay(
 
         addFineTuneBlock("system", theme, body) { sub ->
             sub.addView(makeScaleSlider(
-                label = "Wallpaper Dim", min = 0, max = 230, current = theme.canvasDimAlpha, unit = "",
+                label = "Wallpaper Dim", min = 0, max = 235, current = theme.canvasDimAlpha, unit = "",
                 target = HighlightTarget.WORKSPACE_FRAME, theme = theme
             ) { v -> store.updateTheme(recordUndo = false) { it.copy(canvasDimAlpha = v) } })
             sub.addView(makeScaleSlider(

@@ -83,6 +83,14 @@ object AppCatalog {
         onLoadedCallbacks.add(listener)
     }
 
+    /** Pairs with addOnCatalogLoadedListener so owners (e.g. HardwareBridge.stop()) can detach. */
+    fun removeOnCatalogLoadedListener(listener: () -> Unit) {
+        onLoadedCallbacks.remove(listener)
+    }
+
+    /** True once a snapshot has landed (cold-start prewarm or first background reload). */
+    fun hasSnapshot(): Boolean = snapshot != null
+
     private fun notifyCatalogLoaded() {
         onLoadedCallbacks.forEach { it() }
     }
@@ -774,7 +782,6 @@ object DesktopPopovers {
         val rt = store.runtime
         val mode = store.layout.audioMode
         val badge = hardware.currentAudioBadge()
-        val canRoute = mode == AudioRoutingMode.USER_ROUTES && rt.userAudioGranted
 
         val box = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
 
@@ -793,7 +800,7 @@ object DesktopPopovers {
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             setTextColor(safeColor(theme.textPrimary))
         })
-        titleStack.addView(TextView(context).apply {
+        val badgeSubtitle = TextView(context).apply {
             text = if (mode == AudioRoutingMode.USER_ROUTES) {
                 "User Routes Audio"
             } else {
@@ -804,7 +811,8 @@ object DesktopPopovers {
                 if (badge == AudioBadgeState.GREEN_ACTIVE) DatumTokens.PROVEN
                 else DatumTokens.STOP
             )
-        })
+        }
+        titleStack.addView(badgeSubtitle)
         header.addView(titleStack)
         header.addView(makeChipBtn(context, theme, if (rt.isMuted) "Unmute" else "Mute", accent = rt.isMuted) {
             hardware.toggleMute()
@@ -834,20 +842,23 @@ object DesktopPopovers {
         box.addView(slider)
 
         // Output Sinks: TV | BT | PC
-        box.addView(TextView(context).apply {
-            text = if (canRoute) "Output route" else "OUTPUT ROUTE (LOCKED)"
+        val routeLabel = TextView(context).apply {
             textSize = 10.5f
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             setTextColor(safeColor(theme.textMuted))
             setPadding(0, context.dp(10), 0, context.dp(6))
-        })
+        }
 
         val sinkRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
         val sinks = listOf(AudioSink.TV to "TV", AudioSink.BT to "BT", AudioSink.PC to "PC")
+        val sinkButtons = ArrayList<Pair<TextView, AudioSink>>()
         sinks.forEachIndexed { idx, (sink, label) ->
-            val selected = rt.activeAudioSink == sink
-            val btn = makeChipBtn(context, theme, label, accent = selected) {
-                if (canRoute) {
+            val btn = makeChipBtn(context, theme, label, accent = rt.activeAudioSink == sink) {
+                // Grant state is read live: the async refreshPrivilegesAsync() result can
+                // land after the popover was built, and must never stay frozen in "locked".
+                val canRouteNow = store.layout.audioMode == AudioRoutingMode.USER_ROUTES &&
+                    store.runtime.userAudioGranted
+                if (canRouteNow) {
                     hardware.selectAudioSink(sink)
                     dismiss()
                 } else {
@@ -856,13 +867,14 @@ object DesktopPopovers {
                 }
             }.apply {
                 gravity = Gravity.CENTER
-                alpha = if (canRoute || selected) 1f else 0.55f
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                     if (idx > 0) marginStart = context.dp(8)
                 }
             }
+            sinkButtons.add(btn to sink)
             sinkRow.addView(btn)
         }
+        box.addView(routeLabel)
         box.addView(sinkRow)
 
         // Utility Footer
@@ -879,7 +891,7 @@ object DesktopPopovers {
             gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
-        footer.addView(makeChipBtn(context, theme, "Audio Setup", accent = !canRoute) {
+        footer.addView(makeChipBtn(context, theme, "Audio Setup", accent = false) {
             dismiss()
             onOpenAudioWizard()
         }.apply {
@@ -890,7 +902,33 @@ object DesktopPopovers {
         })
         box.addView(footer)
 
-        showAnchored(context, anchorRoot, anchorView, theme, widthDp = 300, content = box)
+        // Grant-dependent visuals update live while the popover is open: the async
+        // privilege probe lands after the UI is built, so a just-granted route must
+        // clear "(LOCKED)" without requiring the user to reopen the popover.
+        fun renderRouteState() {
+            val liveRt = store.runtime
+            val canRouteNow = store.layout.audioMode == AudioRoutingMode.USER_ROUTES &&
+                liveRt.userAudioGranted
+            badgeSubtitle.text = if (store.layout.audioMode == AudioRoutingMode.USER_ROUTES) {
+                "User Routes Audio"
+            } else {
+                "Wireless Projection Routes Audio"
+            }
+            badgeSubtitle.setTextColor(
+                if (hardware.currentAudioBadge() == AudioBadgeState.GREEN_ACTIVE) DatumTokens.PROVEN
+                else DatumTokens.STOP
+            )
+            routeLabel.text = if (canRouteNow) "Output route" else "OUTPUT ROUTE (LOCKED)"
+            sinkButtons.forEach { (btn, sink) ->
+                btn.alpha = if (canRouteNow || liveRt.activeAudioSink == sink) 1f else 0.55f
+            }
+        }
+        renderRouteState()
+
+        val routeStateListener: () -> Unit = { renderRouteState() }
+        store.addListener(routeStateListener)
+        val popup = showAnchored(context, anchorRoot, anchorView, theme, widthDp = 300, content = box)
+        popup.setOnDismissListener { store.removeListener(routeStateListener) }
     }
 
     fun showEntropicLinuxPopover(
@@ -1828,7 +1866,20 @@ object DesktopDialogs {
                     }
                 }
                 val iv = ImageView(context).apply {
-                    setImageDrawable(app.icon)
+                    if (app.icon != null) {
+                        // Standardized monochrome vector icon (matches drawer grid, dock,
+                        // and workspace tiles) instead of the raw full-color launcher icon.
+                        setImageDrawable(
+                            VectorMaskHelper.createMaskedDrawable(
+                                context = context,
+                                cacheKey = app.launchKey,
+                                drawable = app.icon,
+                                sizePx = context.dp(32),
+                                tintColor = safeColor(theme.textPrimary)
+                            )
+                        )
+                    }
+                    scaleType = ImageView.ScaleType.FIT_CENTER
                     layoutParams = LinearLayout.LayoutParams(context.dp(32), context.dp(32)).apply {
                         marginEnd = context.dp(12)
                     }
@@ -1955,7 +2006,19 @@ object DesktopDialogs {
                     setPadding(context.dp(4), context.dp(2), context.dp(4), context.dp(2))
                 }
                 val iv = ImageView(context).apply {
-                    setImageDrawable(app.icon)
+                    if (app.icon != null) {
+                        // Standardized monochrome vector icon, same as every other surface.
+                        setImageDrawable(
+                            VectorMaskHelper.createMaskedDrawable(
+                                context = context,
+                                cacheKey = app.launchKey,
+                                drawable = app.icon,
+                                sizePx = context.dp(28),
+                                tintColor = safeColor(theme.textPrimary)
+                            )
+                        )
+                    }
+                    scaleType = ImageView.ScaleType.FIT_CENTER
                     layoutParams = LinearLayout.LayoutParams(context.dp(28), context.dp(28)).apply {
                         marginEnd = context.dp(8)
                     }

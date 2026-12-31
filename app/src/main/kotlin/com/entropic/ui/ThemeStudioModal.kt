@@ -153,6 +153,9 @@ class SkeletonHomePreviewView(
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val rect = RectF()
+    // Reused per-draw clip path: onDraw runs on every slider tick during drags, so
+    // allocating a fresh Path each frame is pure GC churn.
+    private val clipPath = android.graphics.Path()
 
     init {
         syncWallpaper()
@@ -204,9 +207,8 @@ class SkeletonHomePreviewView(
         val bmp = wallpaperBmp
         if (bmp != null && !bmp.isRecycled) {
             val save = canvas.save()
-            val clipPath = android.graphics.Path().apply {
-                addRoundRect(rect, outerR, outerR, android.graphics.Path.Direction.CW)
-            }
+            clipPath.rewind()
+            clipPath.addRoundRect(rect, outerR, outerR, android.graphics.Path.Direction.CW)
             canvas.clipPath(clipPath)
             val srcRect = Rect(0, 0, bmp.width, bmp.height)
             canvas.drawBitmap(bmp, srcRect, rect, null)
@@ -804,7 +806,7 @@ object ThemeStudioModal {
                 }
             ))
             tabContent.addView(EntropicSlider(
-                context, chromeTheme, "Wallpaper dim", 0, 230, draft.canvasDimAlpha,
+                context, chromeTheme, "Wallpaper dim", 0, 235, draft.canvasDimAlpha.coerceIn(0, 235),
                 onValueChanged = { v -> draft = draft.copy(canvasDimAlpha = v); refreshPreview() }
             ))
             tabContent.addView(TextView(context).apply {
@@ -814,9 +816,15 @@ object ThemeStudioModal {
                 setTextColor(DatumTokens.inkMutedColor(chromeTheme))
                 setPadding(0, context.dp(10), 0, context.dp(6))
             })
-            val isSharp = draft.heroCornerDp == 0
+            // A chip is "selected" only when ALL four corner tokens match its preset, so a
+            // theme with per-token radii (e.g. 36dp from Settings' Corner Radius slider)
+            // shows neither chip active instead of misrepresenting it as "Standard · 2dp".
+            val allSharp = draft.heroCornerDp == 0 && draft.quadrantCornerDp == 0 &&
+                draft.dockCornerDp == 0 && draft.capsuleCornerDp == 0
+            val allStandard = draft.heroCornerDp == 2 && draft.quadrantCornerDp == 2 &&
+                draft.dockCornerDp == 2 && draft.capsuleCornerDp == 2
             val cornerRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-            cornerRow.addView(makeChipBtn(context, chromeTheme, "Sharp · 0dp", accent = isSharp) {
+            cornerRow.addView(makeChipBtn(context, chromeTheme, "Sharp · 0dp", accent = allSharp) {
                 draft = draft.copy(heroCornerDp = 0, quadrantCornerDp = 0, dockCornerDp = 0, capsuleCornerDp = 0)
                 refreshPreview()
                 renderActiveTab()
@@ -824,7 +832,7 @@ object ThemeStudioModal {
                 gravity = Gravity.CENTER
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             })
-            cornerRow.addView(makeChipBtn(context, chromeTheme, "Standard · 2dp", accent = !isSharp) {
+            cornerRow.addView(makeChipBtn(context, chromeTheme, "Standard · 2dp", accent = allStandard) {
                 draft = draft.copy(heroCornerDp = 2, quadrantCornerDp = 2, dockCornerDp = 2, capsuleCornerDp = 2)
                 refreshPreview()
                 renderActiveTab()

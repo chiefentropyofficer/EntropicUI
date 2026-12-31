@@ -769,7 +769,13 @@ class EntropicStore(private val context: Context) {
     fun allAvailableThemes(): List<ThemeState> = ThemePresets.all + customThemes
 
     fun saveCustomTheme(candidate: ThemeState) {
-        val cleanName = candidate.name.trim().take(40).ifBlank { "Custom ${customThemes.size + 1}" }
+        val baseName = candidate.name.trim().take(40).ifBlank { "Custom ${customThemes.size + 1}" }
+        // Never allow a custom theme to shadow a built-in preset's name: Theme Studio's
+        // Library classifies rows as custom by name, so a custom saved as "Datum
+        // Graphite" would list twice with no delete affordance on either row.
+        val cleanName = if (ThemePresets.all.any { it.name.equals(baseName, ignoreCase = true) }) {
+            "$baseName (Custom)".take(40)
+        } else baseName
         val normalized = candidate.copy(name = cleanName)
         val next = customThemes.filterNot { it.name.equals(cleanName, ignoreCase = true) } + normalized
         customThemes = next
@@ -863,10 +869,6 @@ class EntropicStore(private val context: Context) {
         updateLayout { st ->
             st.copy(trayItems = st.trayItems.map { if (it.id == id) it.copy(enabled = enabled) else it })
         }
-    }
-
-    fun resetTrayItems() {
-        updateLayout { it.copy(trayEnabled = true, trayItems = TrayItemConfig.defaults()) }
     }
 
     /**
@@ -976,8 +978,9 @@ class EntropicStore(private val context: Context) {
     /**
      * Resets the controls shown by the named Settings drawer section — both the
      * layout-scale sliders and the theme-token sliders that live in the same section.
-     * The two halves are separate guarded updates, so a section that only edits one
-     * kind never pushes a no-op undo snapshot.
+     * Both halves run as guarded no-undo updates behind exactly ONE up-front snapshot
+     * (pushed only when at least one half will actually change), so a single Undo
+     * reverts the whole section reset and a no-op reset consumes no undo slot.
      */
     fun resetSectionScales(section: String) {
         val defaults = if (layout.activeProfile == ScaleProfileMode.TV) {
@@ -985,52 +988,59 @@ class EntropicStore(private val context: Context) {
         } else {
             ScaleConfig.defaultPhone()
         }
-        updateLayout(recordUndo = true) { st ->
-            when (section) {
-                "tray" -> st.withScales {
-                    it.copy(
-                        clockScaleSp = defaults.clockScaleSp,
-                        trayIconDp = defaults.trayIconDp,
-                        traySpacingDp = defaults.traySpacingDp,
-                        settingsGearDp = defaults.settingsGearDp
-                    )
-                }
-                "grid" -> st.withScales {
-                    it.copy(
-                        heroIconDp = defaults.heroIconDp,
-                        heroTextSp = defaults.heroTextSp,
-                        heroPaddingDp = defaults.heroPaddingDp,
-                        tileInsetDp = defaults.tileInsetDp,
-                        quadrantIconDp = defaults.quadrantIconDp,
-                        quadrantTextSp = defaults.quadrantTextSp,
-                        quadrantGapDp = defaults.quadrantGapDp,
-                        splitGapDp = defaults.splitGapDp
-                    )
-                }
-                "dock" -> st.withScales {
-                    it.copy(
-                        dockIconDp = defaults.dockIconDp,
-                        dockHoverScalePct = defaults.dockHoverScalePct,
-                        dockEdgeOffsetDp = defaults.dockEdgeOffsetDp,
-                        dockPaddingDp = defaults.dockPaddingDp
-                    )
-                }
-                "search" -> st.copy(search = SearchCapsuleConfig())
-                "system" -> st.withScales {
-                    it.copy(tvSafeMarginDp = defaults.tvSafeMarginDp)
-                }
-                else -> st
+        fun newLayout(st: LayoutState): LayoutState = when (section) {
+            // "tray" also restores item order/enabled set (what resetTrayItems did), so
+            // the section Reset is one atomic change behind the single snapshot below.
+            "tray" -> st.copy(
+                trayEnabled = true,
+                trayItems = TrayItemConfig.defaults()
+            ).withScales {
+                it.copy(
+                    clockScaleSp = defaults.clockScaleSp,
+                    trayIconDp = defaults.trayIconDp,
+                    traySpacingDp = defaults.traySpacingDp,
+                    settingsGearDp = defaults.settingsGearDp
+                )
             }
-        }
-        updateTheme(recordUndo = true) { th ->
-            when (section) {
-                // Theme defaults mirror ThemeState()'s built-in token values.
-                "grid" -> th.copy(heroCornerDp = 0, scrimStrength = 128)
-                "dock" -> th.copy(dockAlpha = 255, dockCornerDp = 0)
-                "system" -> th.copy(canvasDimAlpha = 110, surfaceAlpha = 255)
-                else -> th
+            "grid" -> st.withScales {
+                it.copy(
+                    heroIconDp = defaults.heroIconDp,
+                    heroTextSp = defaults.heroTextSp,
+                    heroPaddingDp = defaults.heroPaddingDp,
+                    tileInsetDp = defaults.tileInsetDp,
+                    quadrantIconDp = defaults.quadrantIconDp,
+                    quadrantTextSp = defaults.quadrantTextSp,
+                    quadrantGapDp = defaults.quadrantGapDp,
+                    splitGapDp = defaults.splitGapDp
+                )
             }
+            "dock" -> st.withScales {
+                it.copy(
+                    dockIconDp = defaults.dockIconDp,
+                    dockHoverScalePct = defaults.dockHoverScalePct,
+                    dockEdgeOffsetDp = defaults.dockEdgeOffsetDp,
+                    dockPaddingDp = defaults.dockPaddingDp
+                )
+            }
+            "search" -> st.copy(search = SearchCapsuleConfig())
+            "system" -> st.withScales {
+                it.copy(tvSafeMarginDp = defaults.tvSafeMarginDp)
+            }
+            else -> st
         }
+        fun newTheme(th: ThemeState): ThemeState = when (section) {
+            // Theme defaults mirror ThemeState()'s built-in token values.
+            "grid" -> th.copy(heroCornerDp = 0, scrimStrength = 128)
+            "dock" -> th.copy(dockAlpha = 255, dockCornerDp = 0)
+            "system" -> th.copy(canvasDimAlpha = 110, surfaceAlpha = 255)
+            else -> th
+        }
+
+        if (newLayout(layout) != layout || newTheme(theme) != theme) {
+            pushUndoSnapshot()
+        }
+        updateLayout(recordUndo = false) { newLayout(it) }
+        updateTheme(recordUndo = false) { newTheme(it) }
     }
 
     fun exportThemeJson(): String = theme.toJson().toString(2)

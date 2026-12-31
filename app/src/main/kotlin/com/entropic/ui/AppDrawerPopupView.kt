@@ -52,7 +52,6 @@ class AppDrawerOverlay(
     private var currentQuery: String = ""
     private var selectedCategory: String = CAT_ALL
     private var lastPopupDataSig: String = ""
-    private var isMaximized: Boolean = false
 
     private val backdropScrim = View(context).apply {
         visibility = GONE
@@ -139,7 +138,7 @@ class AppDrawerOverlay(
             val popupSig = computePopupDataSig()
             if (popupSig != lastPopupDataSig) {
                 lastPopupDataSig = popupSig
-                val styleChanged = popupCard.tag != "${ls.appDrawerStyle.name}|${th.surfaceBg}|${th.accent}|$isMaximized"
+                val styleChanged = popupCard.tag != "${ls.appDrawerStyle.name}|${th.surfaceBg}|${th.accent}"
                 if (styleChanged) {
                     buildPopupChrome()
                 }
@@ -170,7 +169,7 @@ class AppDrawerOverlay(
             isTvDisplay = isTv
         )
         val dockStripH = if (ls.dockEnabled && ls.dockPosition == DockPosition.BOTTOM) anchors.bottomDockHeightPx else 0
-        val targetW = if (isMaximized) availW else anchors.twoThirdWidthPx
+        val targetW = anchors.twoThirdWidthPx
         val targetH = (availH - dockStripH).coerceAtLeast(context.dp(240))
 
         val lp = (popupCard.layoutParams as? LayoutParams)
@@ -183,18 +182,19 @@ class AppDrawerOverlay(
         lp.bottomMargin = dockStripH
         popupCard.layoutParams = lp
 
-        popupCard.tag = "${ls.appDrawerStyle.name}|${theme.surfaceBg}|${theme.accent}|$isMaximized"
+        popupCard.tag = "${ls.appDrawerStyle.name}|${theme.surfaceBg}|${theme.accent}"
         popupCard.removeAllViews()
         val pad = context.dp(14)
         popupCard.setPadding(pad, context.dp(10), pad, context.dp(8))
         popupCard.background = DatumDrawables.hairlineBorder(
             context = context,
             bgColor = DatumTokens.plateColor(theme),
-            right = !isMaximized,
+            right = true,
             ruleColor = DatumTokens.ruleActiveColor(theme)
         )
 
-        // 1. Clean single header row: title + top-right [ _ ] [ □ / half-size ] [ × ]
+        // 1. Clean single header row: title only. The sheet closes via the backdrop scrim,
+        //    the Escape/back guard, or the footer links — no window-control chrome.
         val headerRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -209,23 +209,6 @@ class AppDrawerOverlay(
             setTextColor(fg)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
-        headerRow.addView(
-            DatumDrawables.windowControlsBar(
-                context = context,
-                theme = theme,
-                maximized = isMaximized,
-                onMinimize = { close() },
-                onToggleMaximize = {
-                    isMaximized = !isMaximized
-                    buildPopupChrome()
-                    populateDynamicContent()
-                },
-                onClose = {
-                    isMaximized = false
-                    close()
-                }
-            )
-        )
         popupCard.addView(headerRow)
 
         // 2. Single recessed search well
@@ -734,8 +717,11 @@ class AppDrawerOverlay(
         iconDp: Int
     ) {
         if (apps.isEmpty()) {
+            // Distinguish the cold-start catalog window (snapshot still warming in the
+            // background, drawer self-heals on the appCatalogVersion bump) from a real
+            // no-match query so a device full of apps never reads as "no results".
             container.addView(TextView(context).apply {
-                text = "No matching apps found"
+                text = if (!AppCatalog.hasSnapshot()) "Loading apps…" else "No matching apps found"
                 textSize = 13f
                 setTextColor(safeColor(theme.textMuted))
                 gravity = Gravity.CENTER
@@ -968,8 +954,27 @@ class AppDrawerOverlay(
             }
             attachDesktopContextMenu { x, y -> showAppContextMenu(app, x, y) }
 
+            // Standardized monochrome vector icon (same masking pipeline as the grid tiles
+            // and dock) instead of the raw full-color launcher icon.
             addView(ImageView(context).apply {
-                setImageDrawable(app.icon)
+                if (app.icon != null) {
+                    setImageDrawable(
+                        VectorMaskHelper.createMaskedDrawable(
+                            context = context,
+                            cacheKey = app.launchKey,
+                            drawable = app.icon,
+                            sizePx = context.dp(22),
+                            tintColor = safeColor(theme.textPrimary)
+                        )
+                    )
+                } else {
+                    background = DatumDrawables.flatPlate(
+                        context = context,
+                        bgColor = withAlpha(safeColor(theme.border), 120),
+                        radiusDp = DatumTokens.RADIUS_WELL_DP
+                    )
+                }
+                scaleType = ImageView.ScaleType.FIT_CENTER
                 layoutParams = LinearLayout.LayoutParams(context.dp(22), context.dp(22)).apply {
                     marginEnd = context.dp(8)
                 }

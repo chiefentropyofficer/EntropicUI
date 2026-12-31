@@ -289,11 +289,12 @@ object EntropicLinuxBridge {
             }
         }
 
-        // 2. Exact `<activity-alias>` launcher icon if this distro has one declared in EntropicLinux
+        // 2. Exact `<activity-alias>` launcher icon if this distro has one declared in its
+        //    launch package (provider `launch_package` column; defaults to EntropicLinux)
         val aliasClass = distro.launchComponent.ifBlank { knownDistroIdToAlias[distro.id].orEmpty() }
         if (aliasClass.isNotBlank()) {
             val aliasIcon = runCatching {
-                context.packageManager.getActivityIcon(ComponentName(PACKAGE_NAME, aliasClass))
+                context.packageManager.getActivityIcon(ComponentName(distro.launchPackage, aliasClass))
             }.getOrNull()
             if (aliasIcon != null) return aliasIcon
         }
@@ -327,13 +328,16 @@ object EntropicLinuxBridge {
             if (started) return
         }
 
-        // Fallback: try launching via enabled activity-alias if trampoline direct call failed
-        val aliasClass = findDistro(distroId)?.launchComponent?.ifBlank { knownDistroIdToAlias[distroId].orEmpty() }
+        // Fallback: try launching via enabled activity-alias if trampoline direct call failed.
+        // The alias lives in the distro's own launch package (provider `launch_package`).
+        val distro = findDistro(distroId)
+        val aliasClass = distro?.launchComponent?.ifBlank { knownDistroIdToAlias[distroId].orEmpty() }
             ?: knownDistroIdToAlias[distroId].orEmpty()
+        val aliasPackage = distro?.launchPackage?.ifBlank { null } ?: PACKAGE_NAME
         if (aliasClass.isNotBlank()) {
             val aliasIntent = Intent(Intent.ACTION_MAIN).apply {
                 addCategory(Intent.CATEGORY_LAUNCHER)
-                component = ComponentName(PACKAGE_NAME, aliasClass)
+                component = ComponentName(aliasPackage, aliasClass)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             if (runCatching { context.startActivity(aliasIntent); true }.getOrDefault(false)) return
@@ -463,6 +467,7 @@ class DistroMonogramDrawable(
         bgPaint.alpha = alpha
         ringPaint.alpha = alpha
         textPaint.alpha = alpha
+        badgePaint.alpha = alpha
     }
 
     override fun setColorFilter(colorFilter: ColorFilter?) {
