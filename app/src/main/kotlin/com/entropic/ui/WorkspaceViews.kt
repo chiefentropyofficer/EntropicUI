@@ -221,8 +221,7 @@ class TileCardView(
         }
 
         addView(content, FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.MATCH_PARENT
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
         ))
 
         // Layer 3: Subtle Keyboard Shortcut Index (1-9)
@@ -304,8 +303,7 @@ class TileCardView(
         borderOverlay.isClickable = false
         borderOverlay.isFocusable = false
         addView(borderOverlay, FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.MATCH_PARENT
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
         ))
         applyBorderState(false)
 
@@ -529,8 +527,7 @@ class FloatingDockView(
                 contentDescription = appName
             }
             itemContainer.addView(iconView, FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
             ))
 
             val isLiveDistro = app?.isRunning == true
