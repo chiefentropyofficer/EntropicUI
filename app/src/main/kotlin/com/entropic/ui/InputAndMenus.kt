@@ -582,6 +582,7 @@ object DesktopContextMenu {
                     ruleColor = ruleColor
                 )
                 val hoverBg = DatumDrawables.selectionRow(
+                    context = context,
                     bgColor = DatumTokens.hoverPlateColor(theme),
                     signalWash = if (action.destructive) withAlpha(dangerColor, 32) else signalWash,
                     signalColor = if (action.destructive) dangerColor else signalColor,
@@ -1760,6 +1761,7 @@ object DesktopDialogs {
                         ruleColor = ruleCol
                     )
                     val hover = DatumDrawables.selectionRow(
+                        context = context,
                         bgColor = DatumTokens.hoverPlateColor(theme),
                         signalWash = DatumTokens.signalWashColor(theme),
                         signalColor = DatumTokens.signalColor(theme),
