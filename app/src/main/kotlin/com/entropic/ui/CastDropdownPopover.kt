@@ -465,94 +465,96 @@ object CastDropdownPopover {
                 }
 
                 Step.READY_TO_CAST -> {
-                    val w = winner ?: return@render
-                    val card = LinearLayout(context).apply {
-                        orientation = LinearLayout.VERTICAL
-                        setPadding(context.dp(10), context.dp(8), context.dp(10), context.dp(8))
-                        background = DatumDrawables.flatPlate(
-                            context, wellCol, ruleCol, DatumTokens.RULE_STROKE_DP, DatumTokens.RADIUS_WELL_DP
-                        )
-                        layoutParams = LinearLayout.LayoutParams(
+                    val w = winner
+                    if (w != null) {
+                        val card = LinearLayout(context).apply {
+                            orientation = LinearLayout.VERTICAL
+                            setPadding(context.dp(10), context.dp(8), context.dp(10), context.dp(8))
+                            background = DatumDrawables.flatPlate(
+                                context, wellCol, ruleCol, DatumTokens.RULE_STROKE_DP, DatumTokens.RADIUS_WELL_DP
+                            )
+                            layoutParams = LinearLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                            ).apply { bottomMargin = context.dp(10) }
+                        }
+                        card.addView(TextView(context).apply {
+                            text = w.rawLabel.ifBlank { w.targetHost }
+                            textSize = 13.5f
+                            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                            setTextColor(inkCol)
+                        })
+                        card.addView(TextView(context).apply {
+                            text = listOfNotNull(
+                                w.deliveryTier.takeIf { it.isNotBlank() },
+                                w.latencyClass.takeIf { it.isNotBlank() },
+                                if (w.isHardwareDecoded) "HW" else null
+                            ).joinToString(" · ").ifBlank { w.summary }
+                            textSize = 11f
+                            setTextColor(provenCol)
+                        })
+                        body.addView(card)
+
+                        body.addView(TextView(context).apply {
+                            text = "SHORT LABEL"
+                            textSize = 10f
+                            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                            setTextColor(mutedCol)
+                            setPadding(0, 0, 0, context.dp(4))
+                        })
+                        val labelInput = EditText(context).apply {
+                            setText(pendingLabel)
+                            hint = "e.g. Living Room TV"
+                            textSize = 13f
+                            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
+                            setTextColor(inkCol)
+                            setHintTextColor(mutedCol)
+                            isSingleLine = true
+                            setPadding(context.dp(10), context.dp(8), context.dp(10), context.dp(8))
+                            background = DatumDrawables.flatPlate(
+                                context, wellCol, ruleCol, DatumTokens.RULE_STROKE_DP, DatumTokens.RADIUS_WELL_DP
+                            )
+                        }
+                        body.addView(labelInput, LinearLayout.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-                        ).apply { bottomMargin = context.dp(10) }
-                    }
-                    card.addView(TextView(context).apply {
-                        text = w.rawLabel.ifBlank { w.targetHost }
-                        textSize = 13.5f
-                        typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                        setTextColor(inkCol)
-                    })
-                    card.addView(TextView(context).apply {
-                        text = listOfNotNull(
-                            w.deliveryTier.takeIf { it.isNotBlank() },
-                            w.latencyClass.takeIf { it.isNotBlank() },
-                            if (w.isHardwareDecoded) "HW" else null
-                        ).joinToString(" · ").ifBlank { w.summary }
-                        textSize = 11f
-                        setTextColor(provenCol)
-                    })
-                    body.addView(card)
+                        ).apply { bottomMargin = context.dp(10) })
 
-                    body.addView(TextView(context).apply {
-                        text = "SHORT LABEL"
-                        textSize = 10f
-                        typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                        setTextColor(mutedCol)
-                        setPadding(0, 0, 0, context.dp(4))
-                    })
-                    val labelInput = EditText(context).apply {
-                        setText(pendingLabel)
-                        hint = "e.g. Living Room TV"
-                        textSize = 13f
-                        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
-                        setTextColor(inkCol)
-                        setHintTextColor(mutedCol)
-                        isSingleLine = true
-                        setPadding(context.dp(10), context.dp(8), context.dp(10), context.dp(8))
-                        background = DatumDrawables.flatPlate(
-                            context, wellCol, ruleCol, DatumTokens.RULE_STROKE_DP, DatumTokens.RADIUS_WELL_DP
-                        )
-                    }
-                    body.addView(labelInput, LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply { bottomMargin = context.dp(10) })
-
-                    val actions = LinearLayout(context).apply {
-                        orientation = LinearLayout.HORIZONTAL
-                        gravity = Gravity.END
-                    }
-                    actions.addView(makeActionBtn("Back", primary = false) { runScan() }.apply {
-                        layoutParams = LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-                        ).apply { marginEnd = context.dp(8) }
-                    })
-                    actions.addView(makeActionBtn("Cast", primary = true) {
-                        val chosen = labelInput.text?.toString()?.trim().orEmpty()
-                            .ifBlank { w.label }
-                        pendingLabel = chosen
-                        currentStep = Step.CASTING
-                        render()
-                        bgExecutor.execute {
-                            val res = EntropicCastBridge.startCast(context, chosen)
-                            mainHandler.post {
-                                if (closed) return@post
-                                if (!res.ok) {
-                                    currentError = res.error ?: CastUiError(
-                                        code = "START_FAILED",
-                                        title = "Could Not Start Cast",
-                                        explanation = "Unable to begin casting to this display.",
-                                        fixAction = EntropicCastBridge.FIX_RETRY,
-                                        fixLabel = "Retry"
-                                    )
-                                    currentStep = Step.ERROR
-                                    render()
-                                } else {
-                                    startLivePoll()
+                        val actions = LinearLayout(context).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            gravity = Gravity.END
+                        }
+                        actions.addView(makeActionBtn("Back", primary = false) { runScan() }.apply {
+                            layoutParams = LinearLayout.LayoutParams(
+                                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                            ).apply { marginEnd = context.dp(8) }
+                        })
+                        actions.addView(makeActionBtn("Cast", primary = true) {
+                            val chosen = labelInput.text?.toString()?.trim().orEmpty()
+                                .ifBlank { w.label }
+                            pendingLabel = chosen
+                            currentStep = Step.CASTING
+                            render()
+                            bgExecutor.execute {
+                                val res = EntropicCastBridge.startCast(context, chosen)
+                                mainHandler.post {
+                                    if (closed) return@post
+                                    if (!res.ok) {
+                                        currentError = res.error ?: CastUiError(
+                                            code = "START_FAILED",
+                                            title = "Could Not Start Cast",
+                                            explanation = "Unable to begin casting to this display.",
+                                            fixAction = EntropicCastBridge.FIX_RETRY,
+                                            fixLabel = "Retry"
+                                        )
+                                        currentStep = Step.ERROR
+                                        render()
+                                    } else {
+                                        startLivePoll()
+                                    }
                                 }
                             }
-                        }
-                    })
-                    body.addView(actions)
+                        })
+                        body.addView(actions)
+                    }
                 }
 
                 Step.CASTING -> {
