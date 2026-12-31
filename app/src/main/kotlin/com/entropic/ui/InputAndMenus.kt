@@ -16,6 +16,7 @@ import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
+import android.os.Looper
 import android.os.Process
 import android.provider.Settings
 import android.text.Editable
@@ -73,6 +74,32 @@ object AppCatalog {
     @Volatile
     private var snapshot: CatalogSnapshot? = null
 
+    @Volatile
+    private var backgroundLoadInFlight = false
+    private val onLoadedCallbacks = java.util.concurrent.CopyOnWriteArrayList<() -> Unit>()
+
+    /** Notified whenever a background-initiated catalog load lands a fresh snapshot. */
+    fun addOnCatalogLoadedListener(listener: () -> Unit) {
+        onLoadedCallbacks.add(listener)
+    }
+
+    private fun notifyCatalogLoaded() {
+        onLoadedCallbacks.forEach { it() }
+    }
+
+    private fun refreshInBackground(appCtx: Context) {
+        backgroundLoadInFlight = true
+        prewarmPool.execute {
+            try {
+                EntropicLinuxBridge.probeSnapshot(appCtx)
+                loadLaunchableApps(appCtx, forceReload = true)
+                notifyCatalogLoaded()
+            } finally {
+                backgroundLoadInFlight = false
+            }
+        }
+    }
+
     fun invalidate() {
         snapshot = null
     }
@@ -94,6 +121,7 @@ object AppCatalog {
             if (snapshot == null) {
                 EntropicLinuxBridge.probeSnapshot(appCtx)
                 loadLaunchableApps(appCtx, forceReload = true)
+                notifyCatalogLoaded()
             }
         }
     }
@@ -113,6 +141,13 @@ object AppCatalog {
     fun loadLaunchableApps(context: Context, forceReload: Boolean = false): List<InstalledApp> {
         if (!forceReload) {
             snapshot?.apps?.let { return it }
+            // Snapshot miss on the main thread: never enumerate + icon-decode every
+            // launchable activity inline. Kick the background reload and let catalog
+            // listeners (appCatalogVersion bump) re-render callers with the fresh snapshot.
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                if (!backgroundLoadInFlight) refreshInBackground(context.applicationContext)
+                return emptyList()
+            }
         }
         val appCtx = context.applicationContext
         val pm = appCtx.packageManager
@@ -1695,7 +1730,8 @@ object AudioSetupWizardModal {
         }
         footer.addView(makeChipBtn(context, theme, "Done", accent = true) {
             store.updateLayout(recordUndo = false) { it.copy(firstLaunchDone = true) }
-            hardware.refreshPrivileges()
+            // Async: the wizard is closing, so nothing needs the privilege result synchronously.
+            hardware.refreshPrivilegesAsync()
             hardware.refreshAudioState()
             dialog.dismiss()
             onDone()
@@ -1722,7 +1758,6 @@ object DesktopDialogs {
         onSelected: (InstalledApp) -> Unit
     ) {
         val dialog = Dialog(context, R.style.Theme_Entropic_Modal)
-        val apps = AppCatalog.loadLaunchableApps(context)
 
         val root = makeModalShell(context, theme, title) { dialog.dismiss() }
         val searchBox = makeModalInput(context, theme, "Filter apps...")
@@ -1741,12 +1776,24 @@ object DesktopDialogs {
 
         fun render(query: String) {
             listLayout.removeAllViews()
+            // Re-read on every render so a dialog opened during a catalog invalidation
+            // window fills in on the next keystroke once the background reload lands.
+            val apps = AppCatalog.loadLaunchableApps(context)
             val q = query.trim().lowercase(Locale.getDefault())
             val filtered = if (q.isEmpty()) apps else apps.filter {
                 it.label.lowercase(Locale.getDefault()).contains(q) ||
                     it.packageName.lowercase(Locale.getDefault()).contains(q) ||
                     it.distroId.lowercase(Locale.getDefault()).contains(q) ||
                     it.badgeText.lowercase(Locale.getDefault()).contains(q)
+            }
+            if (filtered.isEmpty()) {
+                listLayout.addView(TextView(context).apply {
+                    text = if (apps.isEmpty()) "Loading apps…" else "No matching apps"
+                    textSize = 12.5f
+                    setTextColor(safeColor(theme.textMuted))
+                    gravity = Gravity.CENTER
+                    setPadding(context.dp(12), context.dp(20), context.dp(12), context.dp(20))
+                })
             }
             filtered.forEach { app ->
                 val row = LinearLayout(context).apply {
@@ -1846,7 +1893,6 @@ object DesktopDialogs {
         onApply: (List<String>) -> Unit
     ) {
         val dialog = Dialog(context, R.style.Theme_Entropic_Modal)
-        val apps = AppCatalog.loadLaunchableApps(context)
         val selected = currentPackages.toMutableList()
 
         val root = makeModalShell(context, theme, "Dock Apps") { dialog.dismiss() }
@@ -1884,11 +1930,23 @@ object DesktopDialogs {
 
         fun render(query: String) {
             listLayout.removeAllViews()
+            // Re-read on every render so a dialog opened during a catalog invalidation
+            // window fills in on the next keystroke once the background reload lands.
+            val apps = AppCatalog.loadLaunchableApps(context)
             val q = query.trim().lowercase(Locale.getDefault())
             val filtered = if (q.isEmpty()) apps else apps.filter {
                 it.label.lowercase(Locale.getDefault()).contains(q) ||
                     it.packageName.lowercase(Locale.getDefault()).contains(q) ||
                     it.distroId.lowercase(Locale.getDefault()).contains(q)
+            }
+            if (filtered.isEmpty()) {
+                listLayout.addView(TextView(context).apply {
+                    text = if (apps.isEmpty()) "Loading apps…" else "No matching apps"
+                    textSize = 12.5f
+                    setTextColor(safeColor(theme.textMuted))
+                    gravity = Gravity.CENTER
+                    setPadding(context.dp(12), context.dp(20), context.dp(12), context.dp(20))
+                })
             }
             filtered.forEach { app ->
                 val row = LinearLayout(context).apply {
