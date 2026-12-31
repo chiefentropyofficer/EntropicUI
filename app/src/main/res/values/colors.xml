@@ -13,7 +13,4 @@
     <color name="datum_proven">#7DA678</color>
     <color name="datum_caution">#D4A14A</color>
     <color name="datum_stop">#C94A4A</color>
-    <color name="primary">#E05A2B</color>
-    <color name="on_primary">#ECEAE4</color>
-    <color name="ic_launcher_background">#111214</color>
 </resources>
