@@ -13,7 +13,6 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
-import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -34,7 +33,6 @@ import kotlin.math.tan
 
 enum class TrayGlyph {
     CAST,
-    SESSION,
     SEARCH,
     WIFI,
     BLUETOOTH,
@@ -47,16 +45,12 @@ enum class TrayGlyph {
     CHEVRON_DOWN,
     CHEVRON_RIGHT,
     CHEVRON_LEFT,
-    DROP_APK,
     EDIT_PEN,
     UNDO,
     RESET,
-    CHECK,
     LOCK,
     UNLOCK,
-    SHUFFLE,
     PALETTE,
-    DRAG_HANDLE,
     APP_GRID,
     LINUX
 }
@@ -115,7 +109,6 @@ class GlyphDrawable(
 
         when (glyph) {
             TrayGlyph.CAST -> drawCast(canvas, u, baseColor)
-            TrayGlyph.SESSION -> drawSession(canvas, u)
             TrayGlyph.SEARCH -> drawSearch(canvas, u)
             TrayGlyph.WIFI -> drawWifi(canvas, u, baseColor)
             TrayGlyph.BLUETOOTH -> drawBluetooth(canvas, u, baseColor)
@@ -128,16 +121,12 @@ class GlyphDrawable(
             TrayGlyph.CHEVRON_DOWN -> drawChevron(canvas, u, dir = 0)
             TrayGlyph.CHEVRON_RIGHT -> drawChevron(canvas, u, dir = 1)
             TrayGlyph.CHEVRON_LEFT -> drawChevron(canvas, u, dir = 2)
-            TrayGlyph.DROP_APK -> drawDropApk(canvas, u)
             TrayGlyph.EDIT_PEN -> drawEditPen(canvas, u)
             TrayGlyph.UNDO -> drawUndo(canvas, u)
             TrayGlyph.RESET -> drawReset(canvas, u)
-            TrayGlyph.CHECK -> drawCheck(canvas, u)
             TrayGlyph.LOCK -> drawLock(canvas, u, locked = true)
             TrayGlyph.UNLOCK -> drawLock(canvas, u, locked = false)
-            TrayGlyph.SHUFFLE -> drawShuffle(canvas, u)
             TrayGlyph.PALETTE -> drawPalette(canvas, u)
-            TrayGlyph.DRAG_HANDLE -> drawDragHandle(canvas, u)
             TrayGlyph.APP_GRID -> drawAppGrid(canvas, u)
             TrayGlyph.LINUX -> drawLinuxTerminal(canvas, u)
         }
@@ -168,21 +157,6 @@ class GlyphDrawable(
             workRect.set(4.5f * u, 6.2f * u, 19.5f * u, 17.5f * u)
             c.drawRoundRect(workRect, 1.5f * u, 1.5f * u, fillPaint)
             fillPaint.color = baseColor
-        }
-    }
-
-    private fun drawSession(c: Canvas, u: Float) {
-        val r = 1.6f * u
-        val pad = 4.2f * u
-        val cell = 6.6f * u
-        val gap = 2.4f * u
-        for (row in 0..1) {
-            for (col in 0..1) {
-                val left = pad + col * (cell + gap)
-                val top = pad + row * (cell + gap)
-                workRect.set(left, top, left + cell, top + cell)
-                c.drawRoundRect(workRect, r, r, strokePaint)
-            }
         }
     }
 
@@ -363,21 +337,6 @@ class GlyphDrawable(
         c.drawPath(workPath, strokePaint)
     }
 
-    private fun drawDropApk(c: Canvas, u: Float) {
-        c.drawLine(12f * u, 4f * u, 12f * u, 15f * u, strokePaint)
-        workPath.reset()
-        workPath.moveTo(7.5f * u, 11f * u)
-        workPath.lineTo(12f * u, 15.5f * u)
-        workPath.lineTo(16.5f * u, 11f * u)
-        c.drawPath(workPath, strokePaint)
-        workPath.reset()
-        workPath.moveTo(4.5f * u, 16.5f * u)
-        workPath.lineTo(4.5f * u, 19.5f * u)
-        workPath.lineTo(19.5f * u, 19.5f * u)
-        workPath.lineTo(19.5f * u, 16.5f * u)
-        c.drawPath(workPath, strokePaint)
-    }
-
     private fun drawEditPen(c: Canvas, u: Float) {
         workPath.reset()
         workPath.moveTo(4.5f * u, 19.5f * u)
@@ -414,14 +373,6 @@ class GlyphDrawable(
         c.drawPath(workPath, strokePaint)
     }
 
-    private fun drawCheck(c: Canvas, u: Float) {
-        workPath.reset()
-        workPath.moveTo(5f * u, 12.6f * u)
-        workPath.lineTo(9.8f * u, 17.4f * u)
-        workPath.lineTo(19.2f * u, 7.2f * u)
-        c.drawPath(workPath, strokePaint)
-    }
-
     private fun drawLock(c: Canvas, u: Float, locked: Boolean) {
         workRect.set(5.5f * u, 11f * u, 18.5f * u, 20f * u)
         c.drawRoundRect(workRect, 2.2f * u, 2.2f * u, strokePaint)
@@ -442,28 +393,6 @@ class GlyphDrawable(
         c.drawCircle(12f * u, 15.5f * u, 1.3f * u, fillPaint)
     }
 
-    private fun drawShuffle(c: Canvas, u: Float) {
-        workPath.reset()
-        workPath.moveTo(3.8f * u, 7f * u)
-        workPath.lineTo(8.2f * u, 7f * u)
-        workPath.lineTo(15.8f * u, 17f * u)
-        workPath.lineTo(20f * u, 17f * u)
-        c.drawPath(workPath, strokePaint)
-
-        workPath.reset()
-        workPath.moveTo(3.8f * u, 17f * u)
-        workPath.lineTo(8.2f * u, 17f * u)
-        workPath.lineTo(15.8f * u, 7f * u)
-        workPath.lineTo(20f * u, 7f * u)
-        c.drawPath(workPath, strokePaint)
-
-        // Arrowheads
-        c.drawLine(17.5f * u, 4.6f * u, 20.2f * u, 7f * u, strokePaint)
-        c.drawLine(17.5f * u, 9.4f * u, 20.2f * u, 7f * u, strokePaint)
-        c.drawLine(17.5f * u, 14.6f * u, 20.2f * u, 17f * u, strokePaint)
-        c.drawLine(17.5f * u, 19.4f * u, 20.2f * u, 17f * u, strokePaint)
-    }
-
     private fun drawPalette(c: Canvas, u: Float) {
         workRect.set(3.5f * u, 3.5f * u, 20.5f * u, 20.5f * u)
         c.drawArc(workRect, 35f, 305f, false, strokePaint)
@@ -471,16 +400,6 @@ class GlyphDrawable(
         c.drawCircle(12.2f * u, 7.2f * u, 1.3f * u, fillPaint)
         c.drawCircle(16.2f * u, 9.5f * u, 1.3f * u, fillPaint)
         c.drawCircle(8.8f * u, 14.2f * u, 1.3f * u, fillPaint)
-    }
-
-    private fun drawDragHandle(c: Canvas, u: Float) {
-        val xs = floatArrayOf(8.5f * u, 15.5f * u)
-        val ys = floatArrayOf(6f * u, 12f * u, 18f * u)
-        for (x in xs) {
-            for (y in ys) {
-                c.drawCircle(x, y, 1.45f * u, fillPaint)
-            }
-        }
     }
 
     private fun drawAppGrid(c: Canvas, u: Float) {
@@ -753,15 +672,15 @@ object MiniSvgParser {
 
             val fillInt = when {
                 rawFill == null && rawStroke != null && !rawStroke.equals("none", ignoreCase = true) -> null
-                rawFill == null -> Color.WHITE
+                rawFill == null -> Color.BLACK
                 rawFill.equals("none", ignoreCase = true) -> null
-                rawFill.equals("currentColor", ignoreCase = true) -> Color.WHITE
-                else -> parseSvgColor(rawFill) ?: Color.WHITE
+                rawFill.equals("currentColor", ignoreCase = true) -> Color.BLACK
+                else -> parseSvgColor(rawFill) ?: Color.BLACK
             }
             val strokeInt = when {
                 rawStroke == null -> null
                 rawStroke.equals("none", ignoreCase = true) -> null
-                rawStroke.equals("currentColor", ignoreCase = true) -> Color.WHITE
+                rawStroke.equals("currentColor", ignoreCase = true) -> Color.BLACK
                 else -> parseSvgColor(rawStroke)
             }
 
@@ -1227,12 +1146,16 @@ class EntropicSlider(
     private val onHoverState: (Boolean, String) -> Unit = { _, _ -> },
     private val onGestureStart: () -> Unit = {},
     private val onValueChanged: (Int) -> Unit,
-    private val onGestureEnd: () -> Unit = {}
+    private val onGestureEnd: (Int) -> Unit = {}
 ) : LinearLayout(context) {
 
     private var currentValue: Int = initialVal.coerceIn(minVal, maxVal)
     private var hovered = false
     private var dragging = false
+
+    // Single shared track inset: onDraw and touch hit-mapping must map x→value
+    // with the exact same padding or the thumb position lies about the value.
+    private val trackPadXPx = context.dpF(6f)
 
     private val valueBadge = TextView(context).apply {
         text = formatVal(currentValue)
@@ -1252,7 +1175,7 @@ class EntropicSlider(
         }
 
         override fun onDraw(canvas: Canvas) {
-            val padX = context.dpF(6f)
+            val padX = trackPadXPx
             val usableW = max(1f, width - padX * 2f)
             val cy = height * 0.5f
             val trackH = context.dpF(2f)
@@ -1296,7 +1219,7 @@ class EntropicSlider(
                     dragging = false
                     parent?.requestDisallowInterceptTouchEvent(false)
                     invalidate()
-                    onGestureEnd()
+                    onGestureEnd(currentValue)
                     if (!hovered) onHoverState(false, "")
                     return true
                 }
@@ -1305,7 +1228,7 @@ class EntropicSlider(
         }
 
         private fun updateFromX(x: Float) {
-            val padX = context.dpF(9f)
+            val padX = trackPadXPx
             val usableW = max(1f, width - padX * 2f)
             val frac = ((x - padX) / usableW).coerceIn(0f, 1f)
             val next = (minVal + Math.round(frac * (maxVal - minVal))).coerceIn(minVal, maxVal)
@@ -1388,13 +1311,6 @@ class GlyphButtonView(
             }
             false
         }
-    }
-
-    fun updateSizeDp(newIconDp: Int, newPadDp: Int = 7) {
-        iconPx = context.dp(newIconDp)
-        padPx = context.dp(newPadDp)
-        requestLayout()
-        invalidate()
     }
 
     private fun applyBg() {
