@@ -973,6 +973,12 @@ class EntropicStore(private val context: Context) {
         return !currentlyPinned
     }
 
+    /**
+     * Resets the controls shown by the named Settings drawer section — both the
+     * layout-scale sliders and the theme-token sliders that live in the same section.
+     * The two halves are separate guarded updates, so a section that only edits one
+     * kind never pushes a no-op undo snapshot.
+     */
     fun resetSectionScales(section: String) {
         val defaults = if (layout.activeProfile == ScaleProfileMode.TV) {
             ScaleConfig.defaultTv()
@@ -1010,10 +1016,19 @@ class EntropicStore(private val context: Context) {
                     )
                 }
                 "search" -> st.copy(search = SearchCapsuleConfig())
-                "theme" -> st.withScales {
+                "system" -> st.withScales {
                     it.copy(tvSafeMarginDp = defaults.tvSafeMarginDp)
                 }
                 else -> st
+            }
+        }
+        updateTheme(recordUndo = true) { th ->
+            when (section) {
+                // Theme defaults mirror ThemeState()'s built-in token values.
+                "grid" -> th.copy(heroCornerDp = 0, scrimStrength = 128)
+                "dock" -> th.copy(dockAlpha = 255, dockCornerDp = 0)
+                "system" -> th.copy(canvasDimAlpha = 110, surfaceAlpha = 255)
+                else -> th
             }
         }
     }

@@ -1,6 +1,7 @@
 package com.entropic.ui
 
 import android.app.Notification
+import android.app.NotificationManager
 import android.content.Intent
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
@@ -34,8 +35,17 @@ class EntropicNotificationListenerService : NotificationListenerService() {
             packageManager.getApplicationLabel(ai).toString()
         }.getOrDefault(pkg)
 
+        // Channel importance is the source of truth since API 26 (notification.priority is
+        // ignored for channel-based posts, i.e. every notification on this minSdk 30 app);
+        // the legacy priority heuristic remains only as a channel-less fallback.
+        val nm = getSystemService(NotificationManager::class.java)
+        val channel = notification.channelId?.let { id -> runCatching { nm?.getNotificationChannel(id) }.getOrNull() }
         @Suppress("DEPRECATION")
         val urgency = when {
+            channel != null && channel.importance >= NotificationManager.IMPORTANCE_HIGH -> 2
+            channel != null && channel.importance <= NotificationManager.IMPORTANCE_LOW -> 0
+            channel != null -> 1
+            notification.channelId != null -> 1
             notification.priority >= Notification.PRIORITY_HIGH -> 2
             notification.priority <= Notification.PRIORITY_LOW -> 0
             else -> 1
@@ -65,9 +75,10 @@ class EntropicNotificationListenerService : NotificationListenerService() {
                 context.contentResolver,
                 "enabled_notification_listeners"
             ).orEmpty()
+            // The settings store always uses full flattenToString() components
+            // ("pkg/pkg.ClassName"), so a single exact form is enough.
             val expected = "${context.packageName}/${EntropicNotificationListenerService::class.java.name}"
-            val expectedShort = "${context.packageName}/.EntropicNotificationListenerService"
-            return flat.split(':').any { it.equals(expected, ignoreCase = false) || it.equals(expectedShort, ignoreCase = false) }
+            return flat.split(':').any { it.equals(expected, ignoreCase = false) }
         }
 
         fun openNotificationAccessSettings(context: android.content.Context) {

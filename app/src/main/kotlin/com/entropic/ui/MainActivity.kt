@@ -152,11 +152,9 @@ class MainActivity : Activity() {
                 needed.add(android.Manifest.permission.BLUETOOTH_CONNECT)
             }
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                needed.add(android.Manifest.permission.POST_NOTIFICATIONS)
-            }
-        }
+        // NOTE: POST_NOTIFICATIONS is deliberately NOT requested — EntropicUI never posts
+        // notifications (the NotificationListenerService bridge needs no such grant), so
+        // prompting for it would just be a scary, pointless dialog at first launch.
         if (checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             needed.add(android.Manifest.permission.ACCESS_FINE_LOCATION)
         }
@@ -297,7 +295,8 @@ class MainActivity : Activity() {
             val typingFocused = currentFocus is EditText
             if (!typingFocused && !settingsOverlay.isDrawerOpen && !searchOverlay.isExpandedOrFocused() && !appDrawerOverlay.isOpen) {
                 when {
-                    event.keyCode == KeyEvent.KEYCODE_SPACE && store.layout.searchEnabled -> {
+                    (event.keyCode == KeyEvent.KEYCODE_SPACE || event.keyCode == KeyEvent.KEYCODE_SLASH) &&
+                        store.layout.searchEnabled -> {
                         searchOverlay.focusAndOpen()
                         return true
                     }
@@ -1809,7 +1808,8 @@ class MainActivity : Activity() {
 
     private fun openAudioWizard(isFirstLaunch: Boolean) {
         AudioSetupWizardModal.show(this, store, hardware, isFirstLaunch = isFirstLaunch) {
-            hardware.refreshPrivileges()
+            // Async: the wizard is closed, so nothing needs the privilege result synchronously.
+            hardware.refreshPrivilegesAsync()
             hardware.refreshAudioState()
         }
     }
