@@ -379,6 +379,16 @@ object EntropicLinuxBridge {
         }
     }
 
+    fun openAndroidApp(context: Context, targetPackage: String): Boolean {
+        if (targetPackage.isBlank()) return false
+        val launchIntent = context.packageManager.getLaunchIntentForPackage(targetPackage) ?: return false
+        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return runCatching {
+            context.startActivity(launchIntent)
+            true
+        }.getOrDefault(false)
+    }
+
     fun clearIconCache() {
         customIconCache.clear()
     }
