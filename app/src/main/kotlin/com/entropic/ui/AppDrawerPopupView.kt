@@ -54,6 +54,7 @@ class AppDrawerOverlay(
     private var selectedCategory: String = CAT_ALL
     private var lastTriggerSig: String = ""
     private var lastPopupDataSig: String = ""
+    private var isMaximized: Boolean = false
 
     private val backdropScrim = View(context).apply {
         visibility = GONE
@@ -339,7 +340,6 @@ class AppDrawerOverlay(
             gravity = Gravity.CENTER_VERTICAL
             setPadding(context.dp(10), context.dp(7), context.dp(8), context.dp(7))
             background = DatumDrawables.recessedWell(
-                context = context,
                 wellColor = DatumTokens.wellColor(theme),
                 ruleColor = DatumTokens.ruleColor(theme)
             )
