@@ -166,7 +166,7 @@ class TileCardView(
                     cacheKey = boundApp.launchKey,
                     drawable = boundApp.icon,
                     sizePx = iconPx,
-                    tintColor = vectorTint
+                    tintColor = primaryFg
                 )
                 val iconView = ImageView(context).apply {
                     setImageDrawable(masked)
