@@ -260,11 +260,8 @@ class AppDrawerOverlay(
     private fun buildPopupChrome() {
         val theme = store.theme
         val ls = store.layout
-        val style = ls.appDrawerStyle
-        val accent = safeColor(theme.accent)
-        val fg = safeColor(theme.textPrimary)
-        val muted = safeColor(theme.textMuted)
-        val safePx = context.dp(ls.scales.tvSafeMarginDp.coerceAtLeast(10))
+        val fg = DatumTokens.inkColor(theme)
+        val muted = DatumTokens.inkSecondaryColor(theme)
 
         val dm = context.resources.displayMetrics
         val availW = if (width > 0) width else dm.widthPixels
@@ -278,7 +275,7 @@ class AppDrawerOverlay(
             isTvDisplay = isTv
         )
         val dockStripH = if (ls.dockEnabled && ls.dockPosition == DockPosition.BOTTOM) anchors.bottomDockHeightPx else 0
-        val targetW = anchors.twoThirdWidthPx
+        val targetW = if (isMaximized) availW else anchors.twoThirdWidthPx
         val targetH = (availH - dockStripH).coerceAtLeast(context.dp(240))
 
         val lp = (popupCard.layoutParams as? LayoutParams)
@@ -291,26 +288,56 @@ class AppDrawerOverlay(
         lp.bottomMargin = dockStripH
         popupCard.layoutParams = lp
 
-        popupCard.tag = "${style.name}|${theme.surfaceBg}|${theme.accent}"
+        popupCard.tag = "${ls.appDrawerStyle.name}|${theme.surfaceBg}|${theme.accent}|$isMaximized"
         popupCard.removeAllViews()
-        val pad = context.dp(12)
-        popupCard.setPadding(pad, pad, pad, context.dp(8))
+        val pad = context.dp(14)
+        popupCard.setPadding(pad, context.dp(10), pad, context.dp(8))
         popupCard.background = DatumDrawables.hairlineBorder(
             context = context,
             bgColor = DatumTokens.plateColor(theme),
-            right = true,
+            right = !isMaximized,
             ruleColor = DatumTokens.ruleActiveColor(theme)
         )
 
-        // 1. Full-width DATUM Search Row + compact Mode Switcher row below
-        val topRow = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
+        // 1. Clean single header row: title + top-right [ _ ] [ □ / half-size ] [ × ]
+        val headerRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = context.dp(10) }
         }
+        headerRow.addView(TextView(context).apply {
+            text = "Apps"
+            textSize = if (isTv) 18f else 15f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setTextColor(fg)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        headerRow.addView(
+            DatumDrawables.windowControlsBar(
+                context = context,
+                theme = theme,
+                maximized = isMaximized,
+                onMinimize = { close() },
+                onToggleMaximize = {
+                    isMaximized = !isMaximized
+                    buildPopupChrome()
+                    populateDynamicContent()
+                },
+                onClose = {
+                    isMaximized = false
+                    close()
+                }
+            )
+        )
+        popupCard.addView(headerRow)
 
+        // 2. Single recessed search well
         val searchBox = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(context.dp(10), context.dp(8), context.dp(8), context.dp(8))
+            setPadding(context.dp(10), context.dp(7), context.dp(8), context.dp(7))
             background = DatumDrawables.recessedWell(
                 context = context,
                 wellColor = DatumTokens.wellColor(theme),
@@ -320,20 +347,11 @@ class AppDrawerOverlay(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
             )
         }
-        searchBox.addView(object : View(context) {
-            private val d = GlyphDrawable(TrayGlyph.SEARCH, muted, accent)
-            override fun onDraw(canvas: Canvas) { d.bounds = Rect(0, 0, width, height); d.draw(canvas) }
-        }, LinearLayout.LayoutParams(context.dp(15), context.dp(15)).apply { marginEnd = context.dp(8) })
-
         val searchInput = EditText(context).apply {
-            hint = if (store.runtime.entropicLinuxInstalled) {
-                "Search apps & Linux systems..."
-            } else {
-                "Search installed apps..."
-            }
+            hint = "Search apps..."
             setText(currentQuery)
             setSelection(currentQuery.length)
-            textSize = 13f
+            textSize = if (isTv) 15f else 13f
             setSingleLine(true)
             background = null
             setPadding(0, 0, 0, 0)
@@ -343,13 +361,11 @@ class AppDrawerOverlay(
         }
         val clearBtn = TextView(context).apply {
             text = "×"
-            textSize = 16f
+            textSize = 15f
             setTextColor(muted)
             setPadding(context.dp(6), 0, context.dp(4), 0)
             visibility = if (currentQuery.isNotBlank()) VISIBLE else GONE
-            setOnClickListener {
-                searchInput.setText("")
-            }
+            setOnClickListener { searchInput.setText("") }
         }
         searchInput.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
@@ -363,56 +379,12 @@ class AppDrawerOverlay(
         activeSearchInput = searchInput
         searchBox.addView(searchInput)
         searchBox.addView(clearBtn)
-        topRow.addView(searchBox)
+        popupCard.addView(searchBox)
 
-        // Start Menu | Ubuntu Grid segmented switcher (own compact row so search is never crowded)
-        val modeRow = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL or Gravity.END
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = context.dp(6) }
-        }
-        val modeToggle = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(context.dp(2), context.dp(2), context.dp(2), context.dp(2))
-            background = DatumDrawables.recessedWell(
-                context = context,
-                wellColor = DatumTokens.wellColor(theme),
-                ruleColor = DatumTokens.ruleColor(theme)
-            )
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            )
-        }
-        val startBtn = makeModePill("Start", style == AppDrawerStyle.START_MENU, theme) {
-            if (store.layout.appDrawerStyle != AppDrawerStyle.START_MENU) {
-                store.updateLayout(recordUndo = false) { it.copy(appDrawerStyle = AppDrawerStyle.START_MENU) }
-            }
-        }
-        val gridBtn = makeModePill("Ubuntu", style == AppDrawerStyle.UBUNTU_GRID, theme) {
-            if (store.layout.appDrawerStyle != AppDrawerStyle.UBUNTU_GRID) {
-                store.updateLayout(recordUndo = false) { it.copy(appDrawerStyle = AppDrawerStyle.UBUNTU_GRID) }
-            }
-        }
-        modeToggle.addView(startBtn)
-        modeToggle.addView(gridBtn)
-        modeRow.addView(modeToggle)
-        topRow.addView(modeRow)
+        // Keep hidden linux slot reference to stay clean
+        activeLinuxSlot = null
 
-        popupCard.addView(topRow)
-
-        // 2. Dynamic EntropicLinux Coexistence Strip Slot (collapsed to GONE if absent)
-        val linuxSlot = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = context.dp(8) }
-        }
-        activeLinuxSlot = linuxSlot
-        popupCard.addView(linuxSlot)
-
-        // 3. Category Pills Row
+        // 3. Minimal flat category underline tabs
         val catsSlot = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -426,8 +398,12 @@ class AppDrawerOverlay(
             ).apply { topMargin = context.dp(8) }
         }
         popupCard.addView(catsScroll)
+        popupCard.addView(View(context).apply {
+            setBackgroundColor(DatumTokens.ruleColor(theme))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, context.dp(1).coerceAtLeast(1))
+        })
 
-        // 4. Main Content Area (Start Menu 2-Pane OR Ubuntu Grid)
+        // 4. Single uncluttered app grid body
         val bodySlot = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply {
@@ -437,59 +413,56 @@ class AppDrawerOverlay(
         activeBodySlot = bodySlot
         popupCard.addView(bodySlot)
 
-        // 5. Desktop Footer Bar (Quick Customize + Power)
+        // 5. Quiet footer hairline strip
         popupCard.addView(View(context).apply {
-            setBackgroundColor(withAlpha(safeColor(theme.border), 150))
+            setBackgroundColor(DatumTokens.ruleColor(theme))
             layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, context.dp(1)
-            ).apply { topMargin = context.dp(8); bottomMargin = context.dp(8) }
+                ViewGroup.LayoutParams.MATCH_PARENT, context.dp(1).coerceAtLeast(1)
+            ).apply { topMargin = context.dp(6); bottomMargin = context.dp(6) }
         })
-
         val footer = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        footer.addView(makeFooterAction("Settings", TrayGlyph.GEAR, theme) {
-            close()
-            onOpenSettings()
-        })
-        footer.addView(makeFooterAction("Theme", TrayGlyph.PALETTE, theme) {
-            close()
-            onOpenThemeStudio()
-        }.apply {
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { marginStart = context.dp(6) }
-        })
-        footer.addView(makeFooterAction(
-            if (store.runtime.touchEditMode) "Edit: ON" else "Edit Tiles",
-            TrayGlyph.EDIT_PEN,
-            theme,
-            active = store.runtime.touchEditMode
-        ) {
-            store.updateRuntime { it.copy(touchEditMode = !it.touchEditMode) }
-            close()
-        }.apply {
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { marginStart = context.dp(6) }
-        })
-
         val countLabel = TextView(context).apply {
-            textSize = 10.5f
+            textSize = 11f
+            typeface = Typeface.MONOSPACE
+            fontFeatureSettings = "tnum"
             setTextColor(muted)
-            gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         activeCountLabel = countLabel
         footer.addView(countLabel)
 
-        footer.addView(makeFooterAction("Sleep", TrayGlyph.POWER, theme) {
-            close()
-            hardware.executePower(PowerAction.SLEEP) {
-                DesktopDialogs.showAccessibilityPrompt(context, store.theme, hardware)
+        fun addFooterLink(label: String, onClick: () -> Unit) {
+            footer.addView(TextView(context).apply {
+                text = label
+                textSize = 12f
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                setTextColor(muted)
+                setPadding(context.dp(10), context.dp(4), context.dp(10), context.dp(4))
+                isClickable = true
+                isFocusable = true
+                setOnHoverListener { v, e ->
+                    when (e.actionMasked) {
+                        MotionEvent.ACTION_HOVER_ENTER -> (v as TextView).setTextColor(fg)
+                        MotionEvent.ACTION_HOVER_EXIT -> (v as TextView).setTextColor(muted)
+                    }
+                    false
+                }
+                setOnClickListener { onClick() }
+            })
+        }
+        if (store.runtime.entropicLinuxInstalled) {
+            addFooterLink("Console") {
+                close()
+                EntropicLinuxBridge.openConsole(context)
             }
-        })
+        }
+        addFooterLink("Settings") {
+            close()
+            onOpenSettings()
+        }
         popupCard.addView(footer)
     }
 
@@ -499,11 +472,8 @@ class AppDrawerOverlay(
 
     private fun populateDynamicContent() {
         val theme = store.theme
-        val ls = store.layout
-        val rt = store.runtime
         val allApps = AppCatalog.loadLaunchableApps(context)
 
-        renderLinuxStrip(theme, rt)
         renderCategoryPills(theme, allApps)
 
         val q = currentQuery.trim().lowercase(Locale.getDefault())
@@ -528,16 +498,15 @@ class AppDrawerOverlay(
             else -> allApps.filter { it.category.name == selectedCategory }
         }
 
-        activeCountLabel?.text = "${filtered.size} / ${allApps.size}"
+        activeCountLabel?.text = if (filtered.size == allApps.size) {
+            "${allApps.size} apps"
+        } else {
+            "${filtered.size} / ${allApps.size}"
+        }
 
         val bodySlot = activeBodySlot ?: return
         bodySlot.removeAllViews()
-
-        if (ls.appDrawerStyle == AppDrawerStyle.START_MENU) {
-            renderStartMenuBody(bodySlot, theme, ls, allApps, filtered, recentOrder)
-        } else {
-            renderUbuntuGridBody(bodySlot, theme, filtered)
-        }
+        renderUbuntuGridBody(bodySlot, theme, filtered)
     }
 
     private fun renderLinuxStrip(theme: ThemeState, rt: RuntimeState) {
@@ -704,22 +673,43 @@ class AppDrawerOverlay(
             selectedCategory = CAT_ALL
         }
 
+        val fg = DatumTokens.inkColor(theme)
+        val muted = DatumTokens.inkSecondaryColor(theme)
+        val signal = DatumTokens.signalColor(theme)
+
         categories.forEachIndexed { idx, (key, label) ->
             val selected = selectedCategory == key && currentQuery.isBlank()
-            slot.addView(makeChipBtn(context, theme, label, accent = selected) {
-                selectedCategory = key
-                if (currentQuery.isNotBlank()) {
-                    activeSearchInput?.setText("")
+            val tab = TextView(context).apply {
+                text = label
+                textSize = 12f
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                setTextColor(if (selected) fg else muted)
+                setPadding(context.dp(10), context.dp(6), context.dp(10), context.dp(7))
+                isClickable = true
+                isFocusable = true
+                background = if (selected) {
+                    val tick = GradientDrawable().apply { setColor(signal) }
+                    val bg = GradientDrawable().apply { setColor(DatumTokens.signalWashColor(theme)) }
+                    android.graphics.drawable.LayerDrawable(arrayOf(bg, tick)).apply {
+                        setLayerGravity(1, Gravity.BOTTOM)
+                        setLayerHeight(1, context.dp(2).coerceAtLeast(2))
+                    }
                 } else {
-                    populateDynamicContent()
+                    null
                 }
-            }.apply {
-                textSize = 11.5f
-                setPadding(context.dp(10), context.dp(4), context.dp(10), context.dp(4))
+                setOnClickListener {
+                    selectedCategory = key
+                    if (currentQuery.isNotBlank()) {
+                        activeSearchInput?.setText("")
+                    } else {
+                        populateDynamicContent()
+                    }
+                }
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { if (idx > 0) marginStart = context.dp(6) }
-            })
+                ).apply { if (idx > 0) marginStart = context.dp(4) }
+            }
+            slot.addView(tab)
         }
     }
 
@@ -860,29 +850,20 @@ class AppDrawerOverlay(
                     val tile = FrameLayout(context).apply {
                         isClickable = true
                         isFocusable = true
-                        val ruleCol = DatumTokens.ruleColor(theme)
                         val idleBg = if (app.isRunning) {
                             DatumDrawables.selectionRow(
                                 context = context,
-                                bgColor = DatumTokens.wellColor(theme),
+                                bgColor = Color.TRANSPARENT,
                                 signalWash = Color.TRANSPARENT,
-                                signalColor = green,
-                                bottomRuleColor = ruleCol
+                                signalColor = green
                             )
                         } else {
-                            DatumDrawables.hairlineBorder(
-                                context = context,
-                                bgColor = DatumTokens.wellColor(theme),
-                                bottom = true,
-                                ruleColor = ruleCol
-                            )
+                            null
                         }
-                        val hoverBg = DatumDrawables.selectionRow(
+                        val hoverBg = DatumDrawables.flatPlate(
                             context = context,
                             bgColor = DatumTokens.hoverPlateColor(theme),
-                            signalWash = DatumTokens.signalWashColor(theme),
-                            signalColor = accent,
-                            bottomRuleColor = ruleCol
+                            radiusDp = DatumTokens.RADIUS_WELL_DP
                         )
                         background = idleBg
                         setOnHoverListener { _, e ->
@@ -904,16 +885,25 @@ class AppDrawerOverlay(
                     val col = LinearLayout(context).apply {
                         orientation = LinearLayout.VERTICAL
                         gravity = Gravity.CENTER_HORIZONTAL
-                        setPadding(context.dp(6), context.dp(10), context.dp(6), context.dp(8))
+                        setPadding(context.dp(6), context.dp(12), context.dp(6), context.dp(10))
                     }
                     col.addView(ImageView(context).apply {
                         if (app.icon != null) {
-                            setImageDrawable(app.icon)
+                            setImageDrawable(
+                                VectorMaskHelper.createMaskedDrawable(
+                                    context = context,
+                                    cacheKey = app.launchKey,
+                                    drawable = app.icon,
+                                    sizePx = iconPx,
+                                    tintColor = fg
+                                )
+                            )
                         } else {
-                            background = GradientDrawable().apply {
-                                setColor(withAlpha(safeColor(theme.border), 160))
-                                cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
-                            }
+                            background = DatumDrawables.flatPlate(
+                                context = context,
+                                bgColor = withAlpha(safeColor(theme.border), 120),
+                                radiusDp = DatumTokens.RADIUS_WELL_DP
+                            )
                         }
                         scaleType = ImageView.ScaleType.FIT_CENTER
                         layoutParams = LinearLayout.LayoutParams(iconPx, iconPx)
@@ -924,32 +914,13 @@ class AppDrawerOverlay(
                         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                         setTextColor(fg)
                         gravity = Gravity.CENTER
-                        maxLines = 2
+                        maxLines = 1
                         ellipsize = TextUtils.TruncateAt.END
                         layoutParams = LinearLayout.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-                        ).apply { topMargin = context.dp(6) }
+                        ).apply { topMargin = context.dp(7) }
                     })
                     tile.addView(col, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-
-                    if (app.badgeText.isNotBlank()) {
-                        val bColor = if (app.isRunning) green else accent
-                        tile.addView(TextView(context).apply {
-                            text = app.badgeText
-                            textSize = 8.5f
-                            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                            setTextColor(bColor)
-                            setPadding(context.dp(4), context.dp(1), context.dp(4), context.dp(1))
-                            background = GradientDrawable().apply {
-                                setColor(DatumTokens.wellColor(theme))
-                                cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
-                                setStroke(context.dp(1), withAlpha(bColor, 160))
-                            }
-                        }, LayoutParams(
-                            LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT,
-                            Gravity.TOP or Gravity.END
-                        ).apply { topMargin = context.dp(4); marginEnd = context.dp(4) })
-                    }
 
                     row.addView(tile, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply {
                         if (c > 0) marginStart = gap

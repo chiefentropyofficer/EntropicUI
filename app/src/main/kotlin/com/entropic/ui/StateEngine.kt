@@ -918,6 +918,7 @@ class EntropicStore(context: Context) {
                                 it.copy(packageName = launchKey, title = label)
                             })
                         }
+                        VectorMaskHelper.autoResolveVectorIconForTile(appContext, this, r, c, null, null, launchKey, label)
                         return true
                     }
                 } else {
@@ -929,6 +930,7 @@ class EntropicStore(context: Context) {
                                         it.copy(packageName = launchKey, title = label)
                                     })
                                 }
+                                VectorMaskHelper.autoResolveVectorIconForTile(appContext, this, r, c, sr, sc, launchKey, label)
                                 return true
                             }
                         }

@@ -1235,3 +1235,202 @@ private fun makeModalActionBtn(
     }
     setOnClickListener { onClick() }
 }
+
+/**
+ * Provides clean monochrome vector icon rendering for apps across grids, the App Drawer,
+ * and the bottom tray:
+ * 1. Automatically searches Iconify for the closest vector match when an app is added to a grid.
+ * 2. Draws a crisp monochrome vector mask from the app's launcher icon (preferring Android 13+
+ *    AdaptiveIconDrawable.monochrome or foreground layer, with edge-aware silhouette masking)
+ *    whenever no online vector exists or while loading offline.
+ */
+object VectorMaskHelper {
+
+    private val maskCache = object : LruCache<String, Bitmap>(8 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap): Int = max(1, value.byteCount / 1024)
+    }
+    private val inFlightLookups = java.util.Collections.newSetFromMap(
+        java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+    )
+    private val preferredPrefixes = listOf("simple-icons", "logos", "tabler", "lucide", "mdi", "ph", "ri", "carbon")
+
+    fun createMaskedDrawable(
+        context: Context,
+        cacheKey: String,
+        drawable: Drawable,
+        sizePx: Int,
+        tintColor: Int
+    ): Drawable {
+        val sz = sizePx.coerceIn(16, 256)
+        val fullKey = "$cacheKey|$sz|$tintColor"
+        maskCache.get(fullKey)?.let { cached ->
+            if (!cached.isRecycled) return android.graphics.drawable.BitmapDrawable(context.resources, cached)
+        }
+
+        val out = runCatching {
+            val bm = renderMonochromeMask(drawable, sz, tintColor)
+            maskCache.put(fullKey, bm)
+            bm
+        }.getOrNull()
+
+        return if (out != null) {
+            android.graphics.drawable.BitmapDrawable(context.resources, out)
+        } else {
+            drawable.mutate().apply {
+                setColorFilter(tintColor, android.graphics.PorterDuff.Mode.SRC_IN)
+            }
+        }
+    }
+
+    private fun renderMonochromeMask(drawable: Drawable, sizePx: Int, tintColor: Int): Bitmap {
+        val srcBitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(srcBitmap)
+        val r = Color.red(tintColor)
+        val g = Color.green(tintColor)
+        val b = Color.blue(tintColor)
+        val tintA = Color.alpha(tintColor) / 255f
+
+        val adaptive = if (android.os.Build.VERSION.SDK_INT >= 26 && drawable is android.graphics.drawable.AdaptiveIconDrawable) {
+            drawable
+        } else null
+
+        // Fast path: native Android 13+ monochrome vector layer
+        if (android.os.Build.VERSION.SDK_INT >= 33 && adaptive?.monochrome != null) {
+            val mono = adaptive.monochrome!!.constantState?.newDrawable()?.mutate() ?: adaptive.monochrome!!
+            mono.setBounds(0, 0, sizePx, sizePx)
+            mono.setTint(tintColor)
+            mono.draw(canvas)
+            return srcBitmap
+        }
+
+        // Draw foreground layer alone when available to avoid solid rounded-square backgrounds
+        val target = if (adaptive?.foreground != null) {
+            adaptive.foreground.constantState?.newDrawable()?.mutate() ?: adaptive.foreground
+        } else {
+            drawable.constantState?.newDrawable()?.mutate() ?: drawable
+        }
+        target.setBounds(0, 0, sizePx, sizePx)
+        target.draw(canvas)
+
+        val pixels = IntArray(sizePx * sizePx)
+        srcBitmap.getPixels(pixels, 0, sizePx, 0, 0, sizePx, sizePx)
+
+        // Check how opaque the icon is; if mostly opaque box, separate foreground from dominant corner color
+        var opaqueCount = 0
+        var borderLumSum = 0.0
+        var borderCount = 0
+        for (y in 0 until sizePx) {
+            for (x in 0 until sizePx) {
+                val p = pixels[y * sizePx + x]
+                val a = Color.alpha(p)
+                if (a > 200) opaqueCount++
+                if (a > 120 && (x < 2 || y < 2 || x >= sizePx - 2 || y >= sizePx - 2)) {
+                    borderLumSum += luminance(p)
+                    borderCount++
+                }
+            }
+        }
+        val isSolidBox = opaqueCount > (sizePx * sizePx * 0.72f) && borderCount > 0
+        val bgLum = if (borderCount > 0) borderLumSum / borderCount else 0.0
+
+        val outPixels = IntArray(pixels.size)
+        for (i in pixels.indices) {
+            val p = pixels[i]
+            val a = Color.alpha(p)
+            if (a < 24) {
+                outPixels[i] = Color.TRANSPARENT
+                continue
+            }
+            val maskAlpha: Float = if (isSolidBox) {
+                // Distance from edge background luminance creates a crisp glyph cutout
+                val dist = kotlin.math.abs(luminance(p) - bgLum)
+                ((dist - 0.14) / 0.32).toFloat().coerceIn(0f, 1f) * (a / 255f)
+            } else {
+                // Transparent-background icon: keep silhouette with gentle luminance boost
+                val lum = luminance(p).toFloat()
+                val weight = if (lum < 0.08f) 0.9f else (0.55f + 0.45f * lum).coerceIn(0f, 1f)
+                (a / 255f) * weight
+            }
+            val finalA = (maskAlpha * tintA * 255f).toInt().coerceIn(0, 255)
+            outPixels[i] = Color.argb(finalA, r, g, b)
+        }
+        val outBitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+        outBitmap.setPixels(outPixels, 0, sizePx, 0, 0, sizePx, sizePx)
+        srcBitmap.recycle()
+        return outBitmap
+    }
+
+    private fun luminance(color: Int): Double =
+        (0.299 * Color.red(color) + 0.587 * Color.green(color) + 0.114 * Color.blue(color)) / 255.0
+
+    /**
+     * Searches Iconify for the closest vector match for [appLabel] and applies it to the grid tile
+     * at ([row], [col], [subRow], [subCol]) if it still binds [launchKey] and has no custom iconKey yet.
+     */
+    fun autoResolveVectorIconForTile(
+        context: Context,
+        store: EntropicStore,
+        row: Int,
+        col: Int,
+        subRow: Int?,
+        subCol: Int?,
+        launchKey: String,
+        appLabel: String
+    ) {
+        val cleanQuery = appLabel.trim()
+        if (cleanQuery.isBlank()) return
+        val cell = store.layout.grid.cellAt(row, col)
+        val existingSpec = if (subRow != null && subCol != null) cell.tileAt(subRow, subCol) else cell.hero
+        if (existingSpec.iconKey.isNotBlank()) return
+        val lookupToken = "$row:$col:${subRow ?: -1}:${subCol ?: -1}|$launchKey"
+        if (!inFlightLookups.add(lookupToken)) return
+
+        val appCtx = context.applicationContext
+        AssetRepository.searchIconify(cleanQuery, limit = 10) { result ->
+            val keys = result.getOrNull().orEmpty()
+            val best = pickBestMatch(cleanQuery, keys)
+            if (best == null) {
+                inFlightLookups.remove(lookupToken)
+                return@searchIconify
+            }
+            AssetRepository.fetchIconifyBatch(listOf(best)) { chunk ->
+                inFlightLookups.remove(lookupToken)
+                val entry = chunk[best] ?: return@fetchIconifyBatch
+                AssetRepository.saveIconSvgToCache(appCtx, best, entry.first, entry.second)
+                store.updateLayout(recordUndo = false) { ls ->
+                    val currentCell = ls.grid.cellAt(row, col)
+                    val current = if (subRow != null && subCol != null) currentCell.tileAt(subRow, subCol) else currentCell.hero
+                    if (current.packageName != launchKey || current.iconKey.isNotBlank()) return@updateLayout ls
+                    ls.copy(grid = ls.grid.updateTile(row, col, subRow, subCol) {
+                        it.copy(iconKey = best)
+                    })
+                }
+            }
+        }
+    }
+
+    private fun pickBestMatch(label: String, candidates: List<String>): String? {
+        if (candidates.isEmpty()) return null
+        val norm = label.lowercase(java.util.Locale.getDefault()).replace(Regex("[^a-z0-9]"), "")
+        if (norm.isBlank()) return null
+
+        return candidates.maxByOrNull { key ->
+            val prefix = key.substringBefore(':', "")
+            val name = key.substringAfter(':', "").lowercase(java.util.Locale.getDefault()).replace(Regex("[^a-z0-9]"), "")
+            var score = 0
+            when {
+                name == norm -> score += 100
+                name.startsWith(norm) -> score += 65
+                name.contains(norm) -> score += 45
+                norm.contains(name) && name.length >= 3 -> score += 30
+            }
+            val prefIdx = preferredPrefixes.indexOf(prefix)
+            if (prefIdx >= 0) score += (preferredPrefixes.size - prefIdx) * 4
+            score
+        }?.takeIf { key ->
+            val name = key.substringAfter(':', "").lowercase(java.util.Locale.getDefault()).replace(Regex("[^a-z0-9]"), "")
+            name == norm || name.startsWith(norm) || name.contains(norm) || (norm.contains(name) && name.length >= 3)
+        }
+    }
+}
+

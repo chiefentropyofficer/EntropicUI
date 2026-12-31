@@ -161,26 +161,19 @@ class TileCardView(
                 }
                 content.addView(svgView)
             } else if (boundApp?.icon != null) {
-                val framePad = context.dp(if (densityScale < 0.65f) 2 else if (isSubCell) 4 else 6)
-                val iconHolder = FrameLayout(context).apply {
-                    setPadding(framePad, framePad, framePad, framePad)
-                    background = DatumDrawables.flatPlate(
-                        context = context,
-                        bgColor = withAlpha(DatumTokens.wellColor(theme), if (darkCard) 140 else 90),
-                        strokeColor = DatumTokens.ruleColor(theme),
-                        strokeDp = DatumTokens.RULE_STROKE_DP,
-                        radiusDp = DatumTokens.RADIUS_WELL_DP
-                    )
-                    layoutParams = LinearLayout.LayoutParams(iconPx + framePad * 2, iconPx + framePad * 2)
-                }
+                val masked = VectorMaskHelper.createMaskedDrawable(
+                    context = context,
+                    cacheKey = boundApp.launchKey,
+                    drawable = boundApp.icon,
+                    sizePx = iconPx,
+                    tintColor = vectorTint
+                )
                 val iconView = ImageView(context).apply {
-                    setImageDrawable(boundApp.icon)
+                    setImageDrawable(masked)
                     scaleType = ImageView.ScaleType.FIT_CENTER
+                    layoutParams = LinearLayout.LayoutParams(iconPx, iconPx)
                 }
-                iconHolder.addView(iconView, FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
-                ))
-                content.addView(iconHolder)
+                content.addView(iconView)
             } else {
                 val missingView = TextView(context).apply {
                     text = "?"
@@ -527,7 +520,15 @@ class FloatingDockView(
 
             val iconView = ImageView(context).apply {
                 if (app?.icon != null) {
-                    setImageDrawable(app.icon)
+                    setImageDrawable(
+                        VectorMaskHelper.createMaskedDrawable(
+                            context = context,
+                            cacheKey = app.launchKey,
+                            drawable = app.icon,
+                            sizePx = iconPx,
+                            tintColor = DatumTokens.inkColor(theme)
+                        )
+                    )
                 } else {
                     background = DatumDrawables.flatPlate(
                         context = context,

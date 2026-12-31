@@ -40,6 +40,7 @@ class SettingsDrawerOverlay(
     var isDrawerOpen: Boolean = false
         private set
 
+    private var isMaximized: Boolean = false
     private var isSliderDragging = false
     private var pendingRebuildAfterDrag = false
     private var lastStructuralSignature = ""
@@ -301,12 +302,22 @@ class SettingsDrawerOverlay(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { marginEnd = context.dp(6) })
 
-        val closeBtn = GlyphButtonView(
-            context, theme,
-            GlyphDrawable(TrayGlyph.CLOSE, DatumTokens.inkColor(theme), DatumTokens.signalColor(theme)),
-            iconSizeDp = 15, padDp = 6
-        ).apply { setOnClickListener { close() } }
-        titleRow.addView(closeBtn)
+        titleRow.addView(
+            DatumDrawables.windowControlsBar(
+                context = context,
+                theme = theme,
+                maximized = isMaximized,
+                onMinimize = { close() },
+                onToggleMaximize = {
+                    isMaximized = !isMaximized
+                    rebuildDrawer(preserveScroll = true)
+                },
+                onClose = {
+                    isMaximized = false
+                    close()
+                }
+            )
+        )
         pinnedHeader.addView(titleRow)
     }
 

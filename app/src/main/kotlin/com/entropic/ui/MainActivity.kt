@@ -1261,68 +1261,100 @@ class MainActivity : Activity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT
             ))
 
-            // Center: scrollable pinned app labels + inline + Pin trigger
+            // Center: scrollable pinned app vector icons + inline + glyph trigger
             val centerStrip = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(12), 0, dp(12), 0)
+                setPadding(dp(10), 0, dp(10), 0)
             }
+            val trayIconPx = dp(if (isTv) 28 else 22)
+            val traySlotPx = dp(if (isTv) 44 else 36)
             layoutState.dockPackages.forEachIndexed { idx, pkg ->
                 val app = AppCatalog.getApp(this, pkg)
                 val label = app?.label ?: pkg.substringAfterLast('.')
-                val pinTv = TextView(this).apply {
-                    text = label
-                    textSize = if (isTv) 15f else 13f
-                    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                    setTextColor(fgCol)
-                    gravity = Gravity.CENTER_VERTICAL
+                val isLiveDistro = app?.isRunning == true
+                val slot = FrameLayout(this).apply {
                     isClickable = true
                     isFocusable = true
-                    maxLines = 1
-                    ellipsize = TextUtils.TruncateAt.END
-                    setPadding(dp(10), dp(4), dp(10), dp(4))
+                    contentDescription = label
                     val idle = DatumTokens.flatRect(this@MainActivity, Color.TRANSPARENT, radiusDp = DatumTokens.RADIUS_WELL_DP)
                     val hov = DatumTokens.flatRect(this@MainActivity, hoverBg, radiusDp = DatumTokens.RADIUS_WELL_DP)
                     background = idle
                     setOnHoverListener { _, e ->
                         when (e.actionMasked) {
-                            MotionEvent.ACTION_HOVER_ENTER -> background = hov
-                            MotionEvent.ACTION_HOVER_EXIT -> background = idle
+                            MotionEvent.ACTION_HOVER_ENTER -> {
+                                background = hov
+                                if (layoutState.dockShowLabelsOnHover) updateDockHoverLabel(label)
+                            }
+                            MotionEvent.ACTION_HOVER_EXIT -> {
+                                background = idle
+                                updateDockHoverLabel(null)
+                            }
                         }
                         false
                     }
                     setOnClickListener { AppCatalog.launch(this@MainActivity, pkg) }
                     attachDesktopContextMenu { x, y -> showDockIconMenu(idx, pkg, x, y) }
                 }
-                centerStrip.addView(pinTv, LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { marginEnd = dp(8) })
+                val iconView = ImageView(this).apply {
+                    if (app?.icon != null) {
+                        setImageDrawable(
+                            VectorMaskHelper.createMaskedDrawable(
+                                context = this@MainActivity,
+                                cacheKey = app.launchKey,
+                                drawable = app.icon,
+                                sizePx = trayIconPx,
+                                tintColor = fgCol
+                            )
+                        )
+                    } else {
+                        background = DatumDrawables.flatPlate(
+                            context = this@MainActivity,
+                            bgColor = withAlpha(mutedCol, 110),
+                            radiusDp = DatumTokens.RADIUS_WELL_DP
+                        )
+                    }
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                }
+                slot.addView(
+                    iconView,
+                    FrameLayout.LayoutParams(trayIconPx, trayIconPx, Gravity.CENTER)
+                )
+                if (isLiveDistro) {
+                    slot.addView(
+                        View(this).apply { setBackgroundColor(DatumTokens.provenColor(theme)) },
+                        FrameLayout.LayoutParams(dp(12), dp(2).coerceAtLeast(2), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+                    )
+                }
+                centerStrip.addView(slot, LinearLayout.LayoutParams(traySlotPx, traySlotPx).apply {
+                    marginEnd = dp(6)
+                })
             }
 
-            val pinAddBtn = TextView(this).apply {
-                text = "+ Pin"
-                textSize = if (isTv) 15f else 13f
-                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                setTextColor(mutedCol)
-                gravity = Gravity.CENTER_VERTICAL
+            val pinAddBtn = object : View(this) {
+                private val d = GlyphDrawable(TrayGlyph.PLUS, mutedCol, fgCol)
+                override fun onDraw(canvas: Canvas) {
+                    val pad = dp(if (isTv) 12 else 9)
+                    d.bounds = Rect(pad, pad, width - pad, height - pad)
+                    d.draw(canvas)
+                }
+            }.apply {
+                contentDescription = "Pin app"
                 isClickable = true
                 isFocusable = true
-                setPadding(dp(10), dp(4), dp(10), dp(4))
                 val idle = DatumTokens.flatRect(this@MainActivity, Color.TRANSPARENT, radiusDp = DatumTokens.RADIUS_WELL_DP)
                 val hov = DatumTokens.flatRect(this@MainActivity, hoverBg, radiusDp = DatumTokens.RADIUS_WELL_DP)
                 background = idle
                 setOnHoverListener { _, e ->
                     when (e.actionMasked) {
-                        MotionEvent.ACTION_HOVER_ENTER -> { background = hov; setTextColor(fgCol) }
-                        MotionEvent.ACTION_HOVER_EXIT -> { background = idle; setTextColor(mutedCol) }
+                        MotionEvent.ACTION_HOVER_ENTER -> background = hov
+                        MotionEvent.ACTION_HOVER_EXIT -> background = idle
                     }
                     false
                 }
                 setOnClickListener { openDockPicker() }
             }
-            centerStrip.addView(pinAddBtn, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ))
+            centerStrip.addView(pinAddBtn, LinearLayout.LayoutParams(traySlotPx, traySlotPx))
             val centerScroller = android.widget.HorizontalScrollView(this).apply {
                 isHorizontalScrollBarEnabled = false
                 isFillViewport = true
