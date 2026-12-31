@@ -78,6 +78,29 @@ object AppCatalog {
     }
 
     /**
+     * Kicks the full launchable-app enumeration on a background thread immediately at
+     * cold start, so the first UI-thread `loadLaunchableApps(context)` (app drawer, app
+     * pickers, search) hits a warm snapshot instead of enumerating every launchable
+     * activity and decoding icons on the main thread.
+     *
+     * Mirrors the probe → load sequence of HardwareBridge.refreshCatalogAndLinuxAsync()
+     * so the resulting snapshot is authoritative (distro provider merge included) no
+     * matter which of the two concurrent cold-start loads lands last.
+     */
+    fun prewarm(context: Context) {
+        if (snapshot != null) return
+        val appCtx = context.applicationContext
+        prewarmPool.execute {
+            if (snapshot == null) {
+                EntropicLinuxBridge.probeSnapshot(appCtx)
+                loadLaunchableApps(appCtx, forceReload = true)
+            }
+        }
+    }
+
+    private val prewarmPool = java.util.concurrent.Executors.newSingleThreadExecutor()
+
+    /**
      * Component-aware Home Launcher catalog.
      *
      * Key fixes:
@@ -709,7 +732,8 @@ object DesktopPopovers {
         hardware: HardwareBridge,
         onOpenAudioWizard: () -> Unit
     ) {
-        hardware.refreshPrivileges()
+        // Probe Shizuku off the UI thread (binder round-trip) instead of stalling the popover open.
+        hardware.refreshPrivilegesAsync()
         hardware.refreshAudioState()
         val theme = store.theme
         val rt = store.runtime
@@ -754,7 +778,9 @@ object DesktopPopovers {
         })
         box.addView(header)
 
-        // Volume Slider
+        // Volume Slider: apply the system volume once on gesture end. Applying per drag
+        // tick round-trips setStreamVolume → VOLUME_CHANGED_ACTION → refreshAudioState →
+        // full store re-render on every frame of the drag.
         val slider = EntropicSlider(
             context = context,
             theme = theme,
@@ -763,7 +789,8 @@ object DesktopPopovers {
             maxVal = 100,
             initialVal = rt.volumePct,
             unit = "%",
-            onValueChanged = { v -> hardware.setVolumePct(v) }
+            onValueChanged = { },
+            onGestureEnd = { v -> hardware.setVolumePct(v) }
         ).apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
@@ -1122,7 +1149,10 @@ object DesktopPopovers {
         store: EntropicStore,
         hardware: HardwareBridge
     ) {
-        hardware.refreshAll()
+        // Refresh only what this popover shows. Full refreshAll() did a synchronous
+        // Shizuku provider binder round-trip (plus the whole telemetry sweep) on the
+        // UI thread every time the tray Bluetooth glyph was clicked.
+        hardware.refreshBluetooth()
         val theme = store.theme
         val rt = store.runtime
         val box = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
@@ -1674,7 +1704,6 @@ object AudioSetupWizardModal {
 
         renderBody()
         dialog.setContentView(root)
-        val dm = context.resources.displayMetrics
         DatumAnchors.anchorDialogBelowSpine(dialog, context, widthMode = 1)
         dialog.show()
     }
@@ -1806,7 +1835,6 @@ object DesktopDialogs {
         })
 
         dialog.setContentView(root)
-        val dm = context.resources.displayMetrics
         DatumAnchors.anchorDialogBelowSpine(dialog, context, widthMode = 0, gravityHorizontal = Gravity.START)
         dialog.show()
     }
@@ -1908,7 +1936,6 @@ object DesktopDialogs {
         })
 
         dialog.setContentView(root)
-        val dm = context.resources.displayMetrics
         DatumAnchors.anchorDialogBelowSpine(dialog, context, widthMode = 0, gravityHorizontal = Gravity.CENTER_HORIZONTAL)
         dialog.show()
     }
@@ -1950,7 +1977,6 @@ object DesktopDialogs {
         root.addView(footer)
 
         dialog.setContentView(root)
-        val dm = context.resources.displayMetrics
         DatumAnchors.anchorDialogBelowSpine(dialog, context, widthMode = 0, wrapHeight = true)
         dialog.show()
     }
@@ -2039,7 +2065,6 @@ object DesktopDialogs {
         root.addView(footer)
 
         dialog.setContentView(root)
-        val dm = context.resources.displayMetrics
         DatumAnchors.anchorDialogBelowSpine(dialog, context, widthMode = 1)
         dialog.show()
     }
@@ -2089,7 +2114,6 @@ object DesktopDialogs {
         root.addView(footer)
 
         dialog.setContentView(root)
-        val dm = context.resources.displayMetrics
         DatumAnchors.anchorDialogBelowSpine(dialog, context, widthMode = 0, wrapHeight = true)
         dialog.show()
     }

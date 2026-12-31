@@ -494,7 +494,9 @@ object AssetRepository {
     private fun calculateSampleSize(rawW: Int, rawH: Int, maxW: Int): Int {
         if (rawW <= 0 || rawH <= 0) return 1
         var sample = 1
-        while ((rawW / (sample * 2)) >= maxW) {
+        // Sample against BOTH axes: a width-only check let tall portrait backdrops
+        // through at full height, blowing past the decode budget.
+        while ((rawW / (sample * 2)) >= maxW || (rawH / (sample * 2)) >= maxW) {
             sample *= 2
         }
         return sample
@@ -742,7 +744,6 @@ object IconifyBrowserModal {
         }
 
         dialog.setContentView(root)
-        val dm = context.resources.displayMetrics
         DatumAnchors.anchorDialogBelowSpine(dialog, context, widthMode = 1)
         dialog.show()
         runSearch("linux")
@@ -1208,7 +1209,6 @@ object BackdropBrowserModal {
         renderWallhavenTab()
 
         dialog.setContentView(root)
-        val dm = context.resources.displayMetrics
         DatumAnchors.anchorDialogBelowSpine(dialog, context, widthMode = 2)
         dialog.show()
     }

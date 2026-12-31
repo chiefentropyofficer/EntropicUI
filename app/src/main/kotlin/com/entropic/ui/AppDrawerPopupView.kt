@@ -24,7 +24,6 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import java.util.Locale
-import kotlin.math.min
 
 /**
  * Flat matte DATUM App Drawer sheet welded directly above Band 3.
@@ -52,7 +51,6 @@ class AppDrawerOverlay(
 
     private var currentQuery: String = ""
     private var selectedCategory: String = CAT_ALL
-    private var lastTriggerSig: String = ""
     private var lastPopupDataSig: String = ""
     private var isMaximized: Boolean = false
 
@@ -65,14 +63,6 @@ class AppDrawerOverlay(
     private val popupCard = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         visibility = GONE
-        isClickable = true
-        isFocusable = true
-        elevation = 0f
-    }
-
-    private val cornerTrigger = LinearLayout(context).apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
         isClickable = true
         isFocusable = true
         elevation = 0f
@@ -92,11 +82,7 @@ class AppDrawerOverlay(
         isFocusable = false
 
         addView(backdropScrim, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-        addView(popupCard, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END))
-        addView(cornerTrigger, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END))
-
-        cornerTrigger.setOnClickListener { toggle() }
-        cornerTrigger.attachDesktopContextMenu { x, y -> showTriggerContextMenu(x, y) }
+        addView(popupCard, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.START))
     }
 
     fun open() {
@@ -109,7 +95,6 @@ class AppDrawerOverlay(
         buildPopupChrome()
         populateDynamicContent()
         lastPopupDataSig = computePopupDataSig()
-        renderTrigger()
 
         popupCard.alpha = 0f
         popupCard.translationY = context.dpF(18f)
@@ -134,7 +119,6 @@ class AppDrawerOverlay(
         hideKeyboard()
         backdropScrim.visibility = GONE
         popupCard.visibility = GONE
-        renderTrigger()
     }
 
     fun toggle() {
@@ -144,114 +128,24 @@ class AppDrawerOverlay(
     fun syncWithState() {
         val ls = store.layout
         val th = store.theme
-        val rt = store.runtime
 
         // Unified Band 3 dock strip owns the Apps trigger; never float a second corner button
-        cornerTrigger.visibility = GONE
         if (!ls.appDrawerEnabled) {
             if (isOpen) close()
             return
-        }
-
-        val trigSig = "${th.surfaceBg}|${th.accent}|${th.border}|${th.textPrimary}|${ls.scales.tvSafeMarginDp}|${ls.dockEnabled}|${ls.dockPosition.name}|${ls.appDrawerStyle.name}|$isOpen|${rt.runningDistroCount}"
-        if (trigSig != lastTriggerSig) {
-            lastTriggerSig = trigSig
-            renderTrigger()
         }
 
         if (isOpen) {
             val popupSig = computePopupDataSig()
             if (popupSig != lastPopupDataSig) {
                 lastPopupDataSig = popupSig
-                val styleChanged = popupCard.tag != "${ls.appDrawerStyle.name}|${th.surfaceBg}|${th.accent}"
+                val styleChanged = popupCard.tag != "${ls.appDrawerStyle.name}|${th.surfaceBg}|${th.accent}|$isMaximized"
                 if (styleChanged) {
                     buildPopupChrome()
                 }
                 populateDynamicContent()
             }
         }
-    }
-
-    fun getTriggerScreenRect(): Rect? {
-        if (cornerTrigger.visibility != VISIBLE || cornerTrigger.width <= 0 || cornerTrigger.height <= 0) return null
-        val lp = cornerTrigger.layoutParams as? LayoutParams ?: return null
-        val left = (width - lp.rightMargin - cornerTrigger.width).coerceAtLeast(0)
-        val top = (height - lp.bottomMargin - cornerTrigger.height).coerceAtLeast(0)
-        return Rect(left, top, left + cornerTrigger.width, top + cornerTrigger.height)
-    }
-
-    // ========================================================================
-    // BOTTOM-RIGHT FLOATING CORNER TRIGGER
-    // ========================================================================
-
-    private fun renderTrigger() {
-        val theme = store.theme
-        val ls = store.layout
-        val rt = store.runtime
-        val accent = safeColor(theme.accent)
-        val fg = safeColor(theme.textPrimary)
-        val safePx = context.dp(ls.scales.tvSafeMarginDp.coerceAtLeast(10))
-
-        cornerTrigger.removeAllViews()
-        cornerTrigger.setPadding(context.dp(12), context.dp(8), context.dp(13), context.dp(8))
-
-        val idleBg = GradientDrawable().apply {
-            setColor(if (isOpen) DatumTokens.signalWashColor(theme) else DatumTokens.plateColor(theme))
-            cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
-            setStroke(context.dp(1), if (isOpen) accent else withAlpha(safeColor(theme.border), 215))
-        }
-        val hoverBg = GradientDrawable().apply {
-            setColor(withAlpha(accent, 52))
-            cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
-            setStroke(context.dp(1), accent)
-        }
-        cornerTrigger.background = idleBg
-        cornerTrigger.setOnHoverListener { _, e ->
-            when (e.actionMasked) {
-                MotionEvent.ACTION_HOVER_ENTER -> cornerTrigger.background = hoverBg
-                MotionEvent.ACTION_HOVER_EXIT -> cornerTrigger.background = idleBg
-            }
-            false
-        }
-
-        val iconPx = context.dp(18)
-        cornerTrigger.addView(object : View(context) {
-            private val d = GlyphDrawable(TrayGlyph.APP_GRID, fg, accent, active = isOpen)
-            override fun onDraw(canvas: Canvas) {
-                d.bounds = Rect(0, 0, width, height)
-                d.draw(canvas)
-            }
-        }, LinearLayout.LayoutParams(iconPx, iconPx))
-
-        cornerTrigger.addView(TextView(context).apply {
-            text = "Apps"
-            textSize = 12.5f
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            setTextColor(if (isOpen) accent else fg)
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { marginStart = context.dp(7) }
-        })
-
-        if (rt.runningDistroCount > 0) {
-            cornerTrigger.addView(View(context).apply {
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.RECTANGLE
-                        cornerRadius = context.dpF(1f)
-                    setColor(DatumTokens.PROVEN)
-                }
-                layoutParams = LinearLayout.LayoutParams(context.dp(7), context.dp(7)).apply {
-                    marginStart = context.dp(6)
-                }
-            })
-        }
-
-        val lp = (cornerTrigger.layoutParams as? LayoutParams)
-            ?: LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END)
-        lp.gravity = Gravity.BOTTOM or Gravity.END
-        lp.rightMargin = safePx
-        lp.bottomMargin = safePx
-        cornerTrigger.layoutParams = lp
     }
 
     // ========================================================================
@@ -382,8 +276,16 @@ class AppDrawerOverlay(
         searchBox.addView(clearBtn)
         popupCard.addView(searchBox)
 
-        // Keep hidden linux slot reference to stay clean
-        activeLinuxSlot = null
+        // 2b. Coexistence Linux strip slot (populated only in Start Menu mode; GONE otherwise)
+        val linuxSlot = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = GONE
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = context.dp(8) }
+        }
+        activeLinuxSlot = linuxSlot
+        popupCard.addView(linuxSlot)
 
         // 3. Minimal flat category underline tabs
         val catsSlot = LinearLayout(context).apply {
@@ -473,6 +375,8 @@ class AppDrawerOverlay(
 
     private fun populateDynamicContent() {
         val theme = store.theme
+        val ls = store.layout
+        val rt = store.runtime
         val allApps = AppCatalog.loadLaunchableApps(context)
 
         renderCategoryPills(theme, allApps)
@@ -505,9 +409,18 @@ class AppDrawerOverlay(
             "${filtered.size} / ${allApps.size}"
         }
 
+        if (ls.appDrawerStyle == AppDrawerStyle.START_MENU) {
+            renderLinuxStrip(theme, rt)
+        } else {
+            activeLinuxSlot?.visibility = GONE
+        }
+
         val bodySlot = activeBodySlot ?: return
         bodySlot.removeAllViews()
-        renderUbuntuGridBody(bodySlot, theme, filtered)
+        when (ls.appDrawerStyle) {
+            AppDrawerStyle.START_MENU -> renderStartMenuBody(bodySlot, theme, ls, allApps, filtered, recentOrder)
+            AppDrawerStyle.UBUNTU_GRID -> renderUbuntuGridBody(bodySlot, theme, filtered)
+        }
     }
 
     private fun renderLinuxStrip(theme: ThemeState, rt: RuntimeState) {
@@ -1029,28 +942,6 @@ class AppDrawerOverlay(
         DesktopContextMenu.show(context, this, store.theme, rawX, rawY, actions)
     }
 
-    private fun showTriggerContextMenu(rawX: Float, rawY: Float) {
-        val style = store.layout.appDrawerStyle
-        val actions = listOf(
-            ContextAction("Open App Drawer") { if (!isOpen) open() },
-            ContextAction(
-                if (style == AppDrawerStyle.START_MENU) "Switch to Ubuntu App Collection" else "Switch to Start Menu",
-                dividerAbove = true
-            ) {
-                val next = if (style == AppDrawerStyle.START_MENU) AppDrawerStyle.UBUNTU_GRID else AppDrawerStyle.START_MENU
-                store.updateLayout(recordUndo = false) { it.copy(appDrawerStyle = next) }
-                if (!isOpen) open()
-            },
-            ContextAction("Open Settings") { close(); onOpenSettings() },
-            ContextAction("Theme Studio") { close(); onOpenThemeStudio() },
-            ContextAction("Hide Corner App Button", destructive = true, dividerAbove = true) {
-                close()
-                store.updateLayout { it.copy(appDrawerEnabled = false) }
-            }
-        )
-        DesktopContextMenu.show(context, this, store.theme, rawX, rawY, actions)
-    }
-
     private fun makeCompactListRow(app: InstalledApp, theme: ThemeState): LinearLayout {
         val accent = safeColor(theme.accent)
         return LinearLayout(context).apply {
@@ -1144,72 +1035,6 @@ class AppDrawerOverlay(
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
             })
-        }
-    }
-
-    private fun makeFooterAction(
-        label: String,
-        glyph: TrayGlyph,
-        theme: ThemeState,
-        active: Boolean = false,
-        onClick: () -> Unit
-    ): LinearLayout {
-        val accent = safeColor(theme.accent)
-        val fg = if (active) accent else safeColor(theme.textPrimary)
-        return LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(context.dp(9), context.dp(5), context.dp(10), context.dp(5))
-            val idle = GradientDrawable().apply {
-                setColor(if (active) DatumTokens.signalWashColor(theme) else DatumTokens.wellColor(theme))
-                cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
-                setStroke(context.dp(1), if (active) accent else withAlpha(safeColor(theme.border), 170))
-            }
-            val hover = GradientDrawable().apply {
-                setColor(withAlpha(accent, 44))
-                cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
-                setStroke(context.dp(1), accent)
-            }
-            background = idle
-            setOnHoverListener { _, e ->
-                when (e.actionMasked) {
-                    MotionEvent.ACTION_HOVER_ENTER -> background = hover
-                    MotionEvent.ACTION_HOVER_EXIT -> background = idle
-                }
-                false
-            }
-            setOnClickListener { onClick() }
-            addView(object : View(context) {
-                private val d = GlyphDrawable(glyph, fg, accent, active = active)
-                override fun onDraw(canvas: Canvas) { d.bounds = Rect(0, 0, width, height); d.draw(canvas) }
-            }, LinearLayout.LayoutParams(context.dp(14), context.dp(14)).apply { marginEnd = context.dp(6) })
-            addView(TextView(context).apply {
-                text = label
-                textSize = 11.5f
-                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                setTextColor(fg)
-            })
-        }
-    }
-
-    private fun makeModePill(
-        label: String,
-        selected: Boolean,
-        theme: ThemeState,
-        onClick: () -> Unit
-    ): TextView {
-        val accent = safeColor(theme.accent)
-        return TextView(context).apply {
-            text = label
-            textSize = 11.5f
-            typeface = Typeface.create("sans-serif-medium", if (selected) Typeface.BOLD else Typeface.NORMAL)
-            setTextColor(if (selected) accent else safeColor(theme.textMuted))
-            setPadding(context.dp(10), context.dp(5), context.dp(10), context.dp(5))
-            background = GradientDrawable().apply {
-                setColor(if (selected) withAlpha(accent, 42) else Color.TRANSPARENT)
-                cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
-            }
-            setOnClickListener { onClick() }
         }
     }
 

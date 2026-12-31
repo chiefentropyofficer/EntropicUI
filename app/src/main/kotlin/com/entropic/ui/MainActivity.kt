@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Insets
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
@@ -27,6 +28,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -85,6 +87,12 @@ class MainActivity : Activity() {
     private var lastShellW = -1
     private var lastShellH = -1
 
+    // Latest system bar + display cutout insets (per-edge), written by the insets listener.
+    // renderDirtyLayers() re-applies max(insets, tvOverscan) so TV overscan can never
+    // clobber the targetSdk 36 edge-to-edge safe padding between window events.
+    private var cachedShellInsets = Insets.NONE
+    private var backInvokedCallback: OnBackInvokedCallback? = null
+
     private var pendingImageTarget: PendingImageTarget? = null
     private var firstLaunchChecked = false
 
@@ -109,6 +117,11 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // Warm the launcher catalog on a background thread before anything can open the
+        // app drawer / pickers on the UI thread (avoids cold-start main-thread package
+        // enumeration when the drawer is opened immediately after launch).
+        AppCatalog.prewarm(this)
 
         store = EntropicStore(this)
         hardware = HardwareBridge(this, store)
@@ -193,6 +206,9 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        mainHandler.removeCallbacks(clockTick)
+        backInvokedCallback?.let { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it) }
+        backInvokedCallback = null
         store.removeListener(storeListener)
         hardware.stop()
         store.flushNow()
@@ -223,9 +239,12 @@ class MainActivity : Activity() {
 
     private fun registerBackGuard() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val callback = OnBackInvokedCallback { handleEscapeStack() }
+            backInvokedCallback = callback
             onBackInvokedDispatcher.registerOnBackInvokedCallback(
-                OnBackInvokedDispatcher.PRIORITY_DEFAULT
-            ) { handleEscapeStack() }
+                OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                callback
+            )
         }
     }
 
@@ -258,9 +277,6 @@ class MainActivity : Activity() {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN) {
-            if (searchOverlay.handleMoveKey(event.keyCode)) {
-                return true
-            }
             if (event.keyCode == KeyEvent.KEYCODE_ESCAPE) {
                 handleEscapeStack()
                 return true
@@ -279,7 +295,7 @@ class MainActivity : Activity() {
             }
 
             val typingFocused = currentFocus is EditText
-            if (!typingFocused && !settingsOverlay.isDrawerOpen && !searchOverlay.isExpandedOrMoving() && !appDrawerOverlay.isOpen) {
+            if (!typingFocused && !settingsOverlay.isDrawerOpen && !searchOverlay.isExpandedOrFocused() && !appDrawerOverlay.isOpen) {
                 when {
                     event.keyCode == KeyEvent.KEYCODE_SPACE && store.layout.searchEnabled -> {
                         searchOverlay.focusAndOpen()
@@ -297,7 +313,7 @@ class MainActivity : Activity() {
 
     private fun dismissOtherSheets(keep: String = "") {
         if (keep != "popovers" && DesktopPopovers.isShowing()) DesktopPopovers.dismiss()
-        if (keep != "search" && searchOverlay.isExpandedOrMoving()) searchOverlay.collapseAndClear()
+        if (keep != "search" && searchOverlay.isExpandedOrFocused()) searchOverlay.collapseAndClear()
         if (keep != "apps" && appDrawerOverlay.isOpen) appDrawerOverlay.close()
         if (keep != "settings" && settingsOverlay.isDrawerOpen) settingsOverlay.close()
         if (DesktopContextMenu.isShowing()) DesktopContextMenu.dismiss()
@@ -476,14 +492,26 @@ class MainActivity : Activity() {
         rootFrame.setOnApplyWindowInsetsListener { _, insets ->
             val bars = insets.getInsets(WindowInsets.Type.systemBars())
             val cutout = insets.getInsets(WindowInsets.Type.displayCutout())
-            shellContainer.setPadding(
-                maxOf(bars.left, cutout.left),
-                maxOf(bars.top, cutout.top),
-                maxOf(bars.right, cutout.right),
-                maxOf(bars.bottom, cutout.bottom)
-            )
+            cachedShellInsets = Insets.max(bars, cutout)
+            applyShellInsets()
             WindowInsets.CONSUMED
         }
+    }
+
+    /**
+     * Single source of truth for shell padding: every edge gets max(latest window insets,
+     * TV overscan). Both the insets listener and renderDirtyLayers() funnel through here
+     * so runtime re-renders can never slide Band 1 / Band 3 back under the status bar.
+     */
+    private fun applyShellInsets() {
+        val isTv = store.layout.activeProfile == ScaleProfileMode.TV
+        val overscanPx = if (isTv) dp(16) else 0
+        shellContainer.setPadding(
+            maxOf(cachedShellInsets.left, overscanPx),
+            maxOf(cachedShellInsets.top, overscanPx),
+            maxOf(cachedShellInsets.right, overscanPx),
+            maxOf(cachedShellInsets.bottom, overscanPx)
+        )
     }
 
     // ========================================================================
@@ -496,11 +524,8 @@ class MainActivity : Activity() {
         val rt = store.runtime
 
         // Flush edge-to-edge Band 1 & Band 3; TV overscan only applies when explicitly enabled
+        applyShellInsets()
         val isTv = layoutState.activeProfile == ScaleProfileMode.TV
-        val overscanPx = if (isTv) dp(16) else 0
-        if (shellContainer.paddingLeft != overscanPx || shellContainer.paddingTop != overscanPx) {
-            shellContainer.setPadding(overscanPx, overscanPx, overscanPx, overscanPx)
-        }
         val railH = dp(if (isTv) DatumTokens.RAIL_HEIGHT_TV_DP else DatumTokens.RAIL_HEIGHT_PHONE_DP)
         val topLp = topBar.layoutParams
         if (topLp != null && topLp.height != railH) {
@@ -592,7 +617,7 @@ class MainActivity : Activity() {
         append(th.border).append('|').append(th.dockBg).append('|').append(th.dockAlpha).append('|')
         append(th.heroCornerDp).append('|').append(th.quadrantCornerDp).append('|')
         append(th.dockCornerDp).append('|').append(th.scrimStrength).append('|')
-        append(ls.grid.toJson().toString()).append('|')
+        append(ls.grid.hashCode()).append('|')
         append(ls.dockEnabled).append('|').append(ls.dockPosition.name).append('|')
         append(ls.dockPackages.joinToString(",")).append('|').append(ls.dockShowLabelsOnHover).append('|')
         append(ls.scales.heroPaddingDp).append('|').append(ls.scales.tileInsetDp).append('|')
@@ -604,7 +629,16 @@ class MainActivity : Activity() {
     private fun renderCanvas(theme: ThemeState) {
         val bgStart = DatumTokens.groundColor(theme)
         rootFrame.background = null
-        rootFrame.setBackgroundColor(bgStart)
+        val bgEndHex = theme.canvasBgEnd.trim()
+        if (bgEndHex.isNotBlank() && !bgEndHex.equals(theme.canvasBg.trim(), ignoreCase = true)) {
+            // Canvas End token actually renders: flat matte TL_BR gradient (zero glow).
+            rootFrame.background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(bgStart, safeColor(bgEndHex, bgStart))
+            )
+        } else {
+            rootFrame.setBackgroundColor(bgStart)
+        }
 
         if (theme.canvasImageFile.isNotBlank()) {
             canvasWallpaperView.visibility = View.VISIBLE
@@ -1242,7 +1276,7 @@ class MainActivity : Activity() {
                 gravity = Gravity.CENTER_VERTICAL
                 background = DatumDrawables.hairlineBorder(
                     context = this@MainActivity,
-                    bgColor = DatumTokens.groundColor(theme),
+                    bgColor = withAlpha(safeColor(theme.dockBg, DatumTokens.GROUND), theme.dockAlpha),
                     top = true,
                     ruleColor = ruleCol
                 )
@@ -1568,7 +1602,10 @@ class MainActivity : Activity() {
     private fun setCellSubdivision(r: Int, c: Int, subRows: Int, subCols: Int) {
         store.updateLayout { st ->
             val cur = st.grid.cellAt(r, c)
-            st.copy(grid = st.grid.withCellAt(r, c, cur.copy(subRows = subRows.coerceIn(1, 4), subCols = subCols.coerceIn(1, 4))))
+            st.copy(grid = st.grid.withCellAt(
+                r, c,
+                cur.copy(subRows = subRows.coerceIn(1, 4), subCols = subCols.coerceIn(1, 4)).pruned()
+            ))
         }
     }
 
