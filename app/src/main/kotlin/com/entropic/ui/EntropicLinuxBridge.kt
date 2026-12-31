@@ -13,7 +13,6 @@ import android.graphics.ColorFilter
 import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.RectF
-import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
@@ -468,7 +467,9 @@ class DistroMonogramDrawable(
 
     override fun setColorFilter(colorFilter: ColorFilter?) {
         bgPaint.colorFilter = colorFilter
+        ringPaint.colorFilter = colorFilter
         textPaint.colorFilter = colorFilter
+        badgePaint.colorFilter = colorFilter
     }
 
     @Deprecated("Deprecated in Java")
