@@ -340,6 +340,7 @@ class AppDrawerOverlay(
             gravity = Gravity.CENTER_VERTICAL
             setPadding(context.dp(10), context.dp(7), context.dp(8), context.dp(7))
             background = DatumDrawables.recessedWell(
+                context = context,
                 wellColor = DatumTokens.wellColor(theme),
                 ruleColor = DatumTokens.ruleColor(theme)
             )
