@@ -55,7 +55,6 @@ class TileCardView(
         elevation = 0f
 
         val hasImage = !isTransparent && spec.backdropType == BackdropType.IMAGE_FILE && spec.bgImageFile.isNotBlank()
-        val darkCard = if (isTransparent) !DatumTokens.isLightTheme(theme) else isCardVisuallyDark(hasImage)
 
         if (!isTransparent) {
             background = if (isUnassigned && !hasImage) {
@@ -96,7 +95,7 @@ class TileCardView(
             }
 
             // Layer 1: Flat matte contrast scrim (zero multi-stop sheen)
-            val dimAlpha = ((spec.backdropDim + theme.scrimStrength) / 2).coerceIn(60, 225)
+            val dimAlpha = ((spec.backdropDim + theme.scrimStrength) / 2f).toInt().coerceIn(60, 225)
             val scrimView = View(context).apply {
                 setBackgroundColor(withAlpha(DatumTokens.GROUND, dimAlpha))
             }
@@ -222,7 +221,8 @@ class TileCardView(
         }
 
         addView(content, FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
         ))
 
         // Layer 3: Subtle Keyboard Shortcut Index (1-9)
@@ -304,7 +304,8 @@ class TileCardView(
         borderOverlay.isClickable = false
         borderOverlay.isFocusable = false
         addView(borderOverlay, FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
         ))
         applyBorderState(false)
 
@@ -378,18 +379,6 @@ class TileCardView(
         }
     }
 
-    private fun isCardVisuallyDark(hasImage: Boolean): Boolean {
-        if (hasImage) return true
-        val sample = when (spec.backdropType) {
-            BackdropType.TRANSPARENT -> safeColor(theme.canvasBg)
-            BackdropType.SOLID_COLOR, BackdropType.GRADIENT ->
-                if (spec.bgHexStart.isNotBlank()) safeColor(spec.bgHexStart, safeColor(theme.surfaceBg))
-                else safeColor(theme.surfaceBg)
-            else -> safeColor(theme.surfaceBg)
-        }
-        return !isLightColor(sample)
-    }
-
     private fun applyBorderState(active: Boolean) {
         val accent = DatumTokens.signalColor(theme)
         if ((isTransparent || isUnassigned) && !active && !spec.showBorderWhenTransparent) {
@@ -441,7 +430,7 @@ class FloatingDockView(
         setPadding(padH, padV, padH, padV)
 
         background = GradientDrawable().apply {
-            setColor(DatumTokens.plateColor(theme))
+            setColor(withAlpha(safeColor(theme.dockBg, DatumTokens.GROUND), theme.dockAlpha))
             cornerRadius = context.dpF(DatumDrawables.clampRadiusDp(theme.dockCornerDp.toFloat()))
             setStroke(context.dp(1).coerceAtLeast(1), DatumTokens.ruleColor(theme))
         }
@@ -540,7 +529,8 @@ class FloatingDockView(
                 contentDescription = appName
             }
             itemContainer.addView(iconView, FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
             ))
 
             val isLiveDistro = app?.isRunning == true
