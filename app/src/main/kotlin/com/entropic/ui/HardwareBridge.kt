@@ -76,7 +76,9 @@ class EntropicAccessibilityService : AccessibilityService() {
     override fun onUnbind(intent: Intent?): Boolean {
         if (instance === this) instance = null
         onConnectionChanged?.invoke(false)
-        return super.onUnbind(intent)
+        // Returning true keeps onRebind() armed so the system reattaches this
+        // long-lived bridge service when the next client binds again.
+        return true
     }
 
     override fun onDestroy() {
@@ -347,7 +349,7 @@ class HardwareBridge(
             addAction(Intent.ACTION_TIME_CHANGED)
             addAction(Intent.ACTION_TIMEZONE_CHANGED)
         }
-        registerSafeReceiver(systemReceiver, filter, exported = true)
+        registerSafeReceiver(systemReceiver, filter, exported = false)
 
         val pkgFilter = IntentFilter().apply {
             addAction(Intent.ACTION_PACKAGE_ADDED)
@@ -356,7 +358,7 @@ class HardwareBridge(
             addAction(Intent.ACTION_PACKAGE_REPLACED)
             addDataScheme("package")
         }
-        registerSafeReceiver(packageReceiver, pkgFilter, exported = true)
+        registerSafeReceiver(packageReceiver, pkgFilter, exported = false)
 
         ensureLinuxProviderObserver()
         refreshAll(isInitial = true)
@@ -415,7 +417,7 @@ class HardwareBridge(
         refreshWifi()
         refreshBluetooth()
         refreshBatterySticky()
-        refreshPrivileges()
+        refreshPrivilegesAsync()
         refreshAudioState()
         scanIncomingDropFolder()
         refreshCatalogAndLinuxAsync()
@@ -782,6 +784,30 @@ class HardwareBridge(
         }
     }
 
+    /**
+     * Off-main-thread variant for fire-and-forget refreshes (popover opens, resume sweeps).
+     * isShizukuServiceAlive() performs a synchronous binder round-trip to the Shizuku
+     * provider, which can stall the caller when Shizuku is slow or not running — so UI
+     * paths must never block on it. Paths that need the result synchronously (the audio
+     * wizard, selectAudioSink) keep using [refreshPrivileges].
+     */
+    fun refreshPrivilegesAsync() {
+        ioPool.execute {
+            val granted = hasMediaRoutingGrant()
+            val shizukuAlive = isShizukuServiceAlive()
+            val a11yAlive = EntropicAccessibilityService.isConnected()
+            mainHandler.post {
+                store.updateRuntime {
+                    it.copy(
+                        userAudioGranted = granted,
+                        shizukuRunning = shizukuAlive,
+                        accessibilityActive = a11yAlive
+                    )
+                }
+            }
+        }
+    }
+
     fun currentAudioBadge(): AudioBadgeState {
         val mode = store.layout.audioMode
         val rt = store.runtime
@@ -901,7 +927,8 @@ class HardwareBridge(
                 AudioSink.TV -> {
                     clearAudioOverridesInternal()
                     val tvRoute = mr?.routes?.firstOrNull { classifyRoute(it) == AudioSink.TV }
-                    if (tvRoute != null) mr.transferTo(tvRoute)
+                        ?: error("No TV / display audio route available")
+                    mr.transferTo(tvRoute)
                     true
                 }
                 AudioSink.BT -> {
