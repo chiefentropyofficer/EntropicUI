@@ -29,6 +29,9 @@
     <!-- Incoming Drop shelf direct APK installation -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
+    <!-- Runtime notification permission (Android 13+) -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
     <!-- Signature-protected companion control permission for EntropicLinux sessions -->
     <uses-permission android:name="com.entropic.linux.permission.CONTROL_SESSION" />
 

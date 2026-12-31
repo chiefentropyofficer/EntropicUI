@@ -59,5 +59,22 @@ class EntropicNotificationListenerService : NotificationListenerService() {
         const val EXTRA_BODY = "body"
         const val EXTRA_URGENCY = "urgency"
         const val EXTRA_ANDROID_PKG = "android_pkg"
+
+        fun isNotificationAccessEnabled(context: android.content.Context): Boolean {
+            val flat = android.provider.Settings.Secure.getString(
+                context.contentResolver,
+                "enabled_notification_listeners"
+            ).orEmpty()
+            val expected = "${context.packageName}/${EntropicNotificationListenerService::class.java.name}"
+            val expectedShort = "${context.packageName}/.EntropicNotificationListenerService"
+            return flat.split(':').any { it.equals(expected, ignoreCase = false) || it.equals(expectedShort, ignoreCase = false) }
+        }
+
+        fun openNotificationAccessSettings(context: android.content.Context) {
+            val intent = Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            runCatching { context.startActivity(intent) }
+        }
     }
 }
