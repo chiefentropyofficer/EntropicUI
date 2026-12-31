@@ -308,6 +308,17 @@ class HardwareBridge(
         }
     }
 
+    init {
+        // AppCatalog self-initiated background reloads (cold-start prewarm and the
+        // main-thread snapshot miss-path) land through here so open sheets re-render
+        // with the fresh snapshot instead of staying on a stale/empty catalog.
+        AppCatalog.addOnCatalogLoadedListener {
+            mainHandler.post {
+                store.updateRuntime { it.copy(appCatalogVersion = it.appCatalogVersion + 1) }
+            }
+        }
+    }
+
     fun start() {
         if (started) return
         started = true
@@ -978,7 +989,10 @@ class HardwareBridge(
                 activeAudioSink = if (it.isProjecting) AudioSink.TV else detectCurrentAudioSink()
             )
         }
-        refreshPrivileges()
+        // Async: this path needs no synchronous privilege result (the tray badge refresh
+        // arrives via the store once the IO probe lands), so never block the UI thread on
+        // the Shizuku binder round-trip here.
+        refreshPrivilegesAsync()
         refreshAudioState()
         Toast.makeText(context, "Audio route reset to system default", Toast.LENGTH_SHORT).show()
     }
