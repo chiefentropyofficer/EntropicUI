@@ -5,9 +5,12 @@ import android.content.Context
 /**
  * Centralized spatial lattice calculator for the 12-column x 3-band DATUM architecture.
  *
- * All L1/L2 sheets compute their widths and anchor offsets here so overlays weld flush
- * (0dp gap) to Band 1 (Top Spine), Band 3 (Bottom Dock Strip), or side seams without
- * hardcoded pixel offsets.
+ * Dialog sheets compute their widths and anchor offsets here so they weld flush
+ * (0dp gap) below Band 1 (Top Spine) without hardcoded pixel offsets. In-window
+ * overlays (the app drawer, dock hover label) additionally weld to Band 3 via their
+ * own layout margins; full-bleed modal dialogs intentionally extend to the screen
+ * bottom, so bottomDockHeightPx is exposed for callers that need it but not applied
+ * here.
  */
 data class DatumAnchors(
     val viewportWidthPx: Int,
@@ -87,11 +90,15 @@ data class DatumAnchors(
         /**
          * Anchors a modal/sheet Dialog strictly below Band 1 (Top Spine) with zero dim over Band 1.
          * widthMode: 0 = 1/3 sheet, 1 = 2/3 sheet, 2 = full Band 2 workbench.
+         *
+         * isTv defaults to the ACTIVE scale profile (see ActiveProfileCache): with the
+         * old hard-coded false, TV-profile sessions anchored sheets against the 40dp
+         * phone rail while the real spine is 54dp, overlapping its bottom 13dp.
          */
         fun anchorDialogBelowSpine(
             dialog: android.app.Dialog,
             context: Context,
-            isTv: Boolean = false,
+            isTv: Boolean = ActiveProfileCache.active == ScaleProfileMode.TV,
             widthMode: Int = 1,
             gravityHorizontal: Int = android.view.Gravity.CENTER_HORIZONTAL,
             wrapHeight: Boolean = false

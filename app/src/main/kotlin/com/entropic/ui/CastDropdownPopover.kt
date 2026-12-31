@@ -93,6 +93,20 @@ object CastDropdownPopover {
             pollRunnable = null
         }
 
+        /**
+         * Saved-profile match for the active cast. Requires a non-blank stored fingerprint:
+         * a legacy row with blank fingerprint/adapterKey must never blank-match an active
+         * snapshot's blank fields, which would permanently suppress the save prompt for
+         * a genuinely unsaved cast. A blank stored adapterKey still matches any active
+         * key (legacy rows predate per-adapter identity).
+         */
+        fun isAlreadySaved(activeFingerprint: String, activeAdapterKey: String): Boolean =
+            savedForSsid.any {
+                it.deviceFingerprint.isNotBlank() &&
+                    it.deviceFingerprint == activeFingerprint &&
+                    (it.adapterKey.isBlank() || it.adapterKey == activeAdapterKey)
+            }
+
         fun makeActionBtn(label: String, primary: Boolean, onClick: () -> Unit): TextView =
             TextView(context).apply {
                 text = label
@@ -147,10 +161,7 @@ object CastDropdownPopover {
                                 return@post
                             }
                             if (snap.isLive && snap.verifiedLive && currentStep == Step.CASTING) {
-                                val alreadySaved = savedForSsid.any {
-                                    it.deviceFingerprint == snap.activeFingerprint &&
-                                        it.adapterKey == snap.activeAdapterKey
-                                }
+                                val alreadySaved = isAlreadySaved(snap.activeFingerprint, snap.activeAdapterKey)
                                 if (!alreadySaved) {
                                     currentStep = Step.ASK_SAVE
                                     stopPolling()
@@ -259,12 +270,25 @@ object CastDropdownPopover {
             render()
             bgExecutor.execute {
                 val snap = EntropicCastBridge.probeSnapshot(context)
-                if (snap.isLive || snap.isProbing) {
+                // PAUSED counts as active too: the rail renders "Cast · X (Paused)" with a
+                // Stop for those sessions, so a dropdown reopen must land in the
+                // live-session view — not skip to a fresh scan and risk issuing a second
+                // startCast on top of the retained session.
+                if (snap.isActive) {
+                    // Saved profiles for the dedup below are otherwise only populated on
+                    // the scan/checkWifi paths; without them a reopen during a verified
+                    // cast re-prompts "Save this Cast?" every time (and a second Save Cast
+                    // writes a duplicate profile).
+                    val wifi = EntropicCastBridge.checkWifi(context)
                     mainHandler.post {
                         if (closed) return@post
-                        currentSsid = snap.activeSsid
+                        currentSsid = snap.activeSsid.ifBlank { wifi.ssid }
+                        savedForSsid = wifi.savedCasts
                         pendingLabel = snap.activeShortLabel.ifBlank { snap.targetName }
-                        currentStep = if (snap.isLive && snap.verifiedLive) Step.ASK_SAVE else Step.CASTING
+                        currentStep = if (
+                            snap.isLive && snap.verifiedLive &&
+                            !isAlreadySaved(snap.activeFingerprint, snap.activeAdapterKey)
+                        ) Step.ASK_SAVE else Step.CASTING
                         render()
                         if (currentStep == Step.CASTING) startLivePoll()
                     }
@@ -395,7 +419,10 @@ object CastDropdownPopover {
                                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
                                 ).apply { bottomMargin = context.dp(6) }
                                 setOnClickListener {
-                                    if (sp.hostIp.isNotBlank()) runSolve(sp.hostIp, 0)
+                                    // Legacy saved rows can lack a host_ip (the provider only
+                                    // requires short_label); fall back to discovery instead of
+                                    // rendering a dead interactive row.
+                                    if (sp.hostIp.isNotBlank()) runSolve(sp.hostIp, 0) else runScan()
                                 }
                             }
                             row.addView(TextView(context).apply {
@@ -554,16 +581,45 @@ object CastDropdownPopover {
                                 mainHandler.post {
                                     if (closed) return@post
                                     if (!res.ok) {
-                                        currentError = res.error ?: CastUiError(
-                                            code = "START_FAILED",
-                                            title = "Could Not Start Cast",
-                                            explanation = "Unable to begin casting to this display.",
-                                            fixAction = EntropicCastBridge.FIX_RETRY,
-                                            fixLabel = "Retry"
-                                        )
+                                        currentError = if (res.needsPermission) {
+                                            // The provider's needs_permission failure: a retry
+                                            // without the grant loops forever, so route to the
+                                            // app instead of the generic "Retry" dead-end.
+                                            CastUiError(
+                                                code = "PERMISSION_REQUIRED",
+                                                title = "Projection Permission Needed",
+                                                explanation = "EntropicCast needs its projection permission granted once before mirroring can start.",
+                                                fixAction = EntropicCastBridge.FIX_OPEN_APP,
+                                                fixLabel = "Open EntropicCast"
+                                            )
+                                        } else {
+                                            res.error ?: CastUiError(
+                                                code = "START_FAILED",
+                                                title = "Could Not Start Cast",
+                                                explanation = "Unable to begin casting to this display.",
+                                                fixAction = EntropicCastBridge.FIX_RETRY,
+                                                fixLabel = "Retry"
+                                            )
+                                        }
                                         currentStep = Step.ERROR
                                         render()
                                     } else {
+                                        if (res.needsPermission) {
+                                            // EntropicCast P-2 contract: start_cast returned
+                                            // ok=true with a permission_pending_intent — the
+                                            // stream is queued behind a first-time consent
+                                            // prompt that this foreground session must
+                                            // launch. Without this, a first-time headless
+                                            // cast would sit in Step.CASTING forever with no
+                                            // way for the user to grant. The live poll below
+                                            // then tracks the outcome (grant → casting,
+                                            // deny → provider error phase).
+                                            res.permissionPendingIntent?.let { pi ->
+                                                runCatching {
+                                                    context.startIntentSender(pi.intentSender, null, 0, 0, 0)
+                                                }
+                                            }
+                                        }
                                         startLivePoll()
                                     }
                                 }

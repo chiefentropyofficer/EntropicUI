@@ -702,6 +702,17 @@ data class RuntimeState(
     val clockTickEpochMin: Long = 0L
 )
 
+/**
+ * Process-wide snapshot of the active scale profile, maintained by [EntropicStore].
+ * Dialog helpers without a store reference (the anchorDialogBelowSpine call sites)
+ * read this so sheets anchor against the ACTUAL Band 1 rail (40dp phone / 54dp TV)
+ * instead of always assuming the phone rail and overlapping the spine in TV mode.
+ */
+object ActiveProfileCache {
+    @Volatile
+    var active: ScaleProfileMode = ScaleProfileMode.PHONE
+}
+
 class EntropicStore(private val context: Context) {
     private val themeFile = File(context.filesDir, "ThemeState.json")
     private val layoutFile = File(context.filesDir, "LayoutState.json")
@@ -720,6 +731,16 @@ class EntropicStore(private val context: Context) {
         private set
 
     private val saveRunnable = Runnable { writeAtomicNow() }
+
+    init {
+        ActiveProfileCache.active = layout.activeProfile
+    }
+
+    /** Single assignment point for [layout]; keeps the process-wide profile cache fresh. */
+    private fun publishLayout(next: LayoutState) {
+        layout = next
+        ActiveProfileCache.active = next.activeProfile
+    }
 
     fun addListener(listener: () -> Unit) {
         listeners.add(listener)
@@ -807,7 +828,7 @@ class EntropicStore(private val context: Context) {
         }
         if (next != prev) {
             if (recordUndo) pushUndoSnapshot()
-            layout = next
+            publishLayout(next)
             notifyListeners()
             scheduleSave()
         }
@@ -847,7 +868,7 @@ class EntropicStore(private val context: Context) {
         if (undoStack.isEmpty()) return
         val prev = undoStack.removeLast()
         theme = prev.first
-        layout = prev.second
+        publishLayout(prev.second)
         notifyListeners()
         scheduleSave()
     }
@@ -1059,7 +1080,7 @@ class EntropicStore(private val context: Context) {
     fun importLayoutJson(raw: String): Result<LayoutState> = runCatching {
         val parsed = LayoutState.fromJson(JSONObject(raw.trim()))
         pushUndoSnapshot()
-        layout = parsed
+        publishLayout(parsed)
         notifyListeners()
         writeAtomicNow()
         parsed

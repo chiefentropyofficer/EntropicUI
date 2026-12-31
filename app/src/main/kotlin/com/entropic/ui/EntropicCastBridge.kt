@@ -134,6 +134,7 @@ data class CastSolveResult(
 data class CastStartResult(
     val ok: Boolean,
     val needsPermission: Boolean = false,
+    val permissionPendingIntent: android.app.PendingIntent? = null,
     val error: CastUiError? = null
 )
 
@@ -354,9 +355,20 @@ object EntropicCastBridge {
                     fixLabel = "Retry"
                 )
             )
+        // EntropicCast P-2 contract: a first-time headless start returns ok=true with
+        // needs_permission=true plus a permission_pending_intent that the FOREGROUND
+        // caller must launch (the consent prompt). The stream proceeds once granted.
+        val permissionPendingIntent: android.app.PendingIntent? =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                bundle.getParcelable("permission_pending_intent", android.app.PendingIntent::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                bundle.getParcelable("permission_pending_intent")
+            }
         return CastStartResult(
             ok = bundle.getBoolean("ok", false),
             needsPermission = bundle.getBoolean("needs_permission", false),
+            permissionPendingIntent = permissionPendingIntent,
             error = parseError(bundle)
         )
     }

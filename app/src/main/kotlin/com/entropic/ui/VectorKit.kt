@@ -548,6 +548,10 @@ object MiniSvgParser {
         val styleStack = ArrayDeque<GroupStyle>().apply {
             addLast(GroupStyle(fill = null, stroke = null, strokeW = 1.5f))
         }
+        // Accumulated transform per nesting level (root = identity). SVG `transform`
+        // attributes were previously ignored entirely, so any Iconify vector that
+        // positions its glyph via transform="translate(..)" rendered misplaced/clipped.
+        val matrixStack = ArrayDeque<Matrix>().apply { addLast(Matrix()) }
         val shapes = ArrayList<SvgShape>()
 
         for (match in tagRegex.findAll(svgXml)) {
@@ -559,6 +563,9 @@ object MiniSvgParser {
             if (isClosing) {
                 if (tag == "g" && styleStack.size > 1) {
                     styleStack.removeLast()
+                }
+                if ((tag == "g" || tag == "svg") && matrixStack.size > 1) {
+                    matrixStack.removeLast()
                 }
                 continue
             }
@@ -588,6 +595,9 @@ object MiniSvgParser {
                         strokeW = attrs["stroke-width"]?.toFloatOrNull() ?: base.strokeW
                     )
                 )
+                if (!isSelfClosing) {
+                    pushTransform(matrixStack, attrs["transform"])
+                }
                 continue
             }
 
@@ -601,6 +611,7 @@ object MiniSvgParser {
                             strokeW = attrs["stroke-width"]?.toFloatOrNull() ?: parent.strokeW
                         )
                     )
+                    pushTransform(matrixStack, attrs["transform"])
                 }
                 continue
             }
@@ -663,6 +674,14 @@ object MiniSvgParser {
                 path.fillType = Path.FillType.EVEN_ODD
             }
 
+            // Apply the accumulated transform chain (ancestors · own) in user space, before
+            // the viewBox fit matrix that MiniSvgDrawable applies at draw time.
+            val composed = Matrix(matrixStack.last())
+            parseTransform(attrs["transform"])?.let { composed.preConcat(it) }
+            if (!composed.isIdentity) {
+                path.transform(composed)
+            }
+
             val inherited = styleStack.last()
             val rawFill = attrs["fill"] ?: inherited.fill
             val rawStroke = attrs["stroke"] ?: inherited.stroke
@@ -715,6 +734,64 @@ object MiniSvgParser {
             }
         }
         return map
+    }
+
+    /**
+     * Pushes [raw]'s parsed transform onto [stack] composed below the current top
+     * (parent · own). ALWAYS pushes — identity composition when [raw] is null/blank —
+     * because the closing-tag handler pops every matched open. The old early return
+     * made a no-transform <g> pop its PARENT's transform off the stack on close,
+     * misplacing every sibling shape that followed it.
+     */
+    private fun pushTransform(stack: ArrayDeque<Matrix>, raw: String?) {
+        val composed = Matrix(stack.last())
+        parseTransform(raw)?.let { composed.preConcat(it) }
+        stack.addLast(composed)
+    }
+
+    /**
+     * Parses an SVG `transform` attribute (any number of whitespace/comma-separated
+     * functions). Functions compose left-to-right per the SVG spec — the leftmost is the
+     * outermost matrix — which `preConcat` in sequence produces on Android.
+     */
+    private fun parseTransform(raw: String?): Matrix? {
+        if (raw.isNullOrBlank()) return null
+        val m = Matrix()
+        var any = false
+        val fnRegex = Regex("""(translate|scale|rotate|matrix|skewX|skewY)\s*\(([^)]*)\)""")
+        for (fnMatch in fnRegex.findAll(raw)) {
+            val fn = fnMatch.groupValues[1]
+            val args = fnMatch.groupValues[2].split(Regex("""[\s,]+"""))
+                .mapNotNull { it.toFloatOrNull() }
+            val step = Matrix()
+            when (fn) {
+                "translate" -> step.setTranslate(args.getOrElse(0) { 0f }, args.getOrElse(1) { 0f })
+                "scale" -> {
+                    val sx = args.getOrElse(0) { 1f }
+                    val sy = args.getOrElse(1) { sx }
+                    step.setScale(sx, sy)
+                }
+                "rotate" -> {
+                    val deg = args.getOrElse(0) { 0f }
+                    if (args.size >= 3) step.setRotate(deg, args[1], args[2]) else step.setRotate(deg)
+                }
+                "matrix" -> if (args.size >= 6) {
+                    // SVG matrix(a,b,c,d,e,f) = [[a c e],[b d f],[0 0 1]]. Android
+                    // Matrix.setValues takes the row-major 9-float array
+                    // [a c e b d f 0 0 1] and throws ArrayIndexOutOfBoundsException
+                    // on anything shorter — the 6 bare affine entries crash it.
+                    step.setValues(
+                        floatArrayOf(args[0], args[2], args[4], args[1], args[3], args[5], 0f, 0f, 1f)
+                    )
+                }
+                "skewX" -> step.setSkew(kotlin.math.tan(args.getOrElse(0) { 0f } * (PI / 180f).toFloat()), 0f)
+                "skewY" -> step.setSkew(0f, kotlin.math.tan(args.getOrElse(0) { 0f } * (PI / 180f).toFloat()))
+                else -> continue
+            }
+            m.preConcat(step)
+            any = true
+        }
+        return if (any) m else null
     }
 
     private fun parseSvgColor(raw: String): Int? {

@@ -83,6 +83,11 @@ object DatumDrawables {
 
     /**
      * Active/selected row inside a sheet: flat wash + 2dp left signal tick + optional bottom rule.
+     *
+     * Implemented via a purpose-built drawable: a LayerDrawable cannot express a
+     * width-limited left strip with static insets (the old construction let the solid
+     * signal-color tick layer span the full row under the translucent wash, so every
+     * selected/hover row rendered as a solid accent block with the tick invisible).
      */
     fun selectionRow(
         context: Context,
@@ -95,13 +100,7 @@ object DatumDrawables {
         val rulePx = if (bottomRuleColor != Color.TRANSPARENT) {
             context.dpF(DatumTokens.RULE_STROKE_DP).toInt().coerceAtLeast(1)
         } else 0
-        val base = GradientDrawable().apply { setColor(if (bottomRuleColor != Color.TRANSPARENT) bottomRuleColor else bgColor) }
-        val tick = GradientDrawable().apply { setColor(signalColor) }
-        val wash = GradientDrawable().apply { setColor(signalWash) }
-        return LayerDrawable(arrayOf(base, tick, wash)).apply {
-            setLayerInset(1, 0, 0, 0, rulePx)
-            setLayerInset(2, tickPx, 0, 0, rulePx)
-        }
+        return SelectionRowDrawable(bgColor, signalWash, signalColor, tickPx, bottomRuleColor, rulePx)
     }
 
     /**
@@ -138,4 +137,59 @@ object DatumDrawables {
             context.dpF(4f)
         )
     }
+}
+
+/**
+ * Renders the DATUM selection-row contract: opaque [bgColor] ground, translucent
+ * [signalWash] tint across the row, a solid [signalColor] 2dp left tick, and an
+ * optional 1dp [bottomRuleColor] rule inside the bottom edge.
+ */
+private class SelectionRowDrawable(
+    private val bgColor: Int,
+    private val signalWash: Int,
+    private val signalColor: Int,
+    private val tickPx: Int,
+    private val bottomRuleColor: Int,
+    private val rulePx: Int
+) : Drawable() {
+
+    private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        style = android.graphics.Paint.Style.FILL
+    }
+
+    override fun draw(canvas: android.graphics.Canvas) {
+        val w = bounds.width().toFloat()
+        val h = bounds.height().toFloat()
+        if (w <= 0f || h <= 0f) return
+        paint.color = bgColor
+        canvas.drawRect(0f, 0f, w, h, paint)
+        if (signalWash != Color.TRANSPARENT) {
+            paint.color = signalWash
+            canvas.drawRect(0f, 0f, w, h, paint)
+        }
+        if (tickPx > 0) {
+            paint.color = signalColor
+            canvas.drawRect(0f, 0f, tickPx.toFloat(), h, paint)
+        }
+        if (rulePx > 0) {
+            paint.color = bottomRuleColor
+            canvas.drawRect(0f, h - rulePx, w, h, paint)
+        }
+    }
+
+    override fun setAlpha(alpha: Int) {
+        paint.alpha = alpha
+        invalidateSelf()
+    }
+
+    override fun setColorFilter(colorFilter: android.graphics.ColorFilter?) {
+        paint.colorFilter = colorFilter
+        invalidateSelf()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity(): Int = android.graphics.PixelFormat.TRANSLUCENT
+
+    override fun getIntrinsicWidth(): Int = -1
+    override fun getIntrinsicHeight(): Int = -1
 }

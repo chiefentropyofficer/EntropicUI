@@ -94,8 +94,17 @@ class TileCardView(
                 }
             }
 
-            // Layer 1: Flat matte contrast scrim (zero multi-stop sheen)
-            val dimAlpha = ((spec.backdropDim + theme.scrimStrength) / 2f).toInt().coerceIn(60, 225)
+            // Layer 1: Flat matte contrast scrim (zero multi-stop sheen).
+            // theme.scrimStrength is the user-facing "Backdrop Scrim" slider (0..230) and
+            // now maps 1:1. A per-tile backdropDim is honored only when the persisted JSON
+            // explicitly set it away from the schema default (115) — there is no UI setter
+            // for it, and the old average-against-the-default squashed the slider into
+            // [60, 172] with dead zones at both ends (0 never meant 0).
+            val dimAlpha = if (spec.backdropDim != 115) {
+                spec.backdropDim.coerceIn(0, 230)
+            } else {
+                theme.scrimStrength.coerceIn(0, 230)
+            }
             val scrimView = View(context).apply {
                 setBackgroundColor(withAlpha(DatumTokens.GROUND, dimAlpha))
             }
@@ -499,6 +508,11 @@ class FloatingDockView(
                 isClickable = true
                 isFocusable = true
                 isLongClickable = false
+                // Hover promotion uses translationZ (see the hover listener); neutralize
+                // the hairline outline shadow it would cast so the DATUM zero-shadow
+                // language is preserved exactly.
+                outlineAmbientShadowColor = Color.TRANSPARENT
+                outlineSpotShadowColor = Color.TRANSPARENT
                 layoutParams = LinearLayout.LayoutParams(iconPx, iconPx).apply {
                     if (isVertical) topMargin = if (idx == 0) 0 else gap
                     else marginStart = if (idx == 0) 0 else gap
@@ -561,6 +575,14 @@ class FloatingDockView(
                             DockPosition.BOTTOM -> 0f
                         }
                         val ty = if (dockConfig.dockPosition == DockPosition.BOTTOM) -inwardShiftPx else 0f
+                        // Draw-order promotion via translationZ: ViewGroup z-sorts
+                        // siblings at draw time WITHOUT touching layout. bringToFront()
+                        // on this LinearLayout-parented pin reorders mChildren and
+                        // requestLayout()s — the hovered icon would physically jump to
+                        // the far end of the dock. Outline shadow colors are forced
+                        // transparent (set at construction) so the DATUM zero-shadow
+                        // language still holds.
+                        v.translationZ = context.dpF(1f)
                         v.animate().scaleX(hoverFactor).scaleY(hoverFactor)
                             .translationX(tx).translationY(ty).setDuration(105L).start()
                         tickView.animate().alpha(1f).setDuration(105L).start()
@@ -568,7 +590,10 @@ class FloatingDockView(
                     }
                     MotionEvent.ACTION_HOVER_EXIT -> {
                         v.animate().scaleX(1f).scaleY(1f)
-                            .translationX(0f).translationY(0f).setDuration(110L).start()
+                            .translationX(0f).translationY(0f)
+                            // Demote at the END of the shrink so the still-magnified icon
+                            // doesn't dip under its siblings mid-animation.
+                            .translationZ(0f).setDuration(110L).start()
                         if (!isLiveDistro) {
                             tickView.animate().alpha(0f).setDuration(110L).start()
                         }
@@ -595,6 +620,10 @@ class FloatingDockView(
             if (isVertical) {
                 val scroller = android.widget.ScrollView(context).apply {
                     isVerticalScrollBarEnabled = false
+                    // Let the hovered pin's magnified bounds draw past the strip ends
+                    // instead of hard-clipping at the scroller edge.
+                    clipChildren = false
+                    clipToPadding = false
                     addView(pinsContainer)
                 }
                 addView(scroller, LinearLayout.LayoutParams(
@@ -603,6 +632,8 @@ class FloatingDockView(
             } else {
                 val scroller = android.widget.HorizontalScrollView(context).apply {
                     isHorizontalScrollBarEnabled = false
+                    clipChildren = false
+                    clipToPadding = false
                     addView(pinsContainer)
                 }
                 addView(scroller, LinearLayout.LayoutParams(
@@ -725,7 +756,14 @@ class TargetHighlightOverlay(context: Context) : View(context) {
             val pillH = textH + padV * 2f
 
             val rawLeft = anchor.centerX() - pillW * 0.5f
-            val left = rawLeft.coerceIn(context.dpF(8f), max(context.dpF(8f), width - pillW - context.dpF(8f)))
+            val left = if (pillW <= width - context.dpF(16f)) {
+                rawLeft.coerceIn(context.dpF(8f), max(context.dpF(8f), width - pillW - context.dpF(8f)))
+            } else {
+                // Pill wider than the view (long badge text on a narrow band): center it
+                // so both edges clip symmetrically instead of pinning left and losing
+                // the tail to canvas clipping.
+                (width - pillW) / 2f
+            }
             val aboveTop = anchor.top - pillH - context.dpF(8f)
             val top = if (aboveTop >= context.dpF(8f)) aboveTop
             else (anchor.bottom + context.dpF(8f)).coerceAtMost(max(context.dpF(8f), height - pillH - context.dpF(8f)))

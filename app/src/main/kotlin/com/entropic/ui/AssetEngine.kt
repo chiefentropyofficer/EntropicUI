@@ -805,6 +805,10 @@ object BackdropBrowserModal {
     ) {
         val dialog = Dialog(context, R.style.Theme_Entropic_Modal)
         val searchGen = AtomicInteger(0)
+        // Bumped on every backdrop-tile tap so a download landing late (user cancelled
+        // the dialog, or picked another wallpaper meanwhile) can be dropped instead of
+        // silently overwriting the tile with a stale choice.
+        var selectionTapSeq = 0
         var activeTab = 0 // 0 = Wallhaven, 1 = Gradients & Colors, 2 = Local Files
 
         val root = LinearLayout(context).apply {
@@ -976,8 +980,14 @@ object BackdropBrowserModal {
                                         false
                                     }
                                     setOnClickListener {
+                                        val myTap = ++selectionTapSeq
                                         statusTv.text = "Downloading ${item.resolution}..."
                                         AssetRepository.downloadWallhavenBackdrop(context, item) { fileName ->
+                                            // Drop cancelled/stale downloads: the user may have
+                                            // dismissed the dialog or picked another tile since.
+                                            if (!dialog.isShowing || myTap != selectionTapSeq) {
+                                                return@downloadWallhavenBackdrop
+                                            }
                                             if (fileName != null) {
                                                 dialog.dismiss()
                                                 onSelected(BackdropSelection.ImageFile(fileName))
@@ -1313,7 +1323,11 @@ object VectorMaskHelper {
         return if (out != null) {
             android.graphics.drawable.BitmapDrawable(context.resources, out)
         } else {
-            drawable.mutate().apply {
+            // Fallback tint must go on a private copy: `drawable` is the caller's shared
+            // InstalledApp.icon instance from the catalog snapshot, and mutate() returns
+            // the same instance — tinting it here would leave a sticky SRC_IN filter
+            // corrupting every later render of that app icon.
+            (drawable.constantState?.newDrawable()?.mutate() ?: drawable.mutate()).apply {
                 setColorFilter(tintColor, android.graphics.PorterDuff.Mode.SRC_IN)
             }
         }
@@ -1354,7 +1368,9 @@ object VectorMaskHelper {
 
         // Check how opaque the icon is; if mostly opaque box, separate foreground from dominant corner color
         var opaqueCount = 0
-        var borderLumSum = 0.0
+        var borderRSum = 0.0
+        var borderGSum = 0.0
+        var borderBSum = 0.0
         var borderCount = 0
         for (y in 0 until sizePx) {
             for (x in 0 until sizePx) {
@@ -1362,13 +1378,17 @@ object VectorMaskHelper {
                 val a = Color.alpha(p)
                 if (a > 200) opaqueCount++
                 if (a > 120 && (x < 2 || y < 2 || x >= sizePx - 2 || y >= sizePx - 2)) {
-                    borderLumSum += luminance(p)
+                    borderRSum += Color.red(p)
+                    borderGSum += Color.green(p)
+                    borderBSum += Color.blue(p)
                     borderCount++
                 }
             }
         }
         val isSolidBox = opaqueCount > (sizePx * sizePx * 0.72f) && borderCount > 0
-        val bgLum = if (borderCount > 0) borderLumSum / borderCount else 0.0
+        val bgR = if (borderCount > 0) (borderRSum / borderCount).toInt() else 0
+        val bgG = if (borderCount > 0) (borderGSum / borderCount).toInt() else 0
+        val bgB = if (borderCount > 0) (borderBSum / borderCount).toInt() else 0
 
         val outPixels = IntArray(pixels.size)
         for (i in pixels.indices) {
@@ -1379,8 +1399,15 @@ object VectorMaskHelper {
                 continue
             }
             val maskAlpha: Float = if (isSolidBox) {
-                // Distance from edge background luminance creates a crisp glyph cutout
-                val dist = kotlin.math.abs(luminance(p) - bgLum)
+                // Distance from the edge background creates a crisp glyph cutout. Measured
+                // as the Chebyshev per-channel distance (max abs channel diff, always ≥
+                // the luminance distance) so chroma-only contrast — e.g. a crimson glyph
+                // on a navy rounded square — cuts out instead of rendering as an empty
+                // or blobby tile.
+                val dr = kotlin.math.abs(Color.red(p) - bgR)
+                val dg = kotlin.math.abs(Color.green(p) - bgG)
+                val db = kotlin.math.abs(Color.blue(p) - bgB)
+                val dist = maxOf(dr, dg, db) / 255.0
                 ((dist - 0.14) / 0.32).toFloat().coerceIn(0f, 1f) * (a / 255f)
             } else {
                 // Transparent-background icon: keep silhouette with gentle luminance boost

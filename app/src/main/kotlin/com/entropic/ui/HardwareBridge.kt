@@ -127,7 +127,13 @@ class HardwareBridge(
     private var skipNextResumeRefresh = false
     private var foregroundActive = false
     private var pulseTickCount = 0
-    private var dismissedDropName: String = ""
+
+    // Written on the main thread (dismissCurrentDrop), read on ioPool (scan task) —
+    // @Volatile so the scan never acts on a stale dismissal, and the mtime companion
+    // lets a same-named NEWER APK re-show after a dismissal instead of being
+    // suppressed for the process lifetime.
+    @Volatile private var dismissedDropName: String = ""
+    @Volatile private var dismissedDropAtMs: Long = 0L
     private var linuxObserverRegistered = false
     private var castObserverRegistered = false
 
@@ -471,7 +477,11 @@ class HardwareBridge(
 
     fun refreshLinuxBridgeAsync(forceCatalogRefresh: Boolean = false) {
         ioPool.execute {
-            val prevSig = EntropicLinuxBridge.latestSnapshot.signature
+            // Compare against the store's APPLIED signature, not latestSnapshot: the
+            // catalog prewarm pool can rewrite latestSnapshot between this task's read
+            // and its own probe, making a real change look "unchanged" and skipping the
+            // store update until the next pulse self-heals it.
+            val prevSig = store.runtime.entropicDistroSignature
             val snap = EntropicLinuxBridge.probeSnapshot(appCtx)
             val changed = snap.signature != prevSig
             if (snap.installed) {
@@ -499,6 +509,7 @@ class HardwareBridge(
     }
 
     private fun ensureLinuxProviderObserver() {
+        if (!started) return
         if (linuxObserverRegistered) return
         if (!EntropicLinuxBridge.isInstalled(appCtx)) return
         val ok = runCatching {
@@ -537,6 +548,7 @@ class HardwareBridge(
     }
 
     private fun ensureCastProviderObserver() {
+        if (!started) return
         if (castObserverRegistered) return
         if (!EntropicCastBridge.isInstalled(appCtx)) return
         val ok = runCatching {
@@ -881,18 +893,30 @@ class HardwareBridge(
                 MediaRoute2Info.TYPE_HDMI,
                 MediaRoute2Info.TYPE_REMOTE_AUDIO_VIDEO_RECEIVER -> return AudioSink.TV
                 MediaRoute2Info.TYPE_BLUETOOTH_A2DP,
-                MediaRoute2Info.TYPE_BLE_HEADSET -> return AudioSink.BT
-                MediaRoute2Info.TYPE_BUILTIN_SPEAKER -> return AudioSink.PC
+                MediaRoute2Info.TYPE_BLE_HEADSET,
+                MediaRoute2Info.TYPE_HEARING_AID -> return AudioSink.BT
+                MediaRoute2Info.TYPE_BUILTIN_SPEAKER,
+                MediaRoute2Info.TYPE_WIRED_HEADPHONES,
+                MediaRoute2Info.TYPE_WIRED_HEADSET,
+                MediaRoute2Info.TYPE_USB_HEADSET,
+                MediaRoute2Info.TYPE_USB_DEVICE -> return AudioSink.PC
             }
         }
+        // Label heuristics (pre-34 devices, plus untyped 34+ routes). Order matters:
+        // Bluetooth products routinely embed "wireless"/"headset"/"phone" in their names
+        // ("…Wireless Earbuds", "BT Headphones"), which the old TV-first ordering swallowed
+        // — classifying a connected BT route as TV made selectAudioSink(BT) fail and the
+        // TV fail-safe forcibly reroute audio away from the user's headphones. Wired/USB
+        // tokens are checked first for the same reason against the BT "headset" keyword.
         val label = (route.name?.toString().orEmpty() + " " + route.id).lowercase()
         return when {
-            label.contains("miracast") || label.contains("wireless") ||
-                label.contains("tv") || label.contains("hdmi") || label.contains("submix") -> AudioSink.TV
+            label.contains("usb") || label.contains("wired") -> AudioSink.PC
             label.contains("bluetooth") || label.contains("a2dp") || label.contains("headset") ||
-                label.contains("buds") || label.contains("ear") -> AudioSink.BT
+                label.contains("buds") || label.contains("earbud") -> AudioSink.BT
+            label.contains("miracast") || label.contains("cast") || label.contains("tv") ||
+                label.contains("hdmi") || label.contains("submix") || label.contains("wireless display") -> AudioSink.TV
             label.contains("speaker") || label.contains("phone") || label.contains("device") ||
-                label.contains("default") -> AudioSink.PC
+                label.contains("builtin") || label.contains("default") -> AudioSink.PC
             else -> null
         }
     }
@@ -1182,17 +1206,26 @@ class HardwareBridge(
                         }
                     }
                 }
-                if (newestDocId.isNotBlank() && newestName != dismissedDropName) {
+                if (newestDocId.isNotBlank()) {
                     val fileUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, newestDocId)
-                    newestName to fileUri.toString()
+                    Triple(newestName, fileUri.toString(), newestTs)
                 } else {
-                    "" to ""
+                    Triple("", "", 0L)
                 }
-            }.getOrDefault("" to "")
+            }.getOrDefault(Triple("", "", 0L))
 
             mainHandler.post {
+                // Suppression is decided on the main thread against the live dismissed
+                // state so a dismissal racing this scan can't resurrect the chip, and a
+                // same-named file with a NEWER mtime than the dismissal (a re-dropped or
+                // updated APK) re-shows instead of being suppressed forever.
+                val suppressed = found.first.isNotBlank() &&
+                    found.first == dismissedDropName &&
+                    found.third <= dismissedDropAtMs
+                val name = if (suppressed) "" else found.first
+                val fileUri = if (suppressed) "" else found.second
                 store.updateRuntime {
-                    it.copy(latestDropApkName = found.first, latestDropApkUri = found.second)
+                    it.copy(latestDropApkName = name, latestDropApkUri = fileUri)
                 }
             }
         }
@@ -1200,6 +1233,7 @@ class HardwareBridge(
 
     fun dismissCurrentDrop() {
         dismissedDropName = store.runtime.latestDropApkName
+        dismissedDropAtMs = System.currentTimeMillis()
         store.updateRuntime { it.copy(latestDropApkName = "", latestDropApkUri = "") }
     }
 

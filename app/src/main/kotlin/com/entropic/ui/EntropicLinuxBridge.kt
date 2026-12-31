@@ -20,7 +20,7 @@ import android.net.Uri
 import android.os.Build
 import android.widget.Toast
 import java.util.Locale
-import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.max
 import kotlin.math.min
 
 /**
@@ -130,7 +130,12 @@ object EntropicLinuxBridge {
     var latestSnapshot: EntropicLinuxSnapshot = EntropicLinuxSnapshot()
         private set
 
-    private val customIconCache = ConcurrentHashMap<String, Bitmap>()
+    // Bounded (unlike the old unbounded ConcurrentHashMap): if the provider mints a new
+    // document URI per icon change, every distinct URI decodes a new bitmap for the
+    // process lifetime — LRU eviction keeps the memory footprint capped instead.
+    private val customIconCache = object : android.util.LruCache<String, Bitmap>(8 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap): Int = max(1, value.byteCount / 1024)
+    }
 
     fun isDistroLaunchKey(key: String): Boolean = key.startsWith(DISTRO_KEY_PREFIX)
 
@@ -152,17 +157,22 @@ object EntropicLinuxBridge {
 
     /**
      * Resolves an EntropicLinux `<activity-alias>` class name to its canonical `distro_id`.
-     * Checks known alias map, live `DistroContentProvider` snapshot, and ActivityInfo meta-data.
+     * The live `DistroContentProvider` snapshot is the source of truth (it tracks re-mapped
+     * aliases); the compiled-in known-alias map and ActivityInfo meta-data are fallbacks
+     * for pre-v1.0.0 providers.
      */
     fun resolveDistroIdForComponent(context: Context, packageName: String, activityName: String): String? {
-        if (packageName != PACKAGE_NAME || activityName.isBlank()) return null
-        val normalized = if (activityName.startsWith(".")) "$PACKAGE_NAME$activityName" else activityName
-        knownAliasToDistroId[normalized]?.let { return it }
+        if (activityName.isBlank()) return null
+        val normalized = if (activityName.startsWith(".")) "$packageName$activityName" else activityName
 
         latestSnapshot.distros.firstOrNull { d ->
-            d.launchComponent.isNotBlank() &&
+            (packageName == PACKAGE_NAME || d.launchPackage == packageName) &&
+                d.launchComponent.isNotBlank() &&
                 (d.launchComponent == normalized || normalized.endsWith(d.launchComponent))
         }?.let { return it.id }
+
+        if (packageName != PACKAGE_NAME) return null
+        knownAliasToDistroId[normalized]?.let { return it }
 
         // Read manifest <meta-data android:name="com.entropic.linux.DISTRO_ID" /> defensively
         val metaId = runCatching {
@@ -284,7 +294,7 @@ object EntropicLinuxBridge {
                 }
             }.getOrNull()
             if (decoded != null) {
-                customIconCache[distro.customIconUri] = decoded
+                customIconCache.put(distro.customIconUri, decoded)
                 return BitmapDrawable(context.resources, decoded)
             }
         }
@@ -347,23 +357,27 @@ object EntropicLinuxBridge {
     }
 
     fun sendDistroAction(context: Context, distroId: String, action: String) {
-        for (cls in listOf(CONTROL_TRAMPOLINE_CLASS, TRAMPOLINE_CLASS)) {
-            val intent = Intent(Intent.ACTION_VIEW).apply {
-                component = ComponentName(PACKAGE_NAME, cls)
-                putExtra(EXTRA_DISTRO_ID, distroId)
-                putExtra(EXTRA_UI_ACTION, action)
-                if (action == UI_ACTION_SAFE_2D) {
-                    putExtra(EXTRA_SAFE_GRAPHICS, true)
-                }
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        // Control actions (SUSPEND / STOP / UI_ACTION_SAFE_2D) go exclusively through the
+        // control trampoline. Falling back to the LAUNCH trampoline would make a legacy
+        // EntropicLinux (one predating DistroControlTrampolineActivity) treat the
+        // unrecognized UI_ACTION extra as a plain launch — "Stop Session" would start or
+        // foreground the distro instead of stopping it. On failure, degrade to Console.
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            component = ComponentName(PACKAGE_NAME, CONTROL_TRAMPOLINE_CLASS)
+            putExtra(EXTRA_DISTRO_ID, distroId)
+            putExtra(EXTRA_UI_ACTION, action)
+            if (action == UI_ACTION_SAFE_2D) {
+                putExtra(EXTRA_SAFE_GRAPHICS, true)
             }
-            val started = runCatching {
-                context.startActivity(intent)
-                true
-            }.getOrDefault(false)
-            if (started) return
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         }
-        openConsole(context)
+        val started = runCatching {
+            context.startActivity(intent)
+            true
+        }.getOrDefault(false)
+        if (!started) {
+            openConsole(context, focusDistroId = distroId)
+        }
     }
 
     fun openConsole(context: Context, focusDistroId: String? = null) {
@@ -393,7 +407,7 @@ object EntropicLinuxBridge {
     }
 
     fun clearIconCache() {
-        customIconCache.clear()
+        customIconCache.evictAll()
     }
 
     private fun Cursor.optStr(idx: Int): String =
