@@ -769,7 +769,7 @@ class SearchCapsuleOverlay(
     private fun positionCapsule() {
         if (width <= 0 || height <= 0) return
         val layoutState = store.layout
-        val isTv = layoutState.scales.tvSafeMarginDp >= 24
+        val isTv = layoutState.activeProfile == ScaleProfileMode.TV
         val anchors = DatumAnchors.compute(context, width, height, isTv)
         val capW = anchors.oneThirdWidthPx.coerceAtMost(width)
         val capH = computeTargetCapsuleHeightPx().coerceAtLeast(context.dp(44))

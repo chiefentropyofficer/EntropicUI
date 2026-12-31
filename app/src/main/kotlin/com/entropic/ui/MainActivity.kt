@@ -120,6 +120,7 @@ class MainActivity : Activity() {
         store.addListener(storeListener)
         hardware.start()
         renderDirtyLayers(forceAll = true)
+        requestRuntimePermissionsIfNeeded()
 
         if (!store.layout.firstLaunchDone && !firstLaunchChecked) {
             firstLaunchChecked = true
@@ -128,6 +129,33 @@ class MainActivity : Activity() {
                     openAudioWizard(isFirstLaunch = true)
                 }
             }, 350L)
+        }
+    }
+
+    private fun requestRuntimePermissionsIfNeeded() {
+        val needed = ArrayList<String>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                needed.add(android.Manifest.permission.BLUETOOTH_CONNECT)
+            }
+        }
+        if (checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            needed.add(android.Manifest.permission.ACCESS_FINE_LOCATION)
+        }
+        if (needed.isNotEmpty()) {
+            requestPermissions(needed.toTypedArray(), REQ_RUNTIME_PERMISSIONS)
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_RUNTIME_PERMISSIONS) {
+            hardware.refreshBluetooth()
+            hardware.refreshWifi()
         }
     }
 
@@ -147,6 +175,16 @@ class MainActivity : Activity() {
         DesktopContextMenu.dismiss()
         DesktopPopovers.dismiss()
         store.flushNow()
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        DesktopContextMenu.dismiss()
+        DesktopPopovers.dismiss()
+        searchOverlay.handleEscape()
+        if (appDrawerOverlay.isOpen) appDrawerOverlay.close()
+        if (settingsOverlay.isDrawerOpen) settingsOverlay.close()
     }
 
     override fun onDestroy() {
@@ -331,7 +369,7 @@ class MainActivity : Activity() {
         }
 
         val initialRailH = dp(
-            if (store.layout.scales.tvSafeMarginDp >= 24) DatumTokens.RAIL_HEIGHT_TV_DP
+            if (store.layout.activeProfile == ScaleProfileMode.TV) DatumTokens.RAIL_HEIGHT_TV_DP
             else DatumTokens.RAIL_HEIGHT_PHONE_DP
         )
         shellContainer.addView(topBar, LinearLayout.LayoutParams(
@@ -438,7 +476,7 @@ class MainActivity : Activity() {
         val rt = store.runtime
 
         // Flush edge-to-edge Band 1 & Band 3; TV overscan only applies when explicitly enabled
-        val isTv = layoutState.scales.tvSafeMarginDp >= 24
+        val isTv = layoutState.activeProfile == ScaleProfileMode.TV
         val overscanPx = if (isTv) dp(16) else 0
         if (shellContainer.paddingLeft != overscanPx || shellContainer.paddingTop != overscanPx) {
             shellContainer.setPadding(overscanPx, overscanPx, overscanPx, overscanPx)
@@ -598,7 +636,7 @@ class MainActivity : Activity() {
         val provenColor = DatumTokens.provenColor(theme)
         val cautionColor = DatumTokens.cautionColor(theme)
         val stopColor = DatumTokens.stopColor(theme)
-        val isTv = scales.tvSafeMarginDp >= 24
+        val isTv = layoutState.activeProfile == ScaleProfileMode.TV
         val railTextSp = (scales.trayIconDp * 0.62f).coerceIn(11.5f, if (isTv) 18f else 15f)
         val railPadH = dp(if (isTv) 16 else 12)
 
@@ -668,26 +706,30 @@ class MainActivity : Activity() {
         topBar.gravity = Gravity.CENTER_VERTICAL
 
         // 1. Cast segment (typography carries state; zero decorative LED dots or icons)
-        val castIsLive = rt.castPhase.equals(EntropicCastBridge.PHASE_CASTING, ignoreCase = true) || rt.isProjecting
+        val castIsCasting = rt.castPhase.equals(EntropicCastBridge.PHASE_CASTING, ignoreCase = true)
         val castIsProbing = rt.castPhase.equals(EntropicCastBridge.PHASE_PROBING, ignoreCase = true)
+        val castIsPaused = rt.castPhase.equals(EntropicCastBridge.PHASE_PAUSED, ignoreCase = true)
         val castIsBlocked = rt.castPhase.equals(EntropicCastBridge.PHASE_ERROR, ignoreCase = true)
+        val castIsLive = castIsCasting || rt.isProjecting
         val castTarget = rt.castTargetName.ifBlank { rt.externalDisplayName }.take(18)
         val castLabel = when {
             castIsLive && castTarget.isNotBlank() -> "Cast · $castTarget"
             castIsLive -> "Cast · Live"
+            castIsPaused && castTarget.isNotBlank() -> "Cast · $castTarget (Paused)"
+            castIsPaused -> "Cast · Paused"
             castIsProbing -> "Cast · Probing"
             castIsBlocked -> "Cast · Blocked"
             else -> "Cast"
         }
         val castTextCol = when {
             castIsLive -> accentColor
-            castIsProbing -> cautionColor
+            castIsPaused || castIsProbing -> cautionColor
             castIsBlocked -> stopColor
             else -> fgColor
         }
         val castUnderline = when {
             castIsLive -> accentColor
-            castIsProbing -> cautionColor
+            castIsPaused || castIsProbing -> cautionColor
             castIsBlocked -> stopColor
             else -> null
         }
@@ -701,8 +743,8 @@ class MainActivity : Activity() {
             hardware.openCastSurface()
         })
 
-        // 2. Conditional 1-tap Stop segment directly beside Cast when active
-        if (rt.entropicCastInstalled && (castIsLive || castIsProbing)) {
+        // 2. Conditional 1-tap Stop segment directly beside Cast when an EntropicCast session is active/paused
+        if (rt.entropicCastInstalled && (castIsCasting || castIsProbing || castIsPaused)) {
             topBar.addView(makeHairlineV())
             topBar.addView(makeRailTextSegment("Stop", stopColor, bold = true) {
                 hardware.stopActiveCast()
@@ -971,9 +1013,10 @@ class MainActivity : Activity() {
                 batteryTextRef = batTv
                 addView(batTv)
                 setOnClickListener {
-                    val stateStr = if (rt.isCharging) "Charging" else "Battery"
-                    val tStr = String.format(Locale.getDefault(), "%.1f°C", rt.batteryTempC)
-                    Toast.makeText(this@MainActivity, "$stateStr ${rt.batteryPct}% · $tStr", Toast.LENGTH_SHORT).show()
+                    val liveRt = store.runtime
+                    val stateStr = if (liveRt.isCharging) "Charging" else "Battery"
+                    val tStr = String.format(Locale.getDefault(), "%.1f°C", liveRt.batteryTempC)
+                    Toast.makeText(this@MainActivity, "$stateStr ${liveRt.batteryPct}% · $tStr", Toast.LENGTH_SHORT).show()
                 }
             }
             TrayItemId.CLOCK -> TextView(this).apply {
@@ -1054,7 +1097,7 @@ class MainActivity : Activity() {
         val scales = layoutState.scales
 
         val baseDensity = (1.0f / max(rows * 0.72f, cols * 0.44f)).coerceIn(0.42f, 1.0f)
-        val isTv = scales.tvSafeMarginDp >= 24
+        val isTv = layoutState.activeProfile == ScaleProfileMode.TV
         val anchors = DatumAnchors.compute(
             context = this,
             viewportWidthPx = rootFrame.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels,
@@ -1182,7 +1225,7 @@ class MainActivity : Activity() {
             // Left: text-only Apps trigger (owns the App Drawer — no floating bottom-right icon)
             val appsBtn = TextView(this).apply {
                 text = "Apps"
-                textSize = if (isTv) 16f else 13f
+                textSize = DatumTokens.tvScale(13f, isTv)
                 typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                 setTextColor(fgCol)
                 gravity = Gravity.CENTER
@@ -1201,14 +1244,18 @@ class MainActivity : Activity() {
                 }
                 setOnClickListener {
                     dismissOtherSheets("apps")
-                    appDrawerOverlay.toggle()
+                    if (store.layout.appDrawerEnabled) {
+                        appDrawerOverlay.toggle()
+                    } else {
+                        openAllAppsModal()
+                    }
                 }
             }
             band3.addView(appsBtn, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT
             ))
 
-            // Center: pinned app labels + inline + Pin trigger
+            // Center: scrollable pinned app labels + inline + Pin trigger
             val centerStrip = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -1270,7 +1317,15 @@ class MainActivity : Activity() {
             centerStrip.addView(pinAddBtn, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
             ))
-            band3.addView(centerStrip, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+            val centerScroller = android.widget.HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+                isFillViewport = true
+                addView(
+                    centerStrip,
+                    FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                )
+            }
+            band3.addView(centerScroller, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
 
             // Right: tabular mono layout/scale readout
             val gridLabel = if (rows == 1 && cols == 2) "2:1" else "${rows}×${cols}"
@@ -1300,7 +1355,15 @@ class MainActivity : Activity() {
                 onAddApps = { openDockPicker() },
                 onIconContextMenu = { idx, pkg, x, y -> showDockIconMenu(idx, pkg, x, y) },
                 onDockContextMenu = { x, y -> showDockBarMenu(x, y) },
-                onHoverAppLabel = { label -> updateDockHoverLabel(label) }
+                onHoverAppLabel = { label -> updateDockHoverLabel(label) },
+                onOpenApps = {
+                    dismissOtherSheets("apps")
+                    if (store.layout.appDrawerEnabled) {
+                        appDrawerOverlay.toggle()
+                    } else {
+                        openAllAppsModal()
+                    }
+                }
             )
             activeDockView = dockView
             dockHolder.addView(dockView, FrameLayout.LayoutParams(
@@ -1534,7 +1597,7 @@ class MainActivity : Activity() {
     private fun showDesktopCanvasMenu(x: Float, y: Float) {
         val ls = store.layout
         val actions = listOf(
-            ContextAction("Open App Drawer") { appDrawerOverlay.open() },
+            ContextAction("Open App Drawer") { openAllAppsModal() },
             ContextAction("Theme Studio") { openThemeStudio() },
             ContextAction("Open Settings") { settingsOverlay.open() },
             ContextAction("Grid → 1×2 (Default)", dividerAbove = true) {
@@ -1724,5 +1787,6 @@ class MainActivity : Activity() {
     companion object {
         private const val REQ_PICK_LOCAL_IMAGE = 1001
         private const val REQ_PICK_DROP_FOLDER = 1002
+        private const val REQ_RUNTIME_PERMISSIONS = 1003
     }
 }

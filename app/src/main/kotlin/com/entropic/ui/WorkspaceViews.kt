@@ -430,7 +430,8 @@ class FloatingDockView(
     private val onAddApps: () -> Unit,
     private val onIconContextMenu: (index: Int, pkg: String, rawX: Float, rawY: Float) -> Unit,
     private val onDockContextMenu: (rawX: Float, rawY: Float) -> Unit,
-    private val onHoverAppLabel: (String?) -> Unit = {}
+    private val onHoverAppLabel: (String?) -> Unit = {},
+    private val onOpenApps: () -> Unit = {}
 ) : LinearLayout(context) {
 
     init {
@@ -458,6 +459,55 @@ class FloatingDockView(
         val gap = context.dp(10)
         val inwardShiftPx = context.dpF(((hoverFactor - 1f) * 26f).coerceIn(0f, 12f))
         val accentCol = safeColor(theme.accent)
+
+        // Apps button for left/right (and floating) docks
+        val appsBtn = TextView(context).apply {
+            text = "Apps"
+            textSize = 11f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setTextColor(DatumTokens.inkColor(theme))
+            gravity = Gravity.CENTER
+            isClickable = true
+            isFocusable = true
+            contentDescription = "Apps"
+            val idleBg = DatumDrawables.flatPlate(
+                context = context,
+                bgColor = DatumTokens.wellColor(theme),
+                strokeColor = DatumTokens.ruleColor(theme),
+                radiusDp = DatumTokens.RADIUS_WELL_DP
+            )
+            val hovBg = DatumDrawables.flatPlate(
+                context = context,
+                bgColor = DatumTokens.hoverPlateColor(theme),
+                strokeColor = accentCol,
+                radiusDp = DatumTokens.RADIUS_WELL_DP
+            )
+            background = idleBg
+            setOnHoverListener { _, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_HOVER_ENTER -> {
+                        background = hovBg
+                        if (dockConfig.dockShowLabelsOnHover) onHoverAppLabel("Apps")
+                    }
+                    MotionEvent.ACTION_HOVER_EXIT -> {
+                        background = idleBg
+                        onHoverAppLabel(null)
+                    }
+                }
+                false
+            }
+            setOnClickListener { onOpenApps() }
+        }
+        addView(appsBtn, LinearLayout.LayoutParams(iconPx, iconPx).apply {
+            if (isVertical) bottomMargin = gap else marginEnd = gap
+        })
+
+        val pinsContainer = LinearLayout(context).apply {
+            orientation = if (isVertical) VERTICAL else HORIZONTAL
+            gravity = Gravity.CENTER
+            clipChildren = false
+            clipToPadding = false
+        }
 
         dockConfig.dockPackages.forEachIndexed { idx, pkg ->
             val app = AppCatalog.getApp(context, pkg)
@@ -550,7 +600,27 @@ class FloatingDockView(
                 }
             }
             itemContainer.attachDesktopContextMenu { x, y -> onIconContextMenu(idx, pkg, x, y) }
-            addView(itemContainer)
+            pinsContainer.addView(itemContainer)
+        }
+
+        if (dockConfig.dockPackages.isNotEmpty()) {
+            if (isVertical) {
+                val scroller = android.widget.ScrollView(context).apply {
+                    isVerticalScrollBarEnabled = false
+                    addView(pinsContainer)
+                }
+                addView(scroller, LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 0, 1f
+                ))
+            } else {
+                val scroller = android.widget.HorizontalScrollView(context).apply {
+                    isHorizontalScrollBarEnabled = false
+                    addView(pinsContainer)
+                }
+                addView(scroller, LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+                ))
+            }
         }
 
         val isDockEmpty = dockConfig.dockPackages.isEmpty()

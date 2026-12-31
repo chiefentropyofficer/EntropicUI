@@ -417,7 +417,7 @@ object ThemeStudioModal {
         var showGeneratorControls = false
         val lockedKeys = HashSet<String>()
 
-        val originalTheme = store.theme
+        var originalTheme = store.theme
         var livePreviewDesktop = true
         var appliedAndKept = false
 
@@ -979,7 +979,7 @@ object ThemeStudioModal {
             ) { name ->
                 val clean = name.ifBlank { "Custom Theme" }
                 draft = draft.copy(name = clean)
-                appliedAndKept = true
+                originalTheme = draft
                 store.saveCustomTheme(draft)
                 store.updateTheme { draft }
                 refreshPreview()
@@ -1000,7 +1000,7 @@ object ThemeStudioModal {
 
         dialog.setContentView(root)
         val dm = context.resources.displayMetrics
-        val isTv = store.layout.scales.tvSafeMarginDp >= 24
+        val isTv = store.layout.activeProfile == ScaleProfileMode.TV
         val anchors = DatumAnchors.compute(context, dm.widthPixels, dm.heightPixels, isTv)
         val workbenchH = (dm.heightPixels - anchors.topRailHeightPx - context.dp(1)).coerceAtLeast(context.dp(280))
         dialog.window?.let { win ->

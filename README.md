@@ -2,7 +2,7 @@
 
 **A zero-dependency, desktop-first Android Home Launcher engineered for wireless projection, external displays, pointer + keyboard workstations, and seamless coexistence with [EntropicLinux](https://github.com/chiefentropyofficer/entropiclinux).**
 
-EntropicUI rejects the stretched-phone aesthetic of conventional Android launchers. Built directly on the native Android SDK and `kotlin-stdlib` with **zero AndroidX, Material, or third-party framework bloat**, it turns an Android phone or tablet into a responsive, glassmorphic desktop shell — whether running completely standalone or paired alongside EntropicLinux's bare-metal ARM64 Linux container hypervisor.
+EntropicUI rejects the stretched-phone aesthetic of conventional Android launchers. Built directly on the native Android SDK and `kotlin-stdlib` with **zero AndroidX, Material, or third-party framework bloat**, it turns an Android phone or tablet into a responsive, flat hairline-framed desktop shell — whether running completely standalone or paired alongside EntropicLinux's bare-metal ARM64 Linux container hypervisor.
 
 ---
 
@@ -21,11 +21,10 @@ EntropicUI rejects the stretched-phone aesthetic of conventional Android launche
 |   +-------------------------------+                                             |
 |                                                                                 |
 |                      [  Floating Search Capsule (AABB-Solved)  ]                |
-|            +-------------------------------------------+                        |
-|            |    [App]  [App]  [Linux•]  [App]  [+]     |           [::: Apps •] |
-|            +-------------------------------------------+                        |
 +---------------------------------------------------------------------------------+
-                                                              * Shown only when active / installed
+| [Apps] |  [Pinned App]  [Pinned App]  [+ Pin]                   | 2:1 · Phone   |
++---------------------------------------------------------------------------------+
+                                                             * Shown only when active / installed
 ```
 
 ### What Makes EntropicUI Different
@@ -35,8 +34,8 @@ EntropicUI rejects the stretched-phone aesthetic of conventional Android launche
    - **Precision Hardware & Clock Telemetry:** Minute-aligned clock scheduling synchronized with `ACTION_TIME_TICK` / timezone changes, live `AudioManager.AudioDeviceCallback` + `Settings.System` volume observer, DisplayManager hot-plug auto-switching (`Phone` ↔ `TV` profiles including startup projection detection), HID mouse/keyboard sensing, Wi-Fi RSSI, `0.1°C` battery thermals, and incoming Drop Folder APK detection.
    - **Flicker-Free In-Place Updates:** Continuous telemetry updates mutate active tray drawables and text handles in place instead of tearing down and recreating the top bar, keeping mouse hover highlights and anchored popovers rock-solid.
 
-2. **Bottom-Right Desktop App Drawer (Start Menu + Ubuntu App Collection)**
-   - A compact, floating popup anchored above the bottom-right corner trigger — **never** a full-screen mobile overlay.
+2. **Desktop App Drawer (Start Menu + Ubuntu App Collection)**
+   - A compact, anchored popup opened from the dock's **Apps** button — **never** a full-screen mobile overlay.
    - Switch instantly between two desktop paradigms:
      - **Start Menu:** Windows-style 2-pane split with Pinned (Dock), live-tracked Recent apps, Quick Places, and a 3-column desktop app grid.
      - **Ubuntu Grid:** Modern Ubuntu App Collection with category pills (`All`, `Recent`, `Linux`, `Media`, `Web`, `Tools`, `Games`, `System`), instant fuzzy search, and spacious hoverable icon tiles.
@@ -96,7 +95,7 @@ EntropicUI rejects the stretched-phone aesthetic of conventional Android launche
 
 ## Building
 
-EntropicUI is structured for **Android CodeAssist** (and standard Gradle toolchains):
+EntropicUI is structured for **Android CodeAssist** via `app/module.toml` (no Gradle build files are included):
 - **Package:** `com.entropic.ui`
 - **SDK:** `minSdk = 30` (Android 11+), `compileSdk = 36`, `targetSdk = 36`
 - **Language / Dependencies:** Pure Kotlin (`kotlin-stdlib` only — zero AndroidX / Material / Coroutines dependencies)

@@ -612,21 +612,38 @@ class MiniSvgDrawable(
 
 object MiniSvgParser {
     private val attrRegex = Regex("""([a-zA-Z0-9_:-]+)\s*=\s*["']([^"']*)["']""")
-    private val tagRegex = Regex("""<(svg|path|circle|rect|ellipse|polygon|polyline|line)\b([^>]*)/?>""")
+    private val tagRegex = Regex("""<(/?)(svg|g|path|circle|rect|ellipse|polygon|polyline|line)\b([^>]*?)(/?)>""")
+
+    private data class GroupStyle(
+        val fill: String?,
+        val stroke: String?,
+        val strokeW: Float
+    )
 
     fun parse(svgXml: String): ParsedSvg? = runCatching {
         var vbX = 0f
         var vbY = 0f
         var vbW = 24f
         var vbH = 24f
-        var rootFill: String? = null
-        var rootStroke: String? = null
-        var rootStrokeW = 1.5f
+        val styleStack = ArrayDeque<GroupStyle>().apply {
+            addLast(GroupStyle(fill = null, stroke = null, strokeW = 1.5f))
+        }
         val shapes = ArrayList<SvgShape>()
 
         for (match in tagRegex.findAll(svgXml)) {
-            val tag = match.groupValues[1].lowercase()
-            val attrs = extractAttrs(match.groupValues[2])
+            val isClosing = match.groupValues[1] == "/"
+            val tag = match.groupValues[2].lowercase()
+            val rawAttrs = match.groupValues[3]
+            val isSelfClosing = match.groupValues[4] == "/"
+
+            if (isClosing) {
+                if (tag == "g" && styleStack.size > 1) {
+                    styleStack.removeLast()
+                }
+                continue
+            }
+
+            val attrs = extractAttrs(rawAttrs)
 
             if (tag == "svg") {
                 val vb = attrs["viewBox"] ?: attrs["viewbox"]
@@ -642,9 +659,29 @@ object MiniSvgParser {
                     attrs["width"]?.replace("px", "")?.toFloatOrNull()?.let { if (it > 0f) vbW = it }
                     attrs["height"]?.replace("px", "")?.toFloatOrNull()?.let { if (it > 0f) vbH = it }
                 }
-                rootFill = attrs["fill"]
-                rootStroke = attrs["stroke"]
-                attrs["stroke-width"]?.toFloatOrNull()?.let { rootStrokeW = it }
+                val base = styleStack.first()
+                styleStack.clear()
+                styleStack.addLast(
+                    GroupStyle(
+                        fill = attrs["fill"] ?: base.fill,
+                        stroke = attrs["stroke"] ?: base.stroke,
+                        strokeW = attrs["stroke-width"]?.toFloatOrNull() ?: base.strokeW
+                    )
+                )
+                continue
+            }
+
+            if (tag == "g") {
+                if (!isSelfClosing) {
+                    val parent = styleStack.last()
+                    styleStack.addLast(
+                        GroupStyle(
+                            fill = attrs["fill"] ?: parent.fill,
+                            stroke = attrs["stroke"] ?: parent.stroke,
+                            strokeW = attrs["stroke-width"]?.toFloatOrNull() ?: parent.strokeW
+                        )
+                    )
+                }
                 continue
             }
 
@@ -706,9 +743,10 @@ object MiniSvgParser {
                 path.fillType = Path.FillType.EVEN_ODD
             }
 
-            val rawFill = attrs["fill"] ?: rootFill
-            val rawStroke = attrs["stroke"] ?: rootStroke
-            val strokeW = attrs["stroke-width"]?.toFloatOrNull() ?: rootStrokeW
+            val inherited = styleStack.last()
+            val rawFill = attrs["fill"] ?: inherited.fill
+            val rawStroke = attrs["stroke"] ?: inherited.stroke
+            val strokeW = attrs["stroke-width"]?.toFloatOrNull() ?: inherited.strokeW
 
             val isCurrentFill = rawFill == null || rawFill.equals("currentColor", ignoreCase = true)
             val isCurrentStroke = rawStroke != null && rawStroke.equals("currentColor", ignoreCase = true)
@@ -853,6 +891,7 @@ object MiniSvgParser {
         var prevCmd = ' '
 
         while (r.hasNext()) {
+            val startPos = r.pos
             val next = r.peekChar() ?: break
             if (r.isCommand(next)) {
                 cmd = r.readCommand()
@@ -957,6 +996,7 @@ object MiniSvgParser {
                 }
                 else -> break
             }
+            if (r.pos == startPos) break
             prevCmd = cmd
         }
         return path

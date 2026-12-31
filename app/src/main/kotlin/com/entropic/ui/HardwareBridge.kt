@@ -21,6 +21,7 @@ import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.MediaRoute2Info
 import android.media.MediaRouter2
+import android.media.RouteDiscoveryPreference
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -121,6 +122,7 @@ class HardwareBridge(
     private val mediaRouter2: MediaRouter2? = runCatching { MediaRouter2.getInstance(appCtx) }.getOrNull()
 
     private var started = false
+    private var skipNextResumeRefresh = false
     private var foregroundActive = false
     private var pulseTickCount = 0
     private var dismissedDropName: String = ""
@@ -290,6 +292,20 @@ class HardwareBridge(
         }
     }
 
+    private val mediaRouteCallback = object : MediaRouter2.RouteCallback() {
+        override fun onRoutesAdded(routes: MutableList<MediaRoute2Info>) {
+            mainHandler.post { refreshAudioState() }
+        }
+
+        override fun onRoutesRemoved(routes: MutableList<MediaRoute2Info>) {
+            mainHandler.post { refreshAudioState() }
+        }
+
+        override fun onRoutesChanged(routes: MutableList<MediaRoute2Info>) {
+            mainHandler.post { refreshAudioState() }
+        }
+    }
+
     fun start() {
         if (started) return
         started = true
@@ -305,6 +321,13 @@ class HardwareBridge(
         runCatching { connectivityManager.registerDefaultNetworkCallback(networkCallback) }
         runCatching { launcherApps?.registerCallback(launcherAppsCallback, mainHandler) }
         runCatching { audioManager.registerAudioDeviceCallback(audioDeviceCallback, mainHandler) }
+        runCatching {
+            val pref = RouteDiscoveryPreference.Builder(
+                listOf(MediaRoute2Info.FEATURE_LIVE_AUDIO),
+                false
+            ).build()
+            mediaRouter2?.registerRouteCallback({ r -> mainHandler.post(r) }, mediaRouteCallback, pref)
+        }
         runCatching {
             appCtx.contentResolver.registerContentObserver(
                 Settings.System.CONTENT_URI,
@@ -324,7 +347,7 @@ class HardwareBridge(
             addAction(Intent.ACTION_TIME_CHANGED)
             addAction(Intent.ACTION_TIMEZONE_CHANGED)
         }
-        registerSafeReceiver(systemReceiver, filter)
+        registerSafeReceiver(systemReceiver, filter, exported = true)
 
         val pkgFilter = IntentFilter().apply {
             addAction(Intent.ACTION_PACKAGE_ADDED)
@@ -333,15 +356,19 @@ class HardwareBridge(
             addAction(Intent.ACTION_PACKAGE_REPLACED)
             addDataScheme("package")
         }
-        registerSafeReceiver(packageReceiver, pkgFilter)
+        registerSafeReceiver(packageReceiver, pkgFilter, exported = true)
 
         ensureLinuxProviderObserver()
         refreshAll(isInitial = true)
+        skipNextResumeRefresh = true
     }
 
     fun onForegroundResume() {
         if (!started) {
             start()
+            skipNextResumeRefresh = false
+        } else if (skipNextResumeRefresh) {
+            skipNextResumeRefresh = false
         } else {
             refreshAll(isInitial = false)
         }
@@ -358,6 +385,7 @@ class HardwareBridge(
     fun stop() {
         if (!started) return
         started = false
+        skipNextResumeRefresh = false
         foregroundActive = false
         mainHandler.removeCallbacks(foregroundPulseRunnable)
         mainHandler.removeCallbacks(catalogRefreshRunnable)
@@ -367,6 +395,7 @@ class HardwareBridge(
         runCatching { connectivityManager.unregisterNetworkCallback(networkCallback) }
         runCatching { launcherApps?.unregisterCallback(launcherAppsCallback) }
         runCatching { audioManager.unregisterAudioDeviceCallback(audioDeviceCallback) }
+        runCatching { mediaRouter2?.unregisterRouteCallback(mediaRouteCallback) }
         runCatching { appCtx.contentResolver.unregisterContentObserver(volumeSettingsObserver) }
         if (linuxObserverRegistered) {
             runCatching { appCtx.contentResolver.unregisterContentObserver(linuxProviderObserver) }
@@ -404,7 +433,6 @@ class HardwareBridge(
             if (snap.installed) {
                 mainHandler.post { ensureLinuxProviderObserver() }
             }
-            AppCatalog.invalidate()
             AppCatalog.loadLaunchableApps(appCtx, forceReload = true)
             mainHandler.post {
                 store.updateRuntime {
@@ -534,9 +562,9 @@ class HardwareBridge(
             return
         }
 
-        if (justDetached && !projecting) {
-            // Clean slate on disconnect so reconnect always starts fresh
-            clearAudioOverridesInternal()
+        if ((justDetached || isInitial) && !projecting) {
+            // Clean slate on disconnect (or cold start after unplug) so profile never stays stuck in TV
+            if (justDetached) clearAudioOverridesInternal()
             store.updateRuntime {
                 it.copy(
                     isProjecting = false,
@@ -547,7 +575,7 @@ class HardwareBridge(
             if (store.layout.autoSwitchProfiles && store.layout.activeProfile != ScaleProfileMode.PHONE) {
                 store.updateLayout(recordUndo = false) { it.copy(activeProfile = ScaleProfileMode.PHONE) }
             }
-            refreshAudioState()
+            if (justDetached) refreshAudioState()
             return
         }
 
@@ -628,13 +656,19 @@ class HardwareBridge(
                     }
                 }
             }
-            // Pull active Bluetooth HID peripherals (mouse/keyboard) via InputManager
-            for (id in inputManager.inputDeviceIds) {
-                val dev = inputManager.getInputDevice(id) ?: continue
-                if (dev.isVirtual || !dev.isExternal) continue
-                val n = dev.name?.trim().orEmpty()
-                if (n.isNotBlank() && !connectedNames.contains(n)) {
-                    connectedNames.add(n)
+            // Pull active Bluetooth HID peripherals (mouse/keyboard) matched against bonded BT devices
+            if (hasBluetoothConnectPermission()) {
+                val bondedNames = runCatching {
+                    @Suppress("MissingPermission")
+                    adapter?.bondedDevices.orEmpty().mapNotNull { it.name?.trim()?.lowercase() }.toSet()
+                }.getOrDefault(emptySet())
+                for (id in inputManager.inputDeviceIds) {
+                    val dev = inputManager.getInputDevice(id) ?: continue
+                    if (dev.isVirtual || !dev.isExternal) continue
+                    val n = dev.name?.trim().orEmpty()
+                    if (n.isNotBlank() && bondedNames.contains(n.lowercase()) && !connectedNames.contains(n)) {
+                        connectedNames.add(n)
+                    }
                 }
             }
         }
@@ -1140,9 +1174,14 @@ class HardwareBridge(
         }
     }
 
-    private fun registerSafeReceiver(receiver: BroadcastReceiver, filter: IntentFilter) {
+    private fun registerSafeReceiver(
+        receiver: BroadcastReceiver,
+        filter: IntentFilter,
+        exported: Boolean = false
+    ) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            appCtx.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            val flag = if (exported) Context.RECEIVER_EXPORTED else Context.RECEIVER_NOT_EXPORTED
+            appCtx.registerReceiver(receiver, filter, flag)
         } else {
             @Suppress("DEPRECATION")
             appCtx.registerReceiver(receiver, filter)

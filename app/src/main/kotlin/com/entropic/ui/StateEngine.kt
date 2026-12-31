@@ -717,12 +717,25 @@ class EntropicStore(context: Context) {
         listeners.toList().forEach { it.invoke() }
     }
 
+    private fun backupCorruptFile(file: File) {
+        if (!file.exists()) return
+        runCatching {
+            val bak = File(file.parentFile, "${file.name}.bak")
+            if (bak.exists()) bak.delete()
+            file.renameTo(bak)
+        }
+    }
+
     private fun loadTheme(): ThemeState = runCatching {
         if (themeFile.exists()) ThemeState.fromJson(JSONObject(themeFile.readText())) else ThemeState()
+    }.onFailure {
+        backupCorruptFile(themeFile)
     }.getOrDefault(ThemeState())
 
     private fun loadLayout(): LayoutState = runCatching {
         if (layoutFile.exists()) LayoutState.fromJson(JSONObject(layoutFile.readText())) else LayoutState()
+    }.onFailure {
+        backupCorruptFile(layoutFile)
     }.getOrDefault(LayoutState())
 
     private fun loadCustomThemes(): List<ThemeState> = runCatching {
@@ -733,6 +746,8 @@ class EntropicStore(context: Context) {
                 arr.optJSONObject(i)?.let { add(ThemeState.fromJson(it)) }
             }
         }
+    }.onFailure {
+        backupCorruptFile(customThemesFile)
     }.getOrDefault(emptyList())
 
     fun allAvailableThemes(): List<ThemeState> = ThemePresets.all + customThemes

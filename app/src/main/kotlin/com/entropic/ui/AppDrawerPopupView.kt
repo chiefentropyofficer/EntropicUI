@@ -99,6 +99,7 @@ class AppDrawerOverlay(
     }
 
     fun open() {
+        if (!store.layout.appDrawerEnabled) return
         DesktopContextMenu.dismiss()
         DesktopPopovers.dismiss()
         isOpen = true
@@ -269,7 +270,7 @@ class AppDrawerOverlay(
         val availW = if (width > 0) width else dm.widthPixels
         val availH = if (height > 0) height else dm.heightPixels
 
-        val isTv = ls.scales.tvSafeMarginDp >= 24
+        val isTv = ls.activeProfile == ScaleProfileMode.TV
         val anchors = DatumAnchors.compute(
             context = context,
             viewportWidthPx = availW,

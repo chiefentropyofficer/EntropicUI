@@ -32,11 +32,14 @@ data class EntropicCastSnapshot(
     val isProbing: Boolean
         get() = phase.equals(EntropicCastBridge.PHASE_PROBING, ignoreCase = true)
 
+    val isPaused: Boolean
+        get() = phase.equals(EntropicCastBridge.PHASE_PAUSED, ignoreCase = true)
+
     val isBlocked: Boolean
         get() = phase.equals(EntropicCastBridge.PHASE_ERROR, ignoreCase = true)
 
     val isActive: Boolean
-        get() = isLive || isProbing
+        get() = isLive || isProbing || isPaused
 
     val signature: String
         get() = "$installed|$phase|$targetName|$activePack|$sealed"

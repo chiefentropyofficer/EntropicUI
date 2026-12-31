@@ -89,6 +89,9 @@ object DatumTokens {
     const val TICK_STROKE_DP = 2f
     const val TV_SCALE_MULTIPLIER = 1.35f
 
+    fun tvScale(base: Float, isTv: Boolean): Float =
+        if (isTv) base * TV_SCALE_MULTIPLIER else base
+
     fun flatRect(
         context: Context,
         fillColor: Int,

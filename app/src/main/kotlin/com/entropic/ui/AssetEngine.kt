@@ -6,9 +6,11 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.media.ExifInterface
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -238,9 +240,20 @@ object AssetRepository {
                 val decodeOpts = BitmapFactory.Options().apply {
                     inSampleSize = calculateSampleSize(boundsOpts.outWidth, boundsOpts.outHeight, 1920)
                 }
-                val bmp = appCtx.contentResolver.openInputStream(uri)?.use {
+                val rawBmp = appCtx.contentResolver.openInputStream(uri)?.use {
                     BitmapFactory.decodeStream(it, null, decodeOpts)
                 } ?: return@runCatching null
+
+                val orientation = runCatching {
+                    appCtx.contentResolver.openInputStream(uri)?.use {
+                        ExifInterface(it).getAttributeInt(
+                            ExifInterface.TAG_ORIENTATION,
+                            ExifInterface.ORIENTATION_NORMAL
+                        )
+                    } ?: ExifInterface.ORIENTATION_NORMAL
+                }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+
+                val bmp = applyExifOrientation(rawBmp, orientation)
 
                 val fileName = "local_${System.currentTimeMillis()}.jpg"
                 val outFile = File(backdropsDir(appCtx), fileName)
@@ -252,6 +265,31 @@ object AssetRepository {
             }.getOrNull()
             mainHandler.post { onDone(storedName) }
         }
+    }
+
+    private fun applyExifOrientation(bitmap: Bitmap, orientation: Int): Bitmap {
+        val matrix = Matrix()
+        when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+            ExifInterface.ORIENTATION_TRANSPOSE -> {
+                matrix.postRotate(90f)
+                matrix.postScale(-1f, 1f)
+            }
+            ExifInterface.ORIENTATION_TRANSVERSE -> {
+                matrix.postRotate(270f)
+                matrix.postScale(-1f, 1f)
+            }
+            else -> return bitmap
+        }
+        return runCatching {
+            val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+            if (rotated !== bitmap) bitmap.recycle()
+            rotated
+        }.getOrDefault(bitmap)
     }
 
     fun searchIconify(
@@ -389,7 +427,9 @@ object AssetRepository {
 
     fun cacheSizeLabel(context: Context): String {
         val iconBytes = iconsDir(context).listFiles()?.sumOf { it.length() } ?: 0L
-        val bgBytes = backdropsDir(context).listFiles()?.sumOf { it.length() } ?: 0L
+        val bgBytes = backdropsDir(context).listFiles()
+            ?.filter { it.name.startsWith("wh_") }
+            ?.sumOf { it.length() } ?: 0L
         val totalKb = (iconBytes + bgBytes) / 1024L
         return if (totalKb >= 1024L) String.format("%.1f MB", totalKb / 1024f) else "$totalKb KB"
     }
@@ -398,7 +438,9 @@ object AssetRepository {
         svgMemCache.evictAll()
         bitmapMemCache.evictAll()
         iconsDir(context).listFiles()?.forEach { runCatching { it.delete() } }
-        backdropsDir(context).listFiles()?.forEach { runCatching { it.delete() } }
+        backdropsDir(context).listFiles()
+            ?.filter { it.name.startsWith("wh_") }
+            ?.forEach { runCatching { it.delete() } }
     }
 
     private fun httpGetString(urlStr: String): String? = runCatching {

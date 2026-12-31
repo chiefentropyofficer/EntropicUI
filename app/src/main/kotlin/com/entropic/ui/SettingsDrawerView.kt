@@ -198,7 +198,7 @@ class SettingsDrawerOverlay(
         val layoutState = store.layout
 
         val drawerGravity = if (layoutState.dockPosition == DockPosition.RIGHT) Gravity.START else Gravity.END
-        val isTv = store.layout.scales.tvSafeMarginDp >= 24
+        val isTv = store.layout.activeProfile == ScaleProfileMode.TV
         val anchors = DatumAnchors.compute(
             context = context,
             viewportWidthPx = resources.displayMetrics.widthPixels,

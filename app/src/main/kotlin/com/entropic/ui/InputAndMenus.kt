@@ -65,13 +65,16 @@ object AppCatalog {
     private const val RECENT_KEY = "recent_launch_keys"
     private const val MAX_RECENT = 16
 
+    private data class CatalogSnapshot(
+        val apps: List<InstalledApp>,
+        val byKey: ConcurrentHashMap<String, InstalledApp>
+    )
+
     @Volatile
-    private var cachedApps: List<InstalledApp>? = null
-    private val appByKey = ConcurrentHashMap<String, InstalledApp>()
+    private var snapshot: CatalogSnapshot? = null
 
     fun invalidate() {
-        cachedApps = null
-        appByKey.clear()
+        snapshot = null
     }
 
     /**
@@ -86,7 +89,7 @@ object AppCatalog {
      */
     fun loadLaunchableApps(context: Context, forceReload: Boolean = false): List<InstalledApp> {
         if (!forceReload) {
-            cachedApps?.let { return it }
+            snapshot?.apps?.let { return it }
         }
         val appCtx = context.applicationContext
         val pm = appCtx.packageManager
@@ -241,15 +244,15 @@ object AppCatalog {
                 .thenBy { it.label.lowercase(Locale.getDefault()) }
         )
 
-        cachedApps = result
-        appByKey.clear()
-        appByKey.putAll(keyMap)
+        val nextSnapshot = CatalogSnapshot(result, ConcurrentHashMap(keyMap))
+        snapshot = nextSnapshot
         return result
     }
 
     fun getApp(context: Context, key: String): InstalledApp? {
         if (key.isBlank()) return null
-        appByKey[key]?.let { return it }
+        val snap = snapshot
+        snap?.byKey?.get(key)?.let { return it }
 
         // Handle EntropicLinux provider distro launch keys (`entropic-distro:<id>`)
         if (EntropicLinuxBridge.isDistroLaunchKey(key)) {
@@ -266,7 +269,7 @@ object AppCatalog {
                 isRunning = distro.isRunning,
                 badgeText = if (distro.isRunning) "LIVE" else "LINUX",
                 category = AppCategory.LINUX
-            ).also { appByKey[key] = it }
+            ).also { snap?.byKey?.put(key, it) }
         }
 
         val pm = context.packageManager
@@ -303,7 +306,7 @@ object AppCatalog {
                             else -> "ALT"
                         },
                         category = if (resolvedDistroId.isNotBlank()) AppCategory.LINUX else classifyApp(cn.packageName, ai.applicationInfo)
-                    ).also { appByKey[key] = it }
+                    ).also { snap?.byKey?.put(key, it) }
                 }
                 // Fallback: if alias was disabled but maps to a deployed EntropicLinux distro
                 if (resolvedDistroId.isNotBlank()) {
@@ -326,7 +329,7 @@ object AppCatalog {
                 icon = pm.getApplicationIcon(info),
                 launchKey = pkg,
                 category = classifyApp(pkg, info)
-            ).also { appByKey[key] = it }
+            ).also { snap?.byKey?.put(key, it) }
         }.getOrNull()
     }
 
@@ -525,14 +528,6 @@ object DesktopContextMenu {
         val container = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(0, context.dp(2), 0, context.dp(2))
-            background = DatumDrawables.flatPlate(
-                context = context,
-                bgColor = DatumTokens.plateColor(theme),
-                strokeColor = DatumTokens.ruleActiveColor(theme),
-                strokeDp = DatumTokens.RULE_STROKE_DP,
-                radiusDp = DatumTokens.RADIUS_WELL_DP
-            )
-            elevation = 0f
         }
 
         val textColor = DatumTokens.inkColor(theme)
@@ -586,19 +581,40 @@ object DesktopContextMenu {
             container.addView(item)
         }
 
+        val maxAllowedHeight = (anchorRoot.height - context.dp(16)).coerceAtLeast(context.dp(120))
         container.measure(
             View.MeasureSpec.makeMeasureSpec(context.dp(250), View.MeasureSpec.AT_MOST),
-            View.MeasureSpec.makeMeasureSpec(context.dp(540), View.MeasureSpec.AT_MOST)
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
         )
 
         val popupWidth = container.measuredWidth.coerceAtLeast(context.dp(176))
-        val popupHeight = container.measuredHeight
+        val desiredHeight = container.measuredHeight
+        val popupHeight = desiredHeight.coerceAtMost(maxAllowedHeight)
+
+        val scrollWrapper = ScrollView(context).apply {
+            isVerticalScrollBarEnabled = true
+            isFillViewport = true
+            background = DatumDrawables.flatPlate(
+                context = context,
+                bgColor = DatumTokens.plateColor(theme),
+                strokeColor = DatumTokens.ruleActiveColor(theme),
+                strokeDp = DatumTokens.RULE_STROKE_DP,
+                radiusDp = DatumTokens.RADIUS_WELL_DP
+            )
+            elevation = 0f
+            addView(
+                container,
+                ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            )
+        }
+
         val maxX = (anchorRoot.width - popupWidth - context.dp(10)).coerceAtLeast(context.dp(8))
         val maxY = (anchorRoot.height - popupHeight - context.dp(10)).coerceAtLeast(context.dp(8))
         val x = rawX.toInt().coerceIn(context.dp(8), maxX)
         val y = rawY.toInt().coerceIn(context.dp(8), maxY)
 
-        activePopup = PopupWindow(container, popupWidth, ViewGroup.LayoutParams.WRAP_CONTENT, true).apply {
+        val windowHeight = if (desiredHeight > maxAllowedHeight) popupHeight else ViewGroup.LayoutParams.WRAP_CONTENT
+        activePopup = PopupWindow(scrollWrapper, popupWidth, windowHeight, true).apply {
             isOutsideTouchable = true
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             showAtLocation(anchorRoot, Gravity.NO_GRAVITY, x, y)
