@@ -3,13 +3,10 @@ package com.entropic.ui
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.DashPathEffect
-import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
-import android.graphics.drawable.GradientDrawable
 import android.text.Editable
 import android.text.TextUtils
 import android.text.TextWatcher
@@ -17,7 +14,6 @@ import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
-import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
@@ -28,7 +24,6 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import java.util.Locale
-import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
@@ -49,41 +44,10 @@ data class SearchResultItem(
     val onExecute: () -> Unit
 )
 
-data class SearchResultsPlacement(
-    val bounds: Rect,
-    val expandUpward: Boolean
-)
-
 /**
  * Pure AABB collision and midpoint-axis solver for the Floating Search Capsule.
  */
 object SearchGeometrySolver {
-
-    fun computeSafeZone(
-        viewportW: Int,
-        viewportH: Int,
-        safeMarginPx: Int,
-        topBarRect: Rect,
-        dockRect: Rect?,
-        dockEnabled: Boolean,
-        dockPosition: DockPosition,
-        gapPx: Int
-    ): Rect {
-        val left = safeMarginPx
-        val top = max(safeMarginPx, topBarRect.bottom + gapPx)
-        val right = max(left + 120, viewportW - safeMarginPx)
-        val bottom = max(top + 120, viewportH - safeMarginPx)
-        val safe = Rect(left, top, right, bottom)
-
-        if (dockEnabled && dockRect != null && !dockRect.isEmpty) {
-            when (dockPosition) {
-                DockPosition.BOTTOM -> safe.bottom = max(safe.top + 80, min(safe.bottom, dockRect.top - gapPx))
-                DockPosition.LEFT -> safe.left = min(safe.right - 120, max(safe.left, dockRect.right + gapPx))
-                DockPosition.RIGHT -> safe.right = max(safe.left + 120, min(safe.right, dockRect.left - gapPx))
-            }
-        }
-        return safe
-    }
 
     fun computeDockLeftAnchor(
         viewportW: Int,
@@ -122,127 +86,12 @@ object SearchGeometrySolver {
         }
         return safeMarginPx.coerceIn(safeMarginPx, maxLeft) to maxTop
     }
-
-    fun computeResultsPlacement(
-        viewportW: Int,
-        viewportH: Int,
-        safeZone: Rect,
-        capsuleRect: Rect,
-        minPanelW: Int,
-        desiredPanelH: Int,
-        gapPx: Int
-    ): SearchResultsPlacement {
-        val midpointY = viewportH / 2
-        val expandUpward = capsuleRect.centerY() >= midpointY
-
-        val targetW = max(capsuleRect.width(), minPanelW).coerceAtMost(max(140, safeZone.width()))
-        val anchorRight = capsuleRect.centerX() >= viewportW / 2
-        val rawLeft = if (anchorRight) capsuleRect.right - targetW else capsuleRect.left
-        val maxLeft = max(safeZone.left, safeZone.right - targetW)
-        val clampedLeft = rawLeft.coerceIn(safeZone.left, maxLeft)
-        val clampedRight = clampedLeft + targetW
-
-        return if (expandUpward) {
-            val bottom = min(capsuleRect.top - gapPx, safeZone.bottom).coerceAtLeast(safeZone.top + 80)
-            val availH = max(80, bottom - safeZone.top)
-            val finalH = min(desiredPanelH, availH)
-            SearchResultsPlacement(
-                bounds = Rect(clampedLeft, bottom - finalH, clampedRight, bottom),
-                expandUpward = true
-            )
-        } else {
-            val top = max(capsuleRect.bottom + gapPx, safeZone.top).coerceAtMost(max(safeZone.top, safeZone.bottom - 80))
-            val availH = max(80, safeZone.bottom - top)
-            val finalH = min(desiredPanelH, availH)
-            SearchResultsPlacement(
-                bounds = Rect(clampedLeft, top, clampedRight, top + finalH),
-                expandUpward = false
-            )
-        }
-    }
-}
-
-/**
- * Custom capsule container that intercepts touch-drag gestures cleanly when
- * capsuleMoveMode or touchEditMode drag is active, preventing EditText/children
- * from swallowing ACTION_DOWN.
- */
-private class DraggableCapsuleLayout(
-    context: Context,
-    var isDragCaptureEnabled: () -> Boolean,
-    var onDragStart: (rawX: Float, rawY: Float) -> Unit,
-    var onDragMove: (rawX: Float, rawY: Float) -> Unit,
-    var onDragEnd: () -> Unit
-) : LinearLayout(context) {
-
-    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
-    private var downRawX = 0f
-    private var downRawY = 0f
-    private var dragging = false
-
-    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
-        if (!isDragCaptureEnabled()) return super.onInterceptTouchEvent(ev)
-        when (ev.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                downRawX = ev.rawX
-                downRawY = ev.rawY
-                dragging = false
-                return false
-            }
-            MotionEvent.ACTION_MOVE -> {
-                if (!dragging && (abs(ev.rawX - downRawX) > touchSlop || abs(ev.rawY - downRawY) > touchSlop)) {
-                    dragging = true
-                    parent?.requestDisallowInterceptTouchEvent(true)
-                    onDragStart(downRawX, downRawY)
-                    return true
-                }
-                return dragging
-            }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                dragging = false
-                return false
-            }
-        }
-        return super.onInterceptTouchEvent(ev)
-    }
-
-    override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (!isDragCaptureEnabled()) return super.onTouchEvent(event)
-        when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                downRawX = event.rawX
-                downRawY = event.rawY
-                dragging = true
-                parent?.requestDisallowInterceptTouchEvent(true)
-                onDragStart(downRawX, downRawY)
-                return true
-            }
-            MotionEvent.ACTION_MOVE -> {
-                if (!dragging) {
-                    dragging = true
-                    onDragStart(downRawX, downRawY)
-                }
-                onDragMove(event.rawX, event.rawY)
-                return true
-            }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                if (dragging) {
-                    dragging = false
-                    parent?.requestDisallowInterceptTouchEvent(false)
-                    onDragEnd()
-                }
-                return true
-            }
-        }
-        return super.onTouchEvent(event)
-    }
 }
 
 /**
  * Full-viewport overlay hosting:
  * 1. Floating Search Capsule (axis-aware expansion & leftward right-side pill growth)
  * 2. Midpoint axis-aware, AABB collision-clamped results panel
- * 3. Drag/move guide layer with magnetic dock-left snap & persistent drop coordinates
  */
 class SearchCapsuleOverlay(
     context: Context,
@@ -264,108 +113,12 @@ class SearchCapsuleOverlay(
     private var selectedIndex = 0
     private var lastExpandUpward = true
 
-    // Move-mode rollback & drag state
-    private var preMoveConfig: SearchCapsuleConfig? = null
-    private var dragRawX = 0f
-    private var dragRawY = 0f
-    private var dragStartLeft = 0
-    private var dragStartTop = 0
-    private var moveLeft = 0
-    private var moveTop = 0
-    private var snappedToDockLeft = false
-    private var isRightAxisExpanded = false
-
     private var lastBuildSignature = ""
 
     private val dismissScrim = View(context).apply {
         visibility = GONE
         setBackgroundColor(Color.TRANSPARENT)
         setOnClickListener { collapseAndClear() }
-    }
-
-    private val moveGuideCanvas = object : View(context) {
-        private val guidePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            pathEffect = DashPathEffect(floatArrayOf(12f, 10f), 0f)
-        }
-        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-        }
-        private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textSize = context.spF(11.5f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-        }
-
-        override fun onDraw(canvas: Canvas) {
-            if (!store.runtime.capsuleMoveMode || width <= 0 || height <= 0) return
-            val theme = store.theme
-            val layoutState = store.layout
-            val accent = safeColor(theme.accent)
-            val safePx = context.dp(layoutState.scales.tvSafeMarginDp)
-            val safeZone = SearchGeometrySolver.computeSafeZone(
-                width, height, safePx, topBarRect, dockRect,
-                layoutState.dockEnabled, layoutState.dockPosition, context.dp(10)
-            )
-
-            canvas.drawColor(Color.argb(95, 0, 0, 0))
-
-            // Safe bounds
-            guidePaint.color = withAlpha(safeColor(theme.border), 210)
-            guidePaint.strokeWidth = context.dpF(1.2f)
-            canvas.drawRect(
-                safeZone.left.toFloat(), safeZone.top.toFloat(),
-                safeZone.right.toFloat(), safeZone.bottom.toFloat(),
-                guidePaint
-            )
-
-            // Horizontal midpoint flip axis
-            val midY = height * 0.5f
-            guidePaint.color = withAlpha(accent, 175)
-            guidePaint.strokeWidth = context.dpF(1.5f)
-            canvas.drawLine(safeZone.left.toFloat(), midY, safeZone.right.toFloat(), midY, guidePaint)
-
-            // Vertical expansion axis
-            val midX = width * 0.5f
-            guidePaint.color = withAlpha(safeColor(theme.accentSecondary), 165)
-            guidePaint.strokeWidth = context.dpF(1.5f)
-            canvas.drawLine(midX, safeZone.top.toFloat(), midX, safeZone.bottom.toFloat(), guidePaint)
-
-            labelPaint.color = withAlpha(accent, 220)
-            canvas.drawText(
-                "Drag anywhere to drop • Left = expands right • Right = expands left",
-                safeZone.left + context.dpF(10f),
-                midY - context.dpF(8f),
-                labelPaint
-            )
-
-            // Dock-left magnetic snap target
-            val capW = max(capsuleContainer.width, computeTargetCapsuleWidthPx())
-            val capH = max(capsuleContainer.height, computeTargetCapsuleHeightPx())
-            val (snapX, snapY) = SearchGeometrySolver.computeDockLeftAnchor(
-                width, height, capW, capH, safePx, topBarRect, dockRect,
-                layoutState.dockEnabled, layoutState.dockPosition, context.dp(10)
-            )
-            val snapRect = RectF(
-                snapX.toFloat(), snapY.toFloat(),
-                (snapX + capW).toFloat(), (snapY + capH).toFloat()
-            )
-            fillPaint.color = withAlpha(accent, if (snappedToDockLeft) 58 else 22)
-            val snapR = context.dpF(DatumTokens.RADIUS_WELL_DP)
-            canvas.drawRoundRect(snapRect, snapR, snapR, fillPaint)
-            guidePaint.color = if (snappedToDockLeft) accent else withAlpha(accent, 140)
-            canvas.drawRoundRect(snapRect, snapR, snapR, guidePaint)
-        }
-    }.apply {
-        visibility = GONE
-        isClickable = true
-        setOnClickListener { confirmMoveMode() }
-    }
-
-    private val moveBanner = LinearLayout(context).apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
-        visibility = GONE
-        elevation = 0f
     }
 
     private val resultsCard = LinearLayout(context).apply {
@@ -376,13 +129,7 @@ class SearchCapsuleOverlay(
     private val resultsScroll = ScrollView(context).apply { isVerticalScrollBarEnabled = true }
     private val resultsList = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
 
-    private val capsuleContainer = DraggableCapsuleLayout(
-        context = context,
-        isDragCaptureEnabled = { false },
-        onDragStart = { _, _ -> },
-        onDragMove = { _, _ -> },
-        onDragEnd = {}
-    ).apply {
+    private val capsuleContainer = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         elevation = 0f
@@ -406,8 +153,6 @@ class SearchCapsuleOverlay(
         ))
 
         addView(dismissScrim, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-        addView(moveGuideCanvas, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-        addView(moveBanner, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
         addView(resultsCard, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
         addView(capsuleContainer, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
     }
@@ -435,7 +180,7 @@ class SearchCapsuleOverlay(
         }
         visibility = VISIBLE
 
-        val activeOpen = isResultsVisible || isIconModeExpanded || rt.capsuleMoveMode
+        val activeOpen = isResultsVisible || isIconModeExpanded
         capsuleContainer.visibility = if (activeOpen) VISIBLE else GONE
         if (!activeOpen) {
             resultsCard.visibility = GONE
@@ -443,7 +188,7 @@ class SearchCapsuleOverlay(
             return
         }
 
-        val showPill = layoutState.search.mode == SearchCapsuleMode.PILL || isIconModeExpanded || rt.capsuleMoveMode
+        val showPill = layoutState.search.mode == SearchCapsuleMode.PILL || isIconModeExpanded
         val expectedExpandLeft = computeExpandedLeftForCurrentAxis()
 
         val sig = buildString {
@@ -454,18 +199,16 @@ class SearchCapsuleOverlay(
             append(layoutState.search.widthDp).append('|').append(layoutState.search.iconDp).append('|')
             append(layoutState.search.textSp).append('|').append(layoutState.search.expandLeftOnRight).append('|')
             append(showPill).append('|').append(expectedExpandLeft).append('|')
-            append(rt.capsuleMoveMode).append('|').append(rt.touchEditMode)
+            append(rt.touchEditMode)
         }
 
         if (sig != lastBuildSignature) {
             lastBuildSignature = sig
-            isRightAxisExpanded = expectedExpandLeft
             rebuildCapsuleView(showPill, expectedExpandLeft)
         }
 
-        syncMoveModeChrome()
         positionCapsule()
-        if (isResultsVisible && !rt.capsuleMoveMode) {
+        if (isResultsVisible) {
             positionAndRenderResults()
         }
     }
@@ -474,25 +217,17 @@ class SearchCapsuleOverlay(
         val cfg = store.layout.search
         if (!cfg.expandLeftOnRight || width <= 0) return false
         val capW = computeTargetCapsuleWidthPx()
-        val centerX = if (store.runtime.capsuleMoveMode) {
-            moveLeft + capW * 0.5f
-        } else if (cfg.pinnedAboveDockLeft) {
-            val safePx = context.dp(store.layout.scales.tvSafeMarginDp)
-            val (sx, _) = SearchGeometrySolver.computeDockLeftAnchor(
-                width, height, capW, computeTargetCapsuleHeightPx(),
-                safePx, topBarRect, dockRect, store.layout.dockEnabled,
-                store.layout.dockPosition, context.dp(10)
-            )
-            sx + capW * 0.5f
-        } else {
-            val usableW = max(1, width - capW)
-            cfg.xFrac * usableW + capW * 0.5f
-        }
-        return centerX >= width * 0.5f
+        val safePx = context.dp(store.layout.scales.tvSafeMarginDp)
+        val (sx, _) = SearchGeometrySolver.computeDockLeftAnchor(
+            width, height, capW, computeTargetCapsuleHeightPx(),
+            safePx, topBarRect, dockRect, store.layout.dockEnabled,
+            store.layout.dockPosition, context.dp(10)
+        )
+        return sx + capW * 0.5f >= width * 0.5f
     }
 
     fun focusAndOpen() {
-        if (!store.layout.searchEnabled || store.runtime.capsuleMoveMode) return
+        if (!store.layout.searchEnabled) return
         if (!isIconModeExpanded) {
             isIconModeExpanded = true
             lastBuildSignature = ""
@@ -534,33 +269,15 @@ class SearchCapsuleOverlay(
         }
     }
 
-    fun isExpandedOrMoving(): Boolean =
-        store.runtime.capsuleMoveMode || isResultsVisible || isIconModeExpanded || (searchInput?.hasFocus() == true)
+    fun isExpandedOrFocused(): Boolean =
+        isResultsVisible || isIconModeExpanded || (searchInput?.hasFocus() == true)
 
     fun handleEscape(): Boolean {
-        if (store.runtime.capsuleMoveMode) {
-            cancelMoveMode()
-            return true
-        }
         if (isResultsVisible || isIconModeExpanded || currentQuery.isNotEmpty() || searchInput?.hasFocus() == true) {
             collapseAndClear()
             return true
         }
         return false
-    }
-
-    fun handleMoveKey(keyCode: Int): Boolean {
-        if (!store.runtime.capsuleMoveMode) return false
-        val step = context.dp(14)
-        return when (keyCode) {
-            KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_DPAD_CENTER -> { confirmMoveMode(); true }
-            KeyEvent.KEYCODE_ESCAPE -> { cancelMoveMode(); true }
-            KeyEvent.KEYCODE_DPAD_LEFT -> { nudgeMove(-step, 0); true }
-            KeyEvent.KEYCODE_DPAD_RIGHT -> { nudgeMove(step, 0); true }
-            KeyEvent.KEYCODE_DPAD_UP -> { nudgeMove(0, -step); true }
-            KeyEvent.KEYCODE_DPAD_DOWN -> { nudgeMove(0, step); true }
-            else -> false
-        }
     }
 
     fun getCapsuleScreenRect(): RectF? {
@@ -576,7 +293,7 @@ class SearchCapsuleOverlay(
 
     private fun computeTargetCapsuleWidthPx(): Int {
         val cfg = store.layout.search
-        val showPill = cfg.mode == SearchCapsuleMode.PILL || isIconModeExpanded || store.runtime.capsuleMoveMode
+        val showPill = cfg.mode == SearchCapsuleMode.PILL || isIconModeExpanded
         return if (showPill) context.dp(cfg.widthDp) else context.dp(cfg.iconDp + 22)
     }
 
@@ -588,7 +305,6 @@ class SearchCapsuleOverlay(
     private fun rebuildCapsuleView(showPill: Boolean, expandLeft: Boolean) {
         val theme = store.theme
         val cfg = store.layout.search
-        val moving = store.runtime.capsuleMoveMode
         val accent = safeColor(theme.accent)
         val radiusPx = context.dpF(theme.capsuleCornerDp.toFloat())
 
@@ -598,12 +314,12 @@ class SearchCapsuleOverlay(
 
         capsuleContainer.background = DatumDrawables.hairlineBorder(
             context = context,
-            bgColor = DatumTokens.plateColor(theme),
+            bgColor = withAlpha(safeColor(theme.capsuleBg, DatumTokens.WELL), theme.capsuleAlpha),
             top = false,
             bottom = true,
             left = true,
             right = true,
-            ruleColor = if (moving) DatumTokens.signalColor(theme) else DatumTokens.ruleActiveColor(theme)
+            ruleColor = DatumTokens.ruleActiveColor(theme)
         )
 
         val iconPx = context.dp(cfg.iconDp)
@@ -628,7 +344,7 @@ class SearchCapsuleOverlay(
                     TrayGlyph.SEARCH,
                     safeColor(theme.textPrimary),
                     accent,
-                    active = isResultsVisible || moving,
+                    active = isResultsVisible,
                     mirrorHorizontal = expandLeft
                 )
                 override fun onDraw(canvas: Canvas) {
@@ -657,7 +373,7 @@ class SearchCapsuleOverlay(
             capsuleContainer.setPadding(context.dp(12), context.dp(4), context.dp(12), context.dp(4))
 
             val et = EditText(context).apply {
-                hint = if (moving) "Drag to drop..." else "Search apps, settings..."
+                hint = "Search apps, settings..."
                 textSize = cfg.textSp.toFloat()
                 setSingleLine(true)
                 gravity = if (expandLeft) Gravity.END or Gravity.CENTER_VERTICAL else Gravity.START or Gravity.CENTER_VERTICAL
@@ -666,7 +382,6 @@ class SearchCapsuleOverlay(
                 setTextColor(safeColor(theme.textPrimary))
                 setHintTextColor(safeColor(theme.textMuted))
                 setPadding(context.dp(if (expandLeft) 6 else 10), 0, context.dp(if (expandLeft) 10 else 6), 0)
-                isEnabled = !moving
                 if (currentQuery.isNotEmpty()) {
                     setText(currentQuery)
                     setSelection(currentQuery.length)
@@ -682,7 +397,7 @@ class SearchCapsuleOverlay(
                     d.draw(canvas)
                 }
             }.apply {
-                visibility = if (currentQuery.isNotEmpty() && !moving) VISIBLE else GONE
+                visibility = if (currentQuery.isNotEmpty()) VISIBLE else GONE
                 layoutParams = LinearLayout.LayoutParams(context.dp(22), context.dp(22))
                 setOnClickListener {
                     et.setText("")
@@ -701,69 +416,63 @@ class SearchCapsuleOverlay(
                 capsuleContainer.addView(clr)
             }
 
-            if (!moving) {
-                et.setOnFocusChangeListener { _, hasFocus ->
-                    if (hasFocus) {
-                        dismissScrim.visibility = VISIBLE
-                        runQuery(et.text?.toString().orEmpty())
-                    }
+            et.setOnFocusChangeListener { _, hasFocus ->
+                if (hasFocus) {
+                    dismissScrim.visibility = VISIBLE
+                    runQuery(et.text?.toString().orEmpty())
                 }
-                et.setOnClickListener {
-                    if (store.runtime.touchEditMode) {
-                        val loc = IntArray(2)
-                        capsuleContainer.getLocationOnScreen(loc)
-                        showCapsuleContextMenu(loc[0] + capsuleContainer.width / 2f, loc[1] + capsuleContainer.height / 2f)
-                    } else {
-                        dismissScrim.visibility = VISIBLE
-                        runQuery(et.text?.toString().orEmpty())
-                    }
-                }
-                et.addTextChangedListener(object : TextWatcher {
-                    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-                    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                        currentQuery = s?.toString().orEmpty()
-                        clr.visibility = if (currentQuery.isNotEmpty()) VISIBLE else GONE
-                        if (et.hasFocus() || isResultsVisible) runQuery(currentQuery)
-                    }
-                    override fun afterTextChanged(s: Editable?) {}
-                })
-                et.setOnKeyListener { _, keyCode, event ->
-                    if (event.action == KeyEvent.ACTION_DOWN) {
-                        when (keyCode) {
-                            KeyEvent.KEYCODE_ESCAPE -> { collapseAndClear(); true }
-                            KeyEvent.KEYCODE_DPAD_UP -> { stepSelection(up = true); true }
-                            KeyEvent.KEYCODE_DPAD_DOWN -> { stepSelection(up = false); true }
-                            KeyEvent.KEYCODE_ENTER -> { executeSelectedResult(); true }
-                            else -> false
-                        }
-                    } else false
-                }
-                et.setOnEditorActionListener { _, actionId, _ ->
-                    if (actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_SEARCH) {
-                        executeSelectedResult(); true
-                    } else false
-                }
-                et.attachDesktopContextMenu { x, y -> showCapsuleContextMenu(x, y) }
             }
+            et.setOnClickListener {
+                if (store.runtime.touchEditMode) {
+                    val loc = IntArray(2)
+                    capsuleContainer.getLocationOnScreen(loc)
+                    showCapsuleContextMenu(loc[0] + capsuleContainer.width / 2f, loc[1] + capsuleContainer.height / 2f)
+                } else {
+                    dismissScrim.visibility = VISIBLE
+                    runQuery(et.text?.toString().orEmpty())
+                }
+            }
+            et.addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                    currentQuery = s?.toString().orEmpty()
+                    clr.visibility = if (currentQuery.isNotEmpty()) VISIBLE else GONE
+                    if (et.hasFocus() || isResultsVisible) runQuery(currentQuery)
+                }
+                override fun afterTextChanged(s: Editable?) {}
+            })
+            et.setOnKeyListener { _, keyCode, event ->
+                if (event.action == KeyEvent.ACTION_DOWN) {
+                    when (keyCode) {
+                        KeyEvent.KEYCODE_ESCAPE -> { collapseAndClear(); true }
+                        KeyEvent.KEYCODE_DPAD_UP -> { stepSelection(up = true); true }
+                        KeyEvent.KEYCODE_DPAD_DOWN -> { stepSelection(up = false); true }
+                        KeyEvent.KEYCODE_ENTER -> { executeSelectedResult(); true }
+                        else -> false
+                    }
+                } else false
+            }
+            et.setOnEditorActionListener { _, actionId, _ ->
+                if (actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_SEARCH) {
+                    executeSelectedResult(); true
+                } else false
+            }
+            et.attachDesktopContextMenu { x, y -> showCapsuleContextMenu(x, y) }
 
             searchInput = et
             clearButton = clr
             capsuleContainer.setOnClickListener {
-                if (!moving) {
-                    if (store.runtime.touchEditMode) {
-                        val loc = IntArray(2)
-                        capsuleContainer.getLocationOnScreen(loc)
-                        showCapsuleContextMenu(loc[0] + capsuleContainer.width / 2f, loc[1] + capsuleContainer.height / 2f)
-                    } else {
-                        focusAndOpen()
-                    }
+                if (store.runtime.touchEditMode) {
+                    val loc = IntArray(2)
+                    capsuleContainer.getLocationOnScreen(loc)
+                    showCapsuleContextMenu(loc[0] + capsuleContainer.width / 2f, loc[1] + capsuleContainer.height / 2f)
+                } else {
+                    focusAndOpen()
                 }
             }
         }
 
-        capsuleContainer.attachDesktopContextMenu { x, y ->
-            if (!store.runtime.capsuleMoveMode) showCapsuleContextMenu(x, y)
-        }
+        capsuleContainer.attachDesktopContextMenu { x, y -> showCapsuleContextMenu(x, y) }
     }
 
     private fun positionCapsule() {
@@ -777,9 +486,6 @@ class SearchCapsuleOverlay(
         val left = if (anchors.isCompactWidth) 0 else (width - capW - context.dp(120)).coerceIn(0, max(0, width - capW))
         val top = 0
 
-        moveLeft = left
-        moveTop = top
-
         val lp = (capsuleContainer.layoutParams as? LayoutParams) ?: LayoutParams(capW, capH)
         lp.width = capW
         lp.height = capH
@@ -787,91 +493,6 @@ class SearchCapsuleOverlay(
         lp.leftMargin = left
         lp.topMargin = top
         capsuleContainer.layoutParams = lp
-    }
-
-    private fun enterMoveMode(recordUndoSnapshot: Boolean = true) {
-        // Search is welded flush below Band 1 under DATUM; detaching is retired.
-    }
-
-    private fun syncMoveModeChrome() {
-        moveGuideCanvas.visibility = GONE
-        moveBanner.visibility = GONE
-        moveBanner.removeAllViews()
-    }
-
-    private fun applyMovePosition(targetLeft: Int, targetTop: Int) {
-        if (width <= 0 || height <= 0) return
-        val layoutState = store.layout
-        val safePx = context.dp(layoutState.scales.tvSafeMarginDp)
-        val capW = computeTargetCapsuleWidthPx()
-        val capH = computeTargetCapsuleHeightPx()
-        val safeTop = max(safePx, topBarRect.bottom + context.dp(8))
-        val maxLeft = max(safePx, width - safePx - capW)
-        val maxTop = max(safeTop, height - safePx - capH)
-
-        var nextL = targetLeft.coerceIn(safePx, maxLeft)
-        var nextT = targetTop.coerceIn(safeTop, maxTop)
-
-        val (snapX, snapY) = SearchGeometrySolver.computeDockLeftAnchor(
-            width, height, capW, capH, safePx, topBarRect, dockRect,
-            layoutState.dockEnabled, layoutState.dockPosition, context.dp(10)
-        )
-        val snapRadius = context.dp(18)
-        if (abs(nextL - snapX) <= snapRadius && abs(nextT - snapY) <= snapRadius) {
-            nextL = snapX
-            nextT = snapY
-            snappedToDockLeft = true
-        } else {
-            snappedToDockLeft = false
-        }
-
-        moveLeft = nextL
-        moveTop = nextT
-        positionCapsule()
-        moveGuideCanvas.invalidate()
-    }
-
-    private fun nudgeMove(dx: Int, dy: Int) = applyMovePosition(moveLeft + dx, moveTop + dy)
-
-    private fun commitCurrentMovePosition(exitMoveMode: Boolean) {
-        val capW = computeTargetCapsuleWidthPx()
-        val capH = computeTargetCapsuleHeightPx()
-        val usableW = max(1, width - capW)
-        val usableH = max(1, height - capH)
-        val xf = (moveLeft.toFloat() / usableW).coerceIn(0f, 1f)
-        val yf = (moveTop.toFloat() / usableH).coerceIn(0f, 1f)
-        val pinned = snappedToDockLeft
-
-        if (exitMoveMode) {
-            preMoveConfig = null
-            store.updateRuntime { it.copy(capsuleMoveMode = false) }
-        }
-        store.updateLayout(recordUndo = false) { st ->
-            st.copy(
-                search = st.search.copy(
-                    pinnedAboveDockLeft = pinned,
-                    xFrac = xf,
-                    yFrac = yf
-                )
-            )
-        }
-        if (exitMoveMode) {
-            syncMoveModeChrome()
-            positionCapsule()
-        }
-    }
-
-    private fun confirmMoveMode() = commitCurrentMovePosition(exitMoveMode = true)
-
-    private fun cancelMoveMode() {
-        val prev = preMoveConfig
-        preMoveConfig = null
-        store.updateRuntime { it.copy(capsuleMoveMode = false) }
-        if (prev != null) {
-            store.updateLayout(recordUndo = false) { it.copy(search = prev) }
-        }
-        syncMoveModeChrome()
-        positionCapsule()
     }
 
     private fun showCapsuleContextMenu(rawX: Float, rawY: Float) {
@@ -882,9 +503,10 @@ class SearchCapsuleOverlay(
         val actions = listOf(
             ContextAction("Choose Icon (Iconify)") { onRequestIconPicker() },
             ContextAction("Search Settings", dividerAbove = true) { onOpenSettingsSection("search") },
-            ContextAction("Reset Position") {
+            // Capsule is welded flush below Band 1 by design; only its geometry is user-tunable.
+            ContextAction("Reset Size") {
                 store.updateLayout { st ->
-                    st.copy(search = st.search.copy(pinnedAboveDockLeft = true, widthDp = 224))
+                    st.copy(search = st.search.copy(widthDp = 224, iconDp = 20, textSp = 14))
                 }
             },
             ContextAction("Hide Search Capsule", destructive = true, dividerAbove = true) {
