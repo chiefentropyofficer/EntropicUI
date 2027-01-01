@@ -717,6 +717,19 @@ object MiniSvgParser {
         return if (vals.size % 2 == 1) vals + vals else vals
     }
 
+    /**
+     * Round-19 L-2: toFloatOrNull() accepts "NaN"/"Infinity", and NaN survives
+     * coerceIn (every comparison is false) into the alpha math, where
+     * (alpha × NaN).roundToInt() = 0 blanks the shape — opacity="NaN" on a top
+     * <g> blanked every descendant, and stroke-width="NaN" reached setStrokeWidth
+     * as NaN (max(1f, NaN) = NaN). Round-18 L-6 guarded only dasharray. Per the
+     * CSS invalid-value rule a non-finite value parses as UNSET: opacity falls
+     * back to the initial 1 / the inherited computed value, exactly like an
+     * absent attribute (browsers apply the same rule).
+     */
+    private fun parseFiniteFloat(raw: String?): Float? =
+        raw?.toFloatOrNull()?.takeIf { it.isFinite() }
+
     /** Round-18 M-5: pushes an inherited group style (svg-nested/g). fill-opacity/
      *  stroke-opacity inherit WITH REPLACE (own value ?: parent's computed value);
      *  group opacity never inherits its raw value — only effOpacity's product
@@ -726,14 +739,14 @@ object MiniSvgParser {
         attrs: Map<String, String>,
         parent: GroupStyle
     ) {
-        val op = attrs["opacity"]?.toFloatOrNull()
-        val fo = attrs["fill-opacity"]?.toFloatOrNull() ?: parent.fillOpacity
-        val so = attrs["stroke-opacity"]?.toFloatOrNull() ?: parent.strokeOpacity
+        val op = parseFiniteFloat(attrs["opacity"])
+        val fo = parseFiniteFloat(attrs["fill-opacity"]) ?: parent.fillOpacity
+        val so = parseFiniteFloat(attrs["stroke-opacity"]) ?: parent.strokeOpacity
         styleStack.addLast(
             GroupStyle(
                 fill = attrs["fill"] ?: parent.fill,
                 stroke = attrs["stroke"] ?: parent.stroke,
-                strokeW = attrs["stroke-width"]?.toFloatOrNull() ?: parent.strokeW,
+                strokeW = parseFiniteFloat(attrs["stroke-width"]) ?: parent.strokeW,
                 dash = parseDashArray(attrs["stroke-dasharray"]) ?: parent.dash,
                 fillOpacity = fo,
                 strokeOpacity = so,
@@ -918,7 +931,7 @@ object MiniSvgParser {
             val inherited = styleStack.last()
             val rawFill = attrs["fill"] ?: inherited.fill
             val rawStroke = attrs["stroke"] ?: inherited.stroke
-            val rawStrokeW = attrs["stroke-width"]?.toFloatOrNull() ?: inherited.strokeW
+            val rawStrokeW = parseFiniteFloat(attrs["stroke-width"]) ?: inherited.strokeW
             val rawDash = parseDashArray(attrs["stroke-dasharray"]) ?: inherited.dash
             // Round-18 M-5: per-shape opacity (attrs or CSS style — extractAttrs
             // folds style declarations into the map): the shape's own opacity
@@ -927,9 +940,9 @@ object MiniSvgParser {
             // ancestor group opacities. Approximation (unchanged): group opacity
             // composites per shape rather than flattening the group first, so
             // overlapping shapes in a translucent group show their overlap.
-            val shapeOpacity = attrs["opacity"]?.toFloatOrNull() ?: 1f
-            val shapeFillOpacity = attrs["fill-opacity"]?.toFloatOrNull() ?: inherited.fillOpacity
-            val shapeStrokeOpacity = attrs["stroke-opacity"]?.toFloatOrNull() ?: inherited.strokeOpacity
+            val shapeOpacity = parseFiniteFloat(attrs["opacity"]) ?: 1f
+            val shapeFillOpacity = parseFiniteFloat(attrs["fill-opacity"]) ?: inherited.fillOpacity
+            val shapeStrokeOpacity = parseFiniteFloat(attrs["stroke-opacity"]) ?: inherited.strokeOpacity
             val fillAlpha = (inherited.effOpacity * shapeOpacity * shapeFillOpacity).coerceIn(0f, 1f)
             val strokeAlpha = (inherited.effOpacity * shapeOpacity * shapeStrokeOpacity).coerceIn(0f, 1f)
             // Stroke width must follow the transform's scale: baking geometry without
