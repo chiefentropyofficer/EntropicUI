@@ -189,6 +189,21 @@ class HardwareBridge(
     // while paused). Main-thread only (refreshDisplays callers).
     private var seenProjectingForCurrentDisplay = false
 
+    // Round-19 M-1: true while this bridge has observed an external display
+    // attached (any state — standby counts as present). The round-18 !present
+    // demote in the refreshDisplays fallthrough was LEVEL-triggered: with no
+    // dongle attached, every refresh that landed there — each onDisplayChanged
+    // (including default-display brightness/state events), every HOME-return
+    // resume, the session popover's "Reload Apps & Linux Sync" — snapped a
+    // manually chosen TV profile back to PHONE. That is the exact
+    // override-your-explicit-choice class round-18 L-2 fixed for the promote
+    // side (manual PHONE vs auto re-promote): the promote got per-display
+    // memory (seenProjectingForCurrentDisplay), the demote got none. The demote
+    // now fires only on the true presence falling edge (observed → gone), which
+    // still carries round-18 M-1's unplug-while-paused resume case. Main-thread
+    // only (refreshDisplays callers).
+    private var hadExternalDisplay = false
+
     // Held so stop() only clears the static hook when THIS bridge still owns it — an
     // unconditional null would wipe a replacement bridge's freshly installed callback
     // if teardown ordering ever interleaves (defensive; standard recreation is
@@ -773,6 +788,12 @@ class HardwareBridge(
         val present = displays.any { it.displayId != Display.DEFAULT_DISPLAY }
         val projecting = external != null
         val displayName = external?.name ?: ""
+        // Round-19 M-1: consume the presence memory BEFORE the early-return
+        // branches below, so every path (attach, detach, cold start, resume)
+        // keeps it current. Set when any external display is observed, cleared
+        // when none is — the demote at the bottom fires only on this edge.
+        val demoteOnPresenceEdge = hadExternalDisplay && !present
+        hadExternalDisplay = present
 
         if ((justAttached || isInitial) && projecting) {
             // TV-first invariant: yield audio cleanly to Miracast on link-up
@@ -821,6 +842,10 @@ class HardwareBridge(
         // the launcher was paused (round-17 M-4 unregistered the display listener,
         // so no onDisplayRemoved fired; the resume refresh lands here) while a
         // standby (present, state OFF) never demotes: no standby/wake flapping.
+        // Round-19 M-1: "falling edge" means EDGE, not LEVEL — the demote below
+        // requires hadExternalDisplay to have been set by an earlier refresh, so
+        // a no-dongle device's display events and resumes leave a manual TV
+        // choice alone (the mirror of the L-2 promote protection above).
         if (projecting && !seenProjectingForCurrentDisplay &&
             store.layout.autoSwitchProfiles &&
             store.layout.activeProfile != ScaleProfileMode.TV
@@ -832,7 +857,7 @@ class HardwareBridge(
         } else if (!present) {
             seenProjectingForCurrentDisplay = false
         }
-        if (!present &&
+        if (demoteOnPresenceEdge &&
             store.layout.autoSwitchProfiles &&
             store.layout.activeProfile == ScaleProfileMode.TV
         ) {
