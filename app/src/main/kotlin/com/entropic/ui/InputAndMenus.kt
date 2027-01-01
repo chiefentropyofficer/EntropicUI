@@ -1967,27 +1967,30 @@ object DesktopDialogs {
         }
 
         render("")
-        // Self-recovery: a dialog opened during a catalog-miss window shows "Loading
-        // apps…" and the background reload's completion (appCatalogVersion bump) only
-        // reaches the activity's view tree — this Dialog has its own window. Re-render
-        // once when the catalog lands instead of waiting for the user to type.
-        if (!AppCatalog.hasSnapshot()) {
-            val holder = arrayOfNulls<() -> Unit>(1)
-            val catalogListener: () -> Unit = {
-                // notifyCatalogLoaded() fires on background I/O threads (prewarm pool /
-                // background reload) — exactly why HardwareBridge wraps its own listener
-                // in mainHandler.post. Mutating dialog views or detaching from there
-                // throws CalledFromWrongThreadException, so hop to the main thread
-                // BEFORE touching isShowing/render/the listener list.
-                searchBox.post {
-                    if (dialog.isShowing) render(searchBox.text?.toString().orEmpty())
-                    holder[0]?.let { AppCatalog.removeOnCatalogLoadedListener(it) }
-                }
+        // Self-recovery + live refresh, registered UNCONDITIONALLY (round-8 L-1): the
+        // old hasSnapshot() gate re-checked state AFTER render()'s miss-path had already
+        // kicked the background reload, so a snapshot landing in that window made the
+        // gate read warm, registered nothing, and left the dialog stranded on
+        // "Loading apps…" until the user typed. A warm-open listener is harmless — it
+        // self-removes after its first fire and is detached on dismiss — and it now
+        // also live-refreshes the list when a package install/remove lands while the
+        // picker is open. The background reload's completion (appCatalogVersion bump)
+        // only reaches the activity's view tree — this Dialog has its own window.
+        val holder = arrayOfNulls<() -> Unit>(1)
+        val catalogListener: () -> Unit = {
+            // notifyCatalogLoaded() fires on background I/O threads (prewarm pool /
+            // background reload) — exactly why HardwareBridge wraps its own listener
+            // in mainHandler.post. Mutating dialog views or detaching from there
+            // throws CalledFromWrongThreadException, so hop to the main thread
+            // BEFORE touching isShowing/render/the listener list.
+            searchBox.post {
+                if (dialog.isShowing) render(searchBox.text?.toString().orEmpty())
+                holder[0]?.let { AppCatalog.removeOnCatalogLoadedListener(it) }
             }
-            holder[0] = catalogListener
-            AppCatalog.addOnCatalogLoadedListener(catalogListener)
-            dialog.setOnDismissListener { AppCatalog.removeOnCatalogLoadedListener(catalogListener) }
         }
+        holder[0] = catalogListener
+        AppCatalog.addOnCatalogLoadedListener(catalogListener)
+        dialog.setOnDismissListener { AppCatalog.removeOnCatalogLoadedListener(catalogListener) }
         searchBox.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
@@ -2121,27 +2124,30 @@ object DesktopDialogs {
         }
 
         render("")
-        // Self-recovery: a dialog opened during a catalog-miss window shows "Loading
-        // apps…" and the background reload's completion (appCatalogVersion bump) only
-        // reaches the activity's view tree — this Dialog has its own window. Re-render
-        // once when the catalog lands instead of waiting for the user to type.
-        if (!AppCatalog.hasSnapshot()) {
-            val holder = arrayOfNulls<() -> Unit>(1)
-            val catalogListener: () -> Unit = {
-                // notifyCatalogLoaded() fires on background I/O threads (prewarm pool /
-                // background reload) — exactly why HardwareBridge wraps its own listener
-                // in mainHandler.post. Mutating dialog views or detaching from there
-                // throws CalledFromWrongThreadException, so hop to the main thread
-                // BEFORE touching isShowing/render/the listener list.
-                searchBox.post {
-                    if (dialog.isShowing) render(searchBox.text?.toString().orEmpty())
-                    holder[0]?.let { AppCatalog.removeOnCatalogLoadedListener(it) }
-                }
+        // Self-recovery + live refresh, registered UNCONDITIONALLY (round-8 L-1): the
+        // old hasSnapshot() gate re-checked state AFTER render()'s miss-path had already
+        // kicked the background reload, so a snapshot landing in that window made the
+        // gate read warm, registered nothing, and left the dialog stranded on
+        // "Loading apps…" until the user typed. A warm-open listener is harmless — it
+        // self-removes after its first fire and is detached on dismiss — and it now
+        // also live-refreshes the list when a package install/remove lands while the
+        // picker is open. The background reload's completion (appCatalogVersion bump)
+        // only reaches the activity's view tree — this Dialog has its own window.
+        val holder = arrayOfNulls<() -> Unit>(1)
+        val catalogListener: () -> Unit = {
+            // notifyCatalogLoaded() fires on background I/O threads (prewarm pool /
+            // background reload) — exactly why HardwareBridge wraps its own listener
+            // in mainHandler.post. Mutating dialog views or detaching from there
+            // throws CalledFromWrongThreadException, so hop to the main thread
+            // BEFORE touching isShowing/render/the listener list.
+            searchBox.post {
+                if (dialog.isShowing) render(searchBox.text?.toString().orEmpty())
+                holder[0]?.let { AppCatalog.removeOnCatalogLoadedListener(it) }
             }
-            holder[0] = catalogListener
-            AppCatalog.addOnCatalogLoadedListener(catalogListener)
-            dialog.setOnDismissListener { AppCatalog.removeOnCatalogLoadedListener(catalogListener) }
         }
+        holder[0] = catalogListener
+        AppCatalog.addOnCatalogLoadedListener(catalogListener)
+        dialog.setOnDismissListener { AppCatalog.removeOnCatalogLoadedListener(catalogListener) }
         searchBox.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
