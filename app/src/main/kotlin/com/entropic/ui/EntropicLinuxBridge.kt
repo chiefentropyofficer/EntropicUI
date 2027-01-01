@@ -534,6 +534,18 @@ class DistroMonogramDrawable(
     private val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val rect = RectF()
 
+    // Round-7 L-2: draw() re-assigns bg/ring/badge paint colors (replacing their alpha
+    // byte) while textPaint kept its — so a direct setAlpha faded ONLY the monogram
+    // text and never invalidated. Stored modulation, applied at every assignment.
+    private var alphaMod = 255
+
+    private fun applyColor(paint: Paint, color: Int) {
+        paint.color = color
+        if (alphaMod != 255) {
+            paint.alpha = (alphaMod * Color.alpha(color)) / 255
+        }
+    }
+
     override fun draw(canvas: Canvas) {
         val b = bounds
         if (b.width() <= 0 || b.height() <= 0) return
@@ -543,15 +555,16 @@ class DistroMonogramDrawable(
         val pad = size * 0.05f
         rect.set(ox + pad, oy + pad, ox + size - pad, oy + size - pad)
 
-        bgPaint.color = palette.first
+        applyColor(bgPaint, palette.first)
         val corner = (size * 0.08f).coerceAtMost(6f)
         canvas.drawRoundRect(rect, corner, corner, bgPaint)
 
-        ringPaint.color = Color.argb(85, 255, 255, 255)
+        applyColor(ringPaint, Color.argb(85, 255, 255, 255))
         ringPaint.strokeWidth = (size * 0.035f).coerceAtLeast(1.5f)
         canvas.drawRoundRect(rect, corner, corner, ringPaint)
 
         textPaint.textSize = size * 0.38f
+        applyColor(textPaint, Color.WHITE)
         val fm = textPaint.fontMetrics
         val baseline = rect.centerY() - (fm.ascent + fm.descent) * 0.5f
         canvas.drawText(monogram, rect.centerX(), baseline, textPaint)
@@ -561,18 +574,16 @@ class DistroMonogramDrawable(
             val border = size * 0.045f
             val right = rect.right - border
             val bottom = rect.bottom - border
-            badgePaint.color = DatumTokens.GROUND
+            applyColor(badgePaint, DatumTokens.GROUND)
             canvas.drawRect(right - pip - border, bottom - pip - border, right + border, bottom + border, badgePaint)
-            badgePaint.color = DatumTokens.PROVEN
+            applyColor(badgePaint, DatumTokens.PROVEN)
             canvas.drawRect(right - pip, bottom - pip, right, bottom, badgePaint)
         }
     }
 
     override fun setAlpha(alpha: Int) {
-        bgPaint.alpha = alpha
-        ringPaint.alpha = alpha
-        textPaint.alpha = alpha
-        badgePaint.alpha = alpha
+        alphaMod = alpha.coerceIn(0, 255)
+        invalidateSelf()
     }
 
     override fun setColorFilter(colorFilter: ColorFilter?) {

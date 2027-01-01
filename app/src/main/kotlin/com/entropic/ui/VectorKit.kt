@@ -88,6 +88,20 @@ class GlyphDrawable(
     private val workPath = Path()
     private val workRect = RectF()
 
+    // Round-7 L-2: setAlpha() previously wrote paint.alpha directly, but every
+    // draw() re-assigns paint.color (which REPLACES the alpha byte) and never called
+    // invalidateSelf — so a caller's fade was silently clobbered on the next frame.
+    // The requested modulation is now stored and re-applied proportionally to each
+    // color's own alpha at every assignment (the SelectionRowDrawable pattern).
+    private var alphaMod = 255
+
+    private fun applyColor(paint: Paint, color: Int) {
+        paint.color = color
+        if (alphaMod != 255) {
+            paint.alpha = (alphaMod * Color.alpha(color)) / 255
+        }
+    }
+
     override fun draw(canvas: Canvas) {
         val b = bounds
         if (b.width() <= 0 || b.height() <= 0) return
@@ -104,9 +118,9 @@ class GlyphDrawable(
         }
 
         val baseColor = if (active) accentColor else color
-        strokePaint.color = baseColor
+        applyColor(strokePaint, baseColor)
         strokePaint.strokeWidth = max(1.4f, 1.9f * u)
-        fillPaint.color = baseColor
+        applyColor(fillPaint, baseColor)
 
         when (glyph) {
             TrayGlyph.CAST -> drawCast(canvas, u, baseColor)
@@ -154,10 +168,10 @@ class GlyphDrawable(
         c.drawArc(workRect, -90f, 90f, false, strokePaint)
 
         if (active) {
-            fillPaint.color = withAlpha(baseColor, 55)
+            applyColor(fillPaint, withAlpha(baseColor, 55))
             workRect.set(4.5f * u, 6.2f * u, 19.5f * u, 17.5f * u)
             c.drawRoundRect(workRect, 1.5f * u, 1.5f * u, fillPaint)
-            fillPaint.color = baseColor
+            applyColor(fillPaint, baseColor)
         }
     }
 
@@ -173,23 +187,23 @@ class GlyphDrawable(
 
         val radii = floatArrayOf(5.0f * u, 9.2f * u, 13.4f * u)
         radii.forEachIndexed { idx, rad ->
-            strokePaint.color = if (active && glyphLevel >= idx + 2) baseColor else dimColor
+            applyColor(strokePaint, if (active && glyphLevel >= idx + 2) baseColor else dimColor)
             workRect.set(cx - rad, cy - rad, cx + rad, cy + rad)
             c.drawArc(workRect, -135f, 90f, false, strokePaint)
         }
-        fillPaint.color = if (active && glyphLevel >= 1) baseColor else dimColor
+        applyColor(fillPaint, if (active && glyphLevel >= 1) baseColor else dimColor)
         c.drawCircle(cx, cy, 1.35f * u, fillPaint)
 
         if (!active) {
-            strokePaint.color = dimColor
+            applyColor(strokePaint, dimColor)
             c.drawLine(4.5f * u, 4.5f * u, 19.5f * u, 19.5f * u, strokePaint)
         }
-        strokePaint.color = baseColor
-        fillPaint.color = baseColor
+        applyColor(strokePaint, baseColor)
+        applyColor(fillPaint, baseColor)
     }
 
     private fun drawBluetooth(c: Canvas, u: Float, baseColor: Int) {
-        strokePaint.color = if (active) baseColor else withAlpha(baseColor, 95)
+        applyColor(strokePaint, if (active) baseColor else withAlpha(baseColor, 95))
         workPath.reset()
         workPath.moveTo(7.2f * u, 7.6f * u)
         workPath.lineTo(16.6f * u, 16.2f * u)
@@ -200,10 +214,10 @@ class GlyphDrawable(
         c.drawPath(workPath, strokePaint)
 
         if (active && glyphLevel > 0) {
-            fillPaint.color = baseColor
+            applyColor(fillPaint, baseColor)
             c.drawCircle(4.4f * u, 12f * u, 1.2f * u, fillPaint)
             c.drawCircle(19.6f * u, 12f * u, 1.2f * u, fillPaint)
-            fillPaint.color = baseColor
+            applyColor(fillPaint, baseColor)
         }
     }
 
@@ -223,14 +237,14 @@ class GlyphDrawable(
             c.drawLine(20.4f * u, 9.2f * u, 15.6f * u, 14.2f * u, strokePaint)
         } else {
             val dim = withAlpha(baseColor, 75)
-            strokePaint.color = if (glyphLevel >= 1) baseColor else dim
+            applyColor(strokePaint, if (glyphLevel >= 1) baseColor else dim)
             workRect.set(11.6f * u, 8.2f * u, 17.6f * u, 15.2f * u)
             c.drawArc(workRect, -48f, 96f, false, strokePaint)
 
-            strokePaint.color = if (glyphLevel >= 3) baseColor else dim
+            applyColor(strokePaint, if (glyphLevel >= 3) baseColor else dim)
             workRect.set(11.6f * u, 5.4f * u, 21.0f * u, 18.0f * u)
             c.drawArc(workRect, -52f, 104f, false, strokePaint)
-            strokePaint.color = baseColor
+            applyColor(strokePaint, baseColor)
         }
 
         when (audioBadge) {
@@ -239,27 +253,27 @@ class GlyphDrawable(
                 val by = 18.6f * u
                 val outerR = 4.6f * u
                 val ringR = 3.2f * u
-                fillPaint.color = badgeCutoutColor
+                applyColor(fillPaint, badgeCutoutColor)
                 c.drawCircle(bx, by, outerR, fillPaint)
-                strokePaint.color = DatumTokens.STOP
+                applyColor(strokePaint, DatumTokens.STOP)
                 strokePaint.strokeWidth = max(1.4f, 1.45f * u)
                 c.drawCircle(bx, by, ringR, strokePaint)
                 val d = ringR * 0.68f
                 c.drawLine(bx - d, by - d, bx + d, by + d, strokePaint)
-                strokePaint.color = baseColor
+                applyColor(strokePaint, baseColor)
                 strokePaint.strokeWidth = max(1.4f, 1.9f * u)
-                fillPaint.color = baseColor
+                applyColor(fillPaint, baseColor)
             }
             AudioBadgeState.GREEN_ACTIVE -> {
                 val bx = 5.4f * u
                 val by = 18.6f * u
-                fillPaint.color = badgeCutoutColor
+                applyColor(fillPaint, badgeCutoutColor)
                 c.drawCircle(bx, by, 4.4f * u, fillPaint)
-                fillPaint.color = DatumTokens.PROVEN
+                applyColor(fillPaint, DatumTokens.PROVEN)
                 c.drawCircle(bx, by, 3.1f * u, fillPaint)
-                fillPaint.color = Color.argb(120, 255, 255, 255)
+                applyColor(fillPaint, Color.argb(120, 255, 255, 255))
                 c.drawCircle(bx - 0.8f * u, by - 0.9f * u, 0.85f * u, fillPaint)
-                fillPaint.color = baseColor
+                applyColor(fillPaint, baseColor)
             }
             AudioBadgeState.NONE -> Unit
         }
@@ -277,12 +291,12 @@ class GlyphDrawable(
             glyphLevel <= 20 -> DatumTokens.STOP
             else -> baseColor
         }
-        fillPaint.color = fillColor
+        applyColor(fillPaint, fillColor)
         val innerMaxW = 12.8f * u
         val fillW = (innerMaxW * pct).coerceAtLeast(if (glyphLevel > 0) 1.5f * u else 0f)
         workRect.set(4.5f * u, 9f * u, 4.5f * u + fillW, 15f * u)
         c.drawRoundRect(workRect, 1f * u, 1f * u, fillPaint)
-        fillPaint.color = baseColor
+        applyColor(fillPaint, baseColor)
     }
 
     private fun drawGear(c: Canvas, u: Float) {
@@ -427,8 +441,8 @@ class GlyphDrawable(
     }
 
     override fun setAlpha(alpha: Int) {
-        strokePaint.alpha = alpha
-        fillPaint.alpha = alpha
+        alphaMod = alpha.coerceIn(0, 255)
+        invalidateSelf()
     }
 
     override fun setColorFilter(colorFilter: ColorFilter?) {
@@ -479,6 +493,17 @@ class MiniSvgDrawable(
     private val matrix = Matrix()
     private val transformedPath = Path()
 
+    // Round-7 L-2: same fix as GlyphDrawable — draw() re-assigns drawPaint.color every
+    // shape, which replaces the alpha byte a direct setAlpha wrote.
+    private var alphaMod = 255
+
+    private fun applyPaintColor(color: Int) {
+        drawPaint.color = color
+        if (alphaMod != 255) {
+            drawPaint.alpha = (alphaMod * Color.alpha(color)) / 255
+        }
+    }
+
     override fun draw(canvas: Canvas) {
         val b = bounds
         if (b.width() <= 0 || b.height() <= 0 || svg.viewBoxW <= 0f || svg.viewBoxH <= 0f) return
@@ -508,7 +533,7 @@ class MiniSvgDrawable(
             }
             if (effectiveFill != null) {
                 drawPaint.style = Paint.Style.FILL
-                drawPaint.color = effectiveFill
+                applyPaintColor(effectiveFill)
                 canvas.drawPath(transformedPath, drawPaint)
             }
             val effectiveStroke = when {
@@ -518,7 +543,7 @@ class MiniSvgDrawable(
             }
             if (effectiveStroke != null && shape.strokeWidth > 0f) {
                 drawPaint.style = Paint.Style.STROKE
-                drawPaint.color = effectiveStroke
+                applyPaintColor(effectiveStroke)
                 drawPaint.strokeWidth = max(1f, shape.strokeWidth * scale)
                 canvas.drawPath(transformedPath, drawPaint)
             }
@@ -527,7 +552,8 @@ class MiniSvgDrawable(
     }
 
     override fun setAlpha(alpha: Int) {
-        drawPaint.alpha = alpha
+        alphaMod = alpha.coerceIn(0, 255)
+        invalidateSelf()
     }
 
     override fun setColorFilter(colorFilter: ColorFilter?) {
