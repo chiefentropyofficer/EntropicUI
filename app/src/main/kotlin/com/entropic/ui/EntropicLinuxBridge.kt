@@ -606,14 +606,22 @@ object EntropicLinuxBridge {
         aliasIconCache.evictAll()
     }
 
+    // Round-17 L-5: these deliberately DO NOT swallow read failures. Round-15 R1's
+    // contract is "readOk only after every row/column is consumed" — but the old
+    // runCatching bodies converted a column-read exception (e.g. a CursorWindow
+    // refill on an oversized summary blob) into a fallback value, so the row was
+    // silently dropped or defaulted and the truncated list still published as a
+    // GOOD snapshot, forever. A throw here now escapes to the read loop's outer
+    // runCatching → readFailed=true → last-good kept and retried — mirroring the
+    // cast bridge's strCol/intCol/floatCol, which never swallowed.
     private fun Cursor.optStr(idx: Int): String =
-        if (idx >= 0 && !isNull(idx)) runCatching { getString(idx) }.getOrNull().orEmpty() else ""
+        if (idx >= 0 && !isNull(idx)) getString(idx) ?: "" else ""
 
     private fun Cursor.optInt(idx: Int, fallback: Int): Int =
-        if (idx >= 0 && !isNull(idx)) runCatching { getInt(idx) }.getOrDefault(fallback) else fallback
+        if (idx >= 0 && !isNull(idx)) getInt(idx) else fallback
 
     private fun Cursor.optBool(idx: Int): Boolean =
-        if (idx >= 0 && !isNull(idx)) runCatching { getInt(idx) != 0 }.getOrDefault(false) else false
+        if (idx >= 0 && !isNull(idx)) getInt(idx) != 0 else false
 }
 
 /**

@@ -28,6 +28,7 @@ import kotlin.math.acos
 import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.max
+import java.util.Locale
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -476,7 +477,10 @@ data class SvgShape(
     val strokeWidth: Float,
     val usesCurrentColor: Boolean,
     /** r12 L-7: dash pattern in user units, pre-scaled by the transform's stroke scale. */
-    val dashArray: List<Float>? = null
+    val dashArray: List<Float>? = null,
+    /** Round-17 L-8: accumulated opacity/fill-opacity/stroke-opacity (ancestors × own). */
+    val fillAlpha: Float = 1f,
+    val strokeAlpha: Float = 1f
 )
 
 data class ParsedSvg(
@@ -518,10 +522,15 @@ class MiniSvgDrawable(
     // shape, which replaces the alpha byte a direct setAlpha wrote.
     private var alphaMod = 255
 
-    private fun applyPaintColor(color: Int) {
-        drawPaint.color = color
+    private fun applyPaintColor(color: Int, shapeAlpha: Float = 1f) {
+        // Round-17 L-8: scale the color's own alpha byte by the accumulated shape
+        // opacity BEFORE the drawable-level alphaMod, so both compose.
+        val scaled = if (shapeAlpha >= 1f) color else
+            (color and 0x00FFFFFF) or
+                ((Color.alpha(color) * shapeAlpha).roundToInt().coerceIn(0, 255) shl 24)
+        drawPaint.color = scaled
         if (alphaMod != 255) {
-            drawPaint.alpha = (alphaMod * Color.alpha(color)) / 255
+            drawPaint.alpha = (alphaMod * Color.alpha(scaled)) / 255
         }
     }
 
@@ -536,8 +545,14 @@ class MiniSvgDrawable(
         matrix.reset()
         matrix.setScale(scale, scale)
         matrix.postTranslate(dx, dy)
-        // Root <svg> transform applies outside the viewport transform per spec.
-        svg.rootTransform?.let { matrix.postConcat(it) }
+        // Root <svg> transform applies outside the viewport transform per spec —
+        // SVG2: "The transform should be applied as if the ‘svg’ had a parent
+        // element with that transform set." Round-17 L-11: postConcat composed it
+        // INSIDE the fit (M = fit · T), which is identical for pure scale transforms
+        // but mistranslates translate-bearing root transforms on any icon whose fit
+        // scale ≠ 1. preConcat yields M = T · fit — the outside order every
+        // conformant renderer uses.
+        svg.rootTransform?.let { matrix.preConcat(it) }
 
         canvas.save()
         if (mirrorHorizontal) {
@@ -554,7 +569,7 @@ class MiniSvgDrawable(
             }
             if (effectiveFill != null) {
                 drawPaint.style = Paint.Style.FILL
-                applyPaintColor(effectiveFill)
+                applyPaintColor(effectiveFill, shape.fillAlpha)
                 canvas.drawPath(transformedPath, drawPaint)
             }
             val effectiveStroke = when {
@@ -564,20 +579,22 @@ class MiniSvgDrawable(
             }
             if (effectiveStroke != null && shape.strokeWidth > 0f) {
                 drawPaint.style = Paint.Style.STROKE
-                applyPaintColor(effectiveStroke)
+                applyPaintColor(effectiveStroke, shape.strokeAlpha)
                 drawPaint.strokeWidth = max(1f, shape.strokeWidth * scale)
                 // r12 L-7: the dash pattern (transform-scaled at parse, fit-scaled here)
                 // — dasharray icons used to stroke as solid lines. drawPaint is shared
                 // across every shape, so solid strokes reset the effect each shape.
                 // Round-15 P10c: served from the per-shape cache above — the scaled
                 // list + effect objects are only built when the fit scale changes.
+                // Round-17 L-8: zero-length entries survive the fit scaling — with
+                // this drawable's ROUND caps a "0 4" pattern renders as dots, per
+                // spec (the old > 0f filter folded it into a solid 4-on/4-off dash).
                 drawPaint.pathEffect = shape.dashArray?.let { spec ->
                     val cached = dashEffectCache[shape]
                     if (cached != null && cached.first == scale) {
                         cached.second
                     } else {
                         val effect = spec.map { it * scale }
-                            .filter { it > 0f }
                             .takeIf { it.isNotEmpty() }
                             ?.let { floats -> DashPathEffect(floats.toFloatArray(), 0f) }
                         dashEffectCache[shape] = scale to effect
@@ -609,6 +626,10 @@ class MiniSvgDrawable(
 
 object MiniSvgParser {
     private val attrRegex = Regex("""([a-zA-Z0-9_:-]+)\s*=\s*["']([^"']*)["']""")
+    // Round-17 L-9: the tag scanner matches <path>/<g>/… anywhere in the document —
+    // including inside <!-- … --> comments, so a commented-out shape used to
+    // render as live geometry on top of the real one. Strip comments before scanning.
+    private val commentRegex = Regex("<!--[\\s\\S]*?-->")
     private val tagRegex = Regex(
         """<(/?)(svg|g|path|circle|rect|ellipse|polygon|polyline|line|defs|clipPath|mask|symbol|marker|linearGradient|radialGradient|pattern|filter|style|title|desc|metadata)\b([^>]*?)(/?)>"""
     )
@@ -628,23 +649,69 @@ object MiniSvgParser {
         val fill: String?,
         val stroke: String?,
         val strokeW: Float,
-        val dash: List<Float>? = null
+        val dash: List<Float>? = null,
+        // Round-17 L-8: presentation opacity channels inherit like fill/stroke.
+        // The eff* fields carry the PRE-MULTIPLIED product of the ancestor chain so
+        // each shape reads its effective alpha without re-walking the stack.
+        val opacity: Float? = null,
+        val fillOpacity: Float? = null,
+        val strokeOpacity: Float? = null,
+        val effOpacity: Float = 1f,
+        val effFillOpacity: Float = 1f,
+        val effStrokeOpacity: Float = 1f
     )
 
-    /** r12 L-7: stroke-dasharray values — "none"/unparseable/non-positive → null (inherit). */
+    /**
+     * r12 L-7 + Round-17 L-8: "none"/unparseable → null (inherit). Zero-length
+     * entries are valid per CSS/SVG — with round caps, "0 4" renders a dotted
+     * line — so only an all-zero or negative list is rejected. An ODD count is
+     * doubled per SVG 1.1 §11.4 ("the list of values is repeated to yield an
+     * even number of values"); DashPathEffect rejects odd interval arrays.
+     */
     private fun parseDashArray(raw: String?): List<Float>? {
         if (raw.isNullOrBlank() || raw.equals("none", ignoreCase = true)) return null
         val vals = raw.split(Regex("[\\s,]+")).mapNotNull { it.toFloatOrNull() }
-        return if (vals.isNotEmpty() && vals.all { it > 0f }) vals else null
+        if (vals.isEmpty() || vals.any { it < 0f } || vals.none { it > 0f }) return null
+        return if (vals.size % 2 == 1) vals + vals else vals
+    }
+
+    /** Round-17 L-8: pushes an inherited group style (svg-nested/g) with the
+     *  opacity channels accumulated down the ancestor chain. */
+    private fun pushGroupStyle(
+        styleStack: ArrayDeque<GroupStyle>,
+        attrs: Map<String, String>,
+        parent: GroupStyle
+    ) {
+        val op = attrs["opacity"]?.toFloatOrNull() ?: parent.opacity
+        val fo = attrs["fill-opacity"]?.toFloatOrNull() ?: parent.fillOpacity
+        val so = attrs["stroke-opacity"]?.toFloatOrNull() ?: parent.strokeOpacity
+        styleStack.addLast(
+            GroupStyle(
+                fill = attrs["fill"] ?: parent.fill,
+                stroke = attrs["stroke"] ?: parent.stroke,
+                strokeW = attrs["stroke-width"]?.toFloatOrNull() ?: parent.strokeW,
+                dash = parseDashArray(attrs["stroke-dasharray"]) ?: parent.dash,
+                opacity = op,
+                fillOpacity = fo,
+                strokeOpacity = so,
+                effOpacity = parent.effOpacity * (op ?: 1f),
+                effFillOpacity = parent.effFillOpacity * (fo ?: 1f),
+                effStrokeOpacity = parent.effStrokeOpacity * (so ?: 1f)
+            )
+        )
     }
 
     fun parse(svgXml: String): ParsedSvg? = runCatching {
+        // Round-17 L-9: comment-stripped copy — see commentRegex.
+        val src = commentRegex.replace(svgXml, "")
         var vbX = 0f
         var vbY = 0f
         var vbW = 24f
         var vbH = 24f
         val styleStack = ArrayDeque<GroupStyle>().apply {
-            addLast(GroupStyle(fill = null, stroke = null, strokeW = 1.5f))
+            // Round-17 L-10: the SVG 1.1/2 initial stroke-width is 1 (the 1.5 was an
+            // undocumented deviation — every conformant renderer strokes 1).
+            addLast(GroupStyle(fill = null, stroke = null, strokeW = 1f))
         }
         // Accumulated transform per nesting level (root = identity). SVG `transform`
         // attributes were previously ignored entirely, so any Iconify vector that
@@ -659,7 +726,7 @@ object MiniSvgParser {
         // stays balanced because both its open and close are skipped together.
         var skipDepth = 0
 
-        for (match in tagRegex.findAll(svgXml)) {
+        for (match in tagRegex.findAll(src)) {
             val isClosing = match.groupValues[1] == "/"
             val tag = match.groupValues[2].lowercase()
             val rawAttrs = match.groupValues[3]
@@ -717,14 +784,7 @@ object MiniSvgParser {
                 if (!isSelfClosing) {
                     val base = if (nested) styleStack.last() else styleStack.first()
                     if (!nested) styleStack.clear()
-                    styleStack.addLast(
-                        GroupStyle(
-                            fill = attrs["fill"] ?: base.fill,
-                            stroke = attrs["stroke"] ?: base.stroke,
-                            strokeW = attrs["stroke-width"]?.toFloatOrNull() ?: base.strokeW,
-                            dash = parseDashArray(attrs["stroke-dasharray"]) ?: base.dash
-                        )
-                    )
+                    pushGroupStyle(styleStack, attrs, base)
                     if (!nested) {
                         // The ROOT svg's transform applies OUTSIDE the viewport transform
                         // per spec — keep it aside for MiniSvgDrawable instead of baking
@@ -741,15 +801,7 @@ object MiniSvgParser {
 
             if (tag == "g") {
                 if (!isSelfClosing) {
-                    val parent = styleStack.last()
-                    styleStack.addLast(
-                        GroupStyle(
-                            fill = attrs["fill"] ?: parent.fill,
-                            stroke = attrs["stroke"] ?: parent.stroke,
-                            strokeW = attrs["stroke-width"]?.toFloatOrNull() ?: parent.strokeW,
-                            dash = parseDashArray(attrs["stroke-dasharray"]) ?: parent.dash
-                        )
-                    )
+                    pushGroupStyle(styleStack, attrs, styleStack.last())
                     pushTransform(matrixStack, attrs["transform"])
                 }
                 continue
@@ -826,6 +878,18 @@ object MiniSvgParser {
             val rawStroke = attrs["stroke"] ?: inherited.stroke
             val rawStrokeW = attrs["stroke-width"]?.toFloatOrNull() ?: inherited.strokeW
             val rawDash = parseDashArray(attrs["stroke-dasharray"]) ?: inherited.dash
+            // Round-17 L-8: per-shape opacity channels (attrs or CSS style —
+            // extractAttrs folds style declarations into the map) multiplied into
+            // the inherited chain. Approximation: group opacity composites per
+            // shape rather than flattening the group first, so overlapping shapes
+            // in a translucent group show their overlap.
+            val shapeOpacity = attrs["opacity"]?.toFloatOrNull() ?: 1f
+            val shapeFillOpacity = attrs["fill-opacity"]?.toFloatOrNull() ?: 1f
+            val shapeStrokeOpacity = attrs["stroke-opacity"]?.toFloatOrNull() ?: 1f
+            val fillAlpha = (inherited.effOpacity * inherited.effFillOpacity *
+                shapeOpacity * shapeFillOpacity).coerceIn(0f, 1f)
+            val strokeAlpha = (inherited.effOpacity * inherited.effStrokeOpacity *
+                shapeOpacity * shapeStrokeOpacity).coerceIn(0f, 1f)
             // Stroke width must follow the transform's scale: baking geometry without
             // scaling the stroke leaves `scale(.5)` icons outlined at full thickness
             // (bloated blobs). Approximate the (possibly non-uniform) transform with
@@ -844,18 +908,27 @@ object MiniSvgParser {
 
             val isCurrentFill = rawFill == null || rawFill.equals("currentColor", ignoreCase = true)
             val isCurrentStroke = rawStroke != null && rawStroke.equals("currentColor", ignoreCase = true)
+            // Round-17 M-8: a gradient reference (fill="url(#g)"; the gradient defs
+            // themselves are skipped as containers) used to fall into
+            // parseSvgColor → null → Color.BLACK, painting every gradient shape as a
+            // black blob. Degrade honestly instead: no invented flat fill, the shape
+            // stays stroke-visible and tintable (usesCurrentColor below) so
+            // mono-color contexts still paint it.
+            val isUrlFill = rawFill != null && rawFill.startsWith("url(", ignoreCase = true)
+            val isUrlStroke = rawStroke != null && rawStroke.startsWith("url(", ignoreCase = true)
 
             val fillInt = when {
-                rawFill == null && rawStroke != null && !rawStroke.equals("none", ignoreCase = true) -> null
                 rawFill == null -> Color.BLACK
                 rawFill.equals("none", ignoreCase = true) -> null
                 rawFill.equals("currentColor", ignoreCase = true) -> Color.BLACK
+                isUrlFill -> null
                 else -> parseSvgColor(rawFill) ?: Color.BLACK
             }
             val strokeInt = when {
                 rawStroke == null -> null
                 rawStroke.equals("none", ignoreCase = true) -> null
                 rawStroke.equals("currentColor", ignoreCase = true) -> Color.BLACK
+                isUrlStroke -> null
                 else -> parseSvgColor(rawStroke)
             }
 
@@ -866,8 +939,10 @@ object MiniSvgParser {
                         fillColor = fillInt,
                         strokeColor = strokeInt,
                         strokeWidth = strokeW,
-                        usesCurrentColor = isCurrentFill || isCurrentStroke,
-                        dashArray = dash
+                        usesCurrentColor = isCurrentFill || isCurrentStroke || isUrlFill || isUrlStroke,
+                        dashArray = dash,
+                        fillAlpha = fillAlpha,
+                        strokeAlpha = strokeAlpha
                     )
                 )
             }
@@ -1014,8 +1089,90 @@ object MiniSvgParser {
                 return Color.argb(alpha, r, g, b)
             }
         }
+        // Round-17 L-7: SVG 1.1's color keywords (the CSS3 extended set, plus
+        // rebeccapurple from CSS Colors 4). Color.parseColor accepts only ~22
+        // basics, so fill="orange" rendered black and stroke="orange" vanished.
+        namedColors[s.lowercase(Locale.ROOT)]?.let { return it }
         return runCatching { Color.parseColor(s) }.getOrNull()
     }
+
+    // ARGB-packed (0xFF alpha); keys lowercase — parseSvgColor lowercases lookups.
+    private val namedColors: Map<String, Int> = mapOf(
+        "aliceblue" to 0xFFF0F8FF.toInt(), "antiquewhite" to 0xFFFAEBD7.toInt(),
+        "aqua" to 0xFF00FFFF.toInt(), "aquamarine" to 0xFF7FFFD4.toInt(),
+        "azure" to 0xFFF0FFFF.toInt(), "beige" to 0xFFF5F5DC.toInt(),
+        "bisque" to 0xFFFFE4C4.toInt(), "black" to 0xFF000000.toInt(),
+        "blanchedalmond" to 0xFFFFEBCD.toInt(), "blue" to 0xFF0000FF.toInt(),
+        "blueviolet" to 0xFF8A2BE2.toInt(), "brown" to 0xFFA52A2A.toInt(),
+        "burlywood" to 0xFFDEB887.toInt(), "cadetblue" to 0xFF5F9EA0.toInt(),
+        "chartreuse" to 0xFF7FFF00.toInt(), "chocolate" to 0xFFD2691E.toInt(),
+        "coral" to 0xFFFF7F50.toInt(), "cornflowerblue" to 0xFF6495ED.toInt(),
+        "cornsilk" to 0xFFFFF8DC.toInt(), "crimson" to 0xFFDC143C.toInt(),
+        "cyan" to 0xFF00FFFF.toInt(), "darkblue" to 0xFF00008B.toInt(),
+        "darkcyan" to 0xFF008B8B.toInt(), "darkgoldenrod" to 0xFFB8860B.toInt(),
+        "darkgray" to 0xFFA9A9A9.toInt(), "darkgreen" to 0xFF006400.toInt(),
+        "darkgrey" to 0xFFA9A9A9.toInt(), "darkkhaki" to 0xFFBDB76B.toInt(),
+        "darkmagenta" to 0xFF8B008B.toInt(), "darkolivegreen" to 0xFF556B2F.toInt(),
+        "darkorange" to 0xFFFF8C00.toInt(), "darkorchid" to 0xFF9932CC.toInt(),
+        "darkred" to 0xFF8B0000.toInt(), "darksalmon" to 0xFFE9967A.toInt(),
+        "darkseagreen" to 0xFF8FBC8F.toInt(), "darkslateblue" to 0xFF483D8B.toInt(),
+        "darkslategray" to 0xFF2F4F4F.toInt(), "darkslategrey" to 0xFF2F4F4F.toInt(),
+        "darkturquoise" to 0xFF00CED1.toInt(), "darkviolet" to 0xFF9400D3.toInt(),
+        "deeppink" to 0xFFFF1493.toInt(), "deepskyblue" to 0xFF00BFFF.toInt(),
+        "dimgray" to 0xFF696969.toInt(), "dimgrey" to 0xFF696969.toInt(),
+        "dodgerblue" to 0xFF1E90FF.toInt(), "firebrick" to 0xFFB22222.toInt(),
+        "floralwhite" to 0xFFFFFAF0.toInt(), "forestgreen" to 0xFF228B22.toInt(),
+        "fuchsia" to 0xFFFF00FF.toInt(), "gainsboro" to 0xFFDCDCDC.toInt(),
+        "ghostwhite" to 0xFFF8F8FF.toInt(), "gold" to 0xFFFFD700.toInt(),
+        "goldenrod" to 0xFFDAA520.toInt(), "gray" to 0xFF808080.toInt(),
+        "green" to 0xFF008000.toInt(), "greenyellow" to 0xFFADFF2F.toInt(),
+        "grey" to 0xFF808080.toInt(), "honeydew" to 0xFFF0FFF0.toInt(),
+        "hotpink" to 0xFFFF69B4.toInt(), "indianred" to 0xFFCD5C5C.toInt(),
+        "indigo" to 0xFF4B0082.toInt(), "ivory" to 0xFFFFFFF0.toInt(),
+        "khaki" to 0xFFF0E68C.toInt(), "lavender" to 0xFFE6E6FA.toInt(),
+        "lavenderblush" to 0xFFFFF0F5.toInt(), "lawngreen" to 0xFF7CFC00.toInt(),
+        "lemonchiffon" to 0xFFFFFACD.toInt(), "lightblue" to 0xFFADD8E6.toInt(),
+        "lightcoral" to 0xFFF08080.toInt(), "lightcyan" to 0xFFE0FFFF.toInt(),
+        "lightgoldenrodyellow" to 0xFFFAFAD2.toInt(), "lightgray" to 0xFFD3D3D3.toInt(),
+        "lightgreen" to 0xFF90EE90.toInt(), "lightgrey" to 0xFFD3D3D3.toInt(),
+        "lightpink" to 0xFFFFB6C1.toInt(), "lightsalmon" to 0xFFFFA07A.toInt(),
+        "lightseagreen" to 0xFF20B2AA.toInt(), "lightskyblue" to 0xFF87CEFA.toInt(),
+        "lightslategray" to 0xFF778899.toInt(), "lightslategrey" to 0xFF778899.toInt(),
+        "lightsteelblue" to 0xFFB0C4DE.toInt(), "lightyellow" to 0xFFFFFFE0.toInt(),
+        "lime" to 0xFF00FF00.toInt(), "limegreen" to 0xFF32CD32.toInt(),
+        "linen" to 0xFFFAF0E6.toInt(), "magenta" to 0xFFFF00FF.toInt(),
+        "maroon" to 0xFF800000.toInt(), "mediumaquamarine" to 0xFF66CDAA.toInt(),
+        "mediumblue" to 0xFF0000CD.toInt(), "mediumorchid" to 0xFFBA55D3.toInt(),
+        "mediumpurple" to 0xFF9370DB.toInt(), "mediumseagreen" to 0xFF3CB371.toInt(),
+        "mediumslateblue" to 0xFF7B68EE.toInt(), "mediumspringgreen" to 0xFF00FA9A.toInt(),
+        "mediumturquoise" to 0xFF48D1CC.toInt(), "mediumvioletred" to 0xFFC71585.toInt(),
+        "midnightblue" to 0xFF191970.toInt(), "mintcream" to 0xFFF5FFFA.toInt(),
+        "mistyrose" to 0xFFFFE4E1.toInt(), "moccasin" to 0xFFFFE4B5.toInt(),
+        "navajowhite" to 0xFFFFDEAD.toInt(), "navy" to 0xFF000080.toInt(),
+        "oldlace" to 0xFFFDF5E6.toInt(), "olive" to 0xFF808000.toInt(),
+        "olivedrab" to 0xFF6B8E23.toInt(), "orange" to 0xFFFFA500.toInt(),
+        "orangered" to 0xFFFF4500.toInt(), "orchid" to 0xFFDA70D6.toInt(),
+        "palegoldenrod" to 0xFFEEE8AA.toInt(), "palegreen" to 0xFF98FB98.toInt(),
+        "paleturquoise" to 0xFFAFEEEE.toInt(), "palevioletred" to 0xFFDB7093.toInt(),
+        "papayawhip" to 0xFFFFEFD5.toInt(), "peachpuff" to 0xFFFFDAB9.toInt(),
+        "peru" to 0xFFCD853F.toInt(), "pink" to 0xFFFFC0CB.toInt(),
+        "plum" to 0xFFDDA0DD.toInt(), "powderblue" to 0xFFB0E0E6.toInt(),
+        "purple" to 0xFF800080.toInt(), "rebeccapurple" to 0xFF663399.toInt(),
+        "red" to 0xFFFF0000.toInt(), "rosybrown" to 0xFFBC8F8F.toInt(),
+        "royalblue" to 0xFF4169E1.toInt(), "saddlebrown" to 0xFF8B4513.toInt(),
+        "salmon" to 0xFFFA8072.toInt(), "sandybrown" to 0xFFF4A460.toInt(),
+        "seagreen" to 0xFF2E8B57.toInt(), "seashell" to 0xFFFFF5EE.toInt(),
+        "sienna" to 0xFFA0522D.toInt(), "silver" to 0xFFC0C0C0.toInt(),
+        "skyblue" to 0xFF87CEEB.toInt(), "slateblue" to 0xFF6A5ACD.toInt(),
+        "slategray" to 0xFF708090.toInt(), "slategrey" to 0xFF708090.toInt(),
+        "snow" to 0xFFFFFAFA.toInt(), "springgreen" to 0xFF00FF7F.toInt(),
+        "steelblue" to 0xFF4682B4.toInt(), "tan" to 0xFFD2B48C.toInt(),
+        "teal" to 0xFF008080.toInt(), "thistle" to 0xFFD8BFD8.toInt(),
+        "tomato" to 0xFFFF6347.toInt(), "turquoise" to 0xFF40E0D0.toInt(),
+        "violet" to 0xFFEE82EE.toInt(), "wheat" to 0xFFF5DEB3.toInt(),
+        "white" to 0xFFFFFFFF.toInt(), "whitesmoke" to 0xFFF5F5F5.toInt(),
+        "yellow" to 0xFFFFFF00.toInt(), "yellowgreen" to 0xFF9ACD32.toInt()
+    )
 
     private class PathReader(private val s: String) {
         var pos = 0

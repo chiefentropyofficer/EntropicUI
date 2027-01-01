@@ -94,6 +94,13 @@ object CastDropdownPopover {
         // provider) while a live session needs its save-state resolved. Reset on
         // every answered call.
         var checkWifiRetries = 0
+        // Round-17 M-7: bounded retries for a failed provider READ too (query()
+        // throws — dead or crash-looping EntropicCast). The old unbounded 1.2s
+        // loop rendered "Checking Wi-Fi connection…" forever with no error and no
+        // fix action, because the round-15 P8 fault card is only reachable when the
+        // state query succeeds and the check_wifi CALL fails. Reset on every good
+        // read, mirroring checkWifiRetries.
+        var readFailRetries = 0
         var winner: CastWinnerLink? = null
         var pendingLabel = ""
         var typedLabel: Pair<String, String>? = null
@@ -248,7 +255,13 @@ object CastDropdownPopover {
                 }
                 EntropicCastBridge.FIX_OPEN_APP -> {
                     DesktopPopovers.dismiss()
-                    EntropicCastBridge.openPicker(context)
+                    // Round-17 M-7: openPicker returns false when EntropicCast is
+                    // missing or cannot handle the intent (uninstalled mid-flow,
+                    // picker activity disabled) — honor the documented fallback
+                    // instead of a silent no-op button on the error card.
+                    if (!EntropicCastBridge.openPicker(context)) {
+                        hardware.openCastSettings()
+                    }
                 }
                 else -> runWifiCheck()
             }
@@ -332,12 +345,33 @@ object CastDropdownPopover {
                 // Round-13 L-5: transient read failure — state unknown. Neither claim a
                 // live session nor restart the scan (the synthetic IDLE used to do both);
                 // stay on "Checking…" and retry the check shortly.
+                // Round-17 M-7: but only three times — a genuinely dead/restart-
+                // looping provider never recovers, and the unbounded loop left the
+                // dropdown stuck on "Checking Wi-Fi connection…" forever while the
+                // P8 fault card (which needs a successful query to reach checkWifi)
+                // stayed unreachable. Escalate to that same honest card after the
+                // third failed read.
                 if (snap.readFailed) {
+                    readFailRetries++
                     mainHandler.post {
-                        if (!closed) mainHandler.postDelayed({ if (!closed) runWifiCheck() }, 1200L)
+                        if (closed) return@post
+                        if (readFailRetries >= 3) {
+                            currentError = CastUiError(
+                                code = "BRIDGE_UNAVAILABLE",
+                                title = "EntropicCast Unavailable",
+                                explanation = "EntropicCast did not respond. Open the app or retry in a moment.",
+                                fixAction = EntropicCastBridge.FIX_OPEN_APP,
+                                fixLabel = "Open EntropicCast"
+                            )
+                            currentStep = Step.ERROR
+                            render()
+                        } else {
+                            mainHandler.postDelayed({ if (!closed) runWifiCheck() }, 1200L)
+                        }
                     }
                     return@execute
                 }
+                readFailRetries = 0
                 // PAUSED counts as active too: the rail renders "Cast · X (Paused)" with a
                 // Stop for those sessions, so a dropdown reopen must land in the
                 // live-session view — not skip to a fresh scan and risk issuing a second

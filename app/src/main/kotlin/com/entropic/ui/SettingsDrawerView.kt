@@ -159,6 +159,10 @@ class SettingsDrawerOverlay(
                 }
             }
         }
+        // Round-17 L-1: opening changed no store field, so nothing re-evaluated the
+        // top-bar signature — the gear stayed plain (and its accent stuck after
+        // close) until the next unrelated store write. Poke the render loop.
+        store.requestRender()
     }
 
     fun close() {
@@ -180,6 +184,10 @@ class SettingsDrawerOverlay(
         // alone can strand the keyboard over the workspace with no visible editor.
         // Both sibling input surfaces (app drawer, search capsule) already do this.
         hideSoftwareKeyboard()
+        // Round-17 L-1: mirror open()'s poke — without it the gear's highlight only
+        // cleared when a slider highlight happened to be armed (clearHighlight's
+        // conditional updateRuntime was the only notification on this path).
+        store.requestRender()
     }
 
     private fun hideSoftwareKeyboard() {

@@ -506,6 +506,14 @@ class MainActivity : Activity() {
                 lastShellW = v.width
                 lastShellH = v.height
                 syncGeometryOverlays()
+                // Round-17 L-3: a viewport change (multi-window resize across the
+                // compact breakpoint) must also re-render the workspace — its
+                // signature carries the live viewport now, and nothing else
+                // re-evaluates it after a pure resize (configChanges handles
+                // rotations in place). renderDirtyLayers is a no-op for unchanged
+                // signatures, and the w/h guard above keeps the rebuild's own
+                // layout pass from re-triggering this listener.
+                renderDirtyLayers()
             }
         }
 
@@ -612,6 +620,13 @@ class MainActivity : Activity() {
         append(ls.scales.clockScaleSp).append('|').append(ls.scales.trayIconDp).append('|')
         append(ls.scales.traySpacingDp).append('|').append(ls.scales.settingsGearDp).append('|')
         append(ls.use24HourClock).append('|').append(ls.showDateInClock).append('|').append(ls.audioMode.name).append('|')
+        // Round-17 M-1/M-3: searchEnabled gates the Search segment in renderTopBar,
+        // and activeProfile drives rail padding, the text-size cap, and the cast
+        // popover max width — neither was a member, so toggling search (settings
+        // switch, canvas context menu) or switching profiles with equal Phone/TV
+        // scale values re-rendered nothing (a leftover dead segment kept clicking
+        // through to a capsule that early-returns when disabled).
+        append(ls.searchEnabled).append('|').append(ls.activeProfile.name).append('|')
         append(rt.isProjecting).append('|').append(rt.externalDisplayName).append('|')
         append(rt.latestDropApkName).append('|').append(rt.touchEditMode).append('|')
         append(rt.entropicLinuxInstalled).append('|').append(rt.entropicDistros.size).append('|').append(rt.runningDistroCount).append('|')
@@ -676,7 +691,15 @@ class MainActivity : Activity() {
         append(ls.scales.heroPaddingDp).append('|').append(ls.scales.tileInsetDp).append('|')
         append(ls.scales.splitGapDp).append('|').append(ls.scales.quadrantGapDp).append('|')
         append(ls.scales.hashCode()).append('|').append(rt.touchEditMode).append('|')
-        append(rt.appCatalogVersion).append('|').append(rt.entropicDistroSignature)
+        append(rt.appCatalogVersion).append('|').append(rt.entropicDistroSignature).append('|')
+        // Round-17 M-2/M-3/L-3: canvasImageFile picks transparent-tile ink
+        // (wallpaper-bound tiles swap theme ink for the fixed dark ink set);
+        // activeProfile drives anchors, dock slot sizes, and the Phone/TV readout;
+        // the live viewport drives DatumAnchors' compact/full margin classification.
+        // None were members, so wallpaper and profile changes and multi-window
+        // resizes left stale tiles until an unrelated structural change.
+        append(th.canvasImageFile).append('|').append(ls.activeProfile.name).append('|')
+        append(rootFrame.width).append('x').append(rootFrame.height)
     }
 
     private fun renderCanvas(theme: ThemeState) {

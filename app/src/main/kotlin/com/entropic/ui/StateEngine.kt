@@ -942,6 +942,19 @@ class EntropicStore(private val context: Context) {
         updateRuntime { it.copy(highlightTarget = target, highlightBadgeText = badgeText) }
     }
 
+    /**
+     * Round-17 L-1: pure re-render poke. The settings drawer's open()/close() change
+     * no store fields (drawer visibility is view state), so nothing notified
+     * listeners — the top-bar gear's active bit (a buildTopBarSignature member since
+     * r11 L-1) only re-evaluated on the next unrelated store write (a telemetry
+     * change, or close()'s clearHighlight when a slider highlight happened to be
+     * armed). open()/close() now poke the render loop directly; no state changes,
+     * no save is scheduled.
+     */
+    fun requestRender() {
+        notifyListeners()
+    }
+
     fun clearHighlight() {
         if (runtime.highlightTarget != HighlightTarget.NONE) {
             updateRuntime { it.copy(highlightTarget = HighlightTarget.NONE, highlightBadgeText = "") }

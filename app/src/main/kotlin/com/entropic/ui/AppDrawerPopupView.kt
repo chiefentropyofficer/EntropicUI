@@ -228,8 +228,13 @@ class AppDrawerOverlay(
         // re-enabled mid-open or a TV auto-switch rebuilds the chrome's anchor.
         // Round-15 P7: densityDpi joins them — anchors/dp→px geometry re-derives on a
         // pure density change (same pixel dims) instead of staying stale.
+        // Round-17 L-6: entropicLinuxInstalled gates the footer's Console link —
+        // without it as a tag member, a peer (un)install mid-open refreshed the
+        // strip (data signature) but left the footer's link stale in both
+        // directions: missing after install, dead after uninstall.
+        val elInstalled = store.runtime.entropicLinuxInstalled
         return "${ls.appDrawerStyle.name}|${th.surfaceBg}|${th.accent}|" +
-            "${ls.activeProfile.name}|${ins.first}|${ins.second}|${ins.third}|${dm.densityDpi}"
+            "${ls.activeProfile.name}|${ins.first}|${ins.second}|${ins.third}|${dm.densityDpi}|$elInstalled"
     }
 
     // Round-15 P7: an open sheet re-anchors in the frame its own size changes —
@@ -838,8 +843,15 @@ class AppDrawerOverlay(
         // Round-8 M-1: same cold-start guard as the Recent paths below — getApp() with
         // no snapshot is synchronous PackageManager work on the main thread. The section
         // stays hidden for one render and heals on the appCatalogVersion bump.
+        // Round-17 M-6: legacy dock state can hold BOTH key forms of one distro (the
+        // alias component and the canonical entropic-distro:<id>), and pins are
+        // always stored canonicalized — dedupe by the same canonical key used at
+        // every other pinned-comparison site before resolving, or the Pinned pane
+        // renders two rows for one distro.
+        val seenPinnedCanons = HashSet<String>()
         val pinnedApps = ls.dockPackages.mapNotNull { key ->
-            appByKey[key] ?: if (AppCatalog.hasSnapshot()) AppCatalog.getApp(context, key) else null
+            if (!seenPinnedCanons.add(EntropicLinuxBridge.canonicalDockKey(key))) null else
+                appByKey[key] ?: if (AppCatalog.hasSnapshot()) AppCatalog.getApp(context, key) else null
         }
         if (pinnedApps.isNotEmpty()) {
             leftPane.addView(makeSectionHeader("Pinned", theme))
@@ -854,7 +866,12 @@ class AppDrawerOverlay(
         val recentApps = recentKeys.mapNotNull { key ->
             appByKey[key] ?: if (AppCatalog.hasSnapshot()) AppCatalog.getApp(context, key) else null
         }.filter { rec ->
-            pinnedApps.none { it.launchKey == rec.launchKey }
+            // Round-17 M-6: a distro's pinned row resolves from the canonicalized
+            // dock key while its recent row records the launched ALIAS component —
+            // the raw-key compare never matched, so the same distro rendered in both
+            // panes with identical label and icon. Compare canonical keys instead,
+            // exactly like showAppContextMenu below.
+            seenPinnedCanons.none { it == EntropicLinuxBridge.canonicalDockKey(rec.launchKey) }
         }.take(5)
         if (recentApps.isNotEmpty()) {
             leftPane.addView(makeSectionHeader("Recent", theme))

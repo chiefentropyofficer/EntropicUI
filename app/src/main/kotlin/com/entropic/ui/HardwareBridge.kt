@@ -116,6 +116,39 @@ class HardwareBridge(
         Thread(r, "entropic-hw-io").apply { isDaemon = true }
     }
 
+    // Round-17 M-5: provider probes (EntropicLinux/EntropicCast ContentResolver
+    // queries) are binder reads with NO timeout — a hung-but-alive provider process
+    // blocks its calling thread indefinitely. They used to share ioPool with BT
+    // enumeration, the Shizuku probe, and the drop-folder scan, so one wedged
+    // provider silently stalled ALL telemetry. Each peer now owns a dedicated
+    // daemon thread (a hung Linux provider can never stall the cast pill or vice
+    // versa), and the guarded enqueue below means the 4s pulse can never pile
+    // tasks behind a hang (unbounded queue growth).
+    private val linuxProviderPool = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "entropic-hw-linux").apply { isDaemon = true }
+    }
+    private val castProviderPool = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "entropic-hw-cast").apply { isDaemon = true }
+    }
+    // Main-thread writers, provider-thread clearers — @Volatile for cross-thread
+    // visibility. tryBegin* returns false while a probe is in flight: pulse-driven
+    // probes simply skip (the next pulse retries); catalog refreshes fall through
+    // to the catalog-only path so package events still land.
+    @Volatile private var linuxProbeBusy = false
+    @Volatile private var castProbeBusy = false
+
+    private fun tryBeginLinuxProbe(): Boolean {
+        if (linuxProbeBusy) return false
+        linuxProbeBusy = true
+        return true
+    }
+
+    private fun tryBeginCastProbe(): Boolean {
+        if (castProbeBusy) return false
+        castProbeBusy = true
+        return true
+    }
+
     private val displayManager = appCtx.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
     private val inputManager = appCtx.getSystemService(Context.INPUT_SERVICE) as InputManager
     private val audioManager = appCtx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -141,6 +174,10 @@ class HardwareBridge(
     @Volatile private var dismissedDropAtMs: Long = 0L
     private var linuxObserverRegistered = false
     private var castObserverRegistered = false
+    // Round-17 M-4: true while the sensing stack (receivers, listeners, provider
+    // observers) is registered — set by registerSensors(), cleared by
+    // unregisterSensors(); main-thread only.
+    private var sensorsRegistered = false
 
     // Held so stop() only clears the static hook when THIS bridge still owns it — an
     // unconditional null would wipe a replacement bridge's freshly installed callback
@@ -352,6 +389,23 @@ class HardwareBridge(
 
         EntropicAccessibilityService.onConnectionChanged = accessibilityCallback
 
+        registerSensors()
+        refreshAll(isInitial = true)
+        skipNextResumeRefresh = true
+    }
+
+    // Round-17 M-4: the documented contract is that onForegroundResume()/
+    // onForegroundPause() scope the pulse AND the observers to the foreground.
+    // Pause used to stop only the 4s pulse: every observer stayed registered, so
+    // a HOME launcher — paused most of its life — kept running full app-catalog
+    // re-enumerations (with per-entry icon loads) on every Linux provider
+    // notifyChange while fully hidden. All sensors now unstack on pause and
+    // re-register on resume; the single refresh on resume resyncs whatever
+    // changed while hidden.
+    private fun registerSensors() {
+        if (sensorsRegistered) return
+        sensorsRegistered = true
+
         displayManager.registerDisplayListener(displayListener, mainHandler)
         inputManager.registerInputDeviceListener(inputListener, mainHandler)
         runCatching { connectivityManager.registerDefaultNetworkCallback(networkCallback) }
@@ -395,40 +449,13 @@ class HardwareBridge(
         registerSafeReceiver(packageReceiver, pkgFilter, exported = false)
 
         ensureLinuxProviderObserver()
-        refreshAll(isInitial = true)
-        skipNextResumeRefresh = true
+        ensureCastProviderObserver()
     }
 
-    fun onForegroundResume() {
-        if (!started) {
-            start()
-            skipNextResumeRefresh = false
-        } else if (skipNextResumeRefresh) {
-            skipNextResumeRefresh = false
-        } else {
-            refreshAll(isInitial = false)
-        }
-        foregroundActive = true
-        mainHandler.removeCallbacks(foregroundPulseRunnable)
-        mainHandler.postDelayed(foregroundPulseRunnable, LIVE_PULSE_MS)
-    }
+    private fun unregisterSensors() {
+        if (!sensorsRegistered) return
+        sensorsRegistered = false
 
-    fun onForegroundPause() {
-        foregroundActive = false
-        mainHandler.removeCallbacks(foregroundPulseRunnable)
-    }
-
-    fun stop() {
-        if (!started) return
-        started = false
-        skipNextResumeRefresh = false
-        foregroundActive = false
-        mainHandler.removeCallbacks(foregroundPulseRunnable)
-        mainHandler.removeCallbacks(catalogRefreshRunnable)
-        AppCatalog.removeOnCatalogLoadedListener(catalogLoadedListener)
-        if (EntropicAccessibilityService.onConnectionChanged === accessibilityCallback) {
-            EntropicAccessibilityService.onConnectionChanged = null
-        }
         runCatching { displayManager.unregisterDisplayListener(displayListener) }
         runCatching { inputManager.unregisterInputDeviceListener(inputListener) }
         runCatching { connectivityManager.unregisterNetworkCallback(networkCallback) }
@@ -446,6 +473,41 @@ class HardwareBridge(
         }
         runCatching { appCtx.unregisterReceiver(systemReceiver) }
         runCatching { appCtx.unregisterReceiver(packageReceiver) }
+    }
+
+    fun onForegroundResume() {
+        if (!started) {
+            start()
+            skipNextResumeRefresh = false
+        } else if (skipNextResumeRefresh) {
+            skipNextResumeRefresh = false
+        } else {
+            registerSensors()
+            refreshAll(isInitial = false)
+        }
+        foregroundActive = true
+        mainHandler.removeCallbacks(foregroundPulseRunnable)
+        mainHandler.postDelayed(foregroundPulseRunnable, LIVE_PULSE_MS)
+    }
+
+    fun onForegroundPause() {
+        foregroundActive = false
+        mainHandler.removeCallbacks(foregroundPulseRunnable)
+        unregisterSensors()
+    }
+
+    fun stop() {
+        if (!started) return
+        started = false
+        skipNextResumeRefresh = false
+        foregroundActive = false
+        mainHandler.removeCallbacks(foregroundPulseRunnable)
+        mainHandler.removeCallbacks(catalogRefreshRunnable)
+        AppCatalog.removeOnCatalogLoadedListener(catalogLoadedListener)
+        if (EntropicAccessibilityService.onConnectionChanged === accessibilityCallback) {
+            EntropicAccessibilityService.onConnectionChanged = null
+        }
+        unregisterSensors()
     }
 
     fun refreshAll(isInitial: Boolean = false) {
@@ -467,54 +529,89 @@ class HardwareBridge(
     }
 
     fun refreshCatalogAndLinuxAsync() {
-        ioPool.execute {
-            val snap = EntropicLinuxBridge.probeSnapshot(appCtx)
-            if (snap.installed && !snap.readFailed) {
-                // M-2/L-3: schedule the custom+alias icon warm on the dedicated icon
-                // pool (never this shared ioPool — provider reads are unbounded); the
-                // store bump below re-renders on the main thread with cache-only binds.
-                EntropicLinuxBridge.prewarmDistroIcons(appCtx, snap.deployedDistros)
-            }
-            if (snap.installed) {
-                mainHandler.post { ensureLinuxProviderObserver() }
-            }
-            // Round-14 L-7: app installs/removals must still land even when the Linux
-            // provider read failed — loadLaunchableApps merges distros from
-            // latestSnapshot, which a failed probe deliberately left at the last GOOD
-            // read, so the catalog side is correct. Only the store's Linux fields keep
-            // their last-good values instead of the failed snapshot's empty ones.
-            AppCatalog.loadLaunchableApps(appCtx, forceReload = true)
-            if (snap.readFailed) {
-                // Round-15 R2: the forced reload above already replaced the catalog
-                // snapshot (and cleared the negative cache) — an app install/remove
-                // that triggered this task must still bump appCatalogVersion so the
-                // drawer, search capsule, and workspace signatures re-render. The
-                // cold-start prewarm bumps via its listener even on a failed probe;
-                // this direct path used to skip it, making "Sync Distros" appear to
-                // do nothing while the drawer was open. Only the Linux fields keep
-                // their last-good values (unchanged below).
+        // Round-17 M-5: the Linux probe runs on the dedicated provider pool and is
+        // guarded — when one is still in flight (typically a hung provider process,
+        // which blocks its pool thread indefinitely with no timeout), the catalog
+        // load still runs: package events must land regardless of provider health.
+        if (!tryBeginLinuxProbe()) {
+            ioPool.execute {
+                // The readFailed tail of the probe path below, minus the probe: the
+                // catalog merges distros from latestSnapshot (last GOOD read) and
+                // bumps the version so open sheets re-render; the store's Linux
+                // fields keep last-good until the in-flight probe completes.
+                AppCatalog.loadLaunchableApps(appCtx, forceReload = true)
                 mainHandler.post {
                     store.updateRuntime { it.copy(appCatalogVersion = it.appCatalogVersion + 1) }
                 }
-                return@execute
             }
-            mainHandler.post {
-                store.updateRuntime {
-                    it.copy(
-                        appCatalogVersion = it.appCatalogVersion + 1,
-                        entropicLinuxInstalled = snap.installed,
-                        entropicLinuxVersion = snap.versionName,
-                        entropicDistros = snap.deployedDistros,
-                        runningDistroCount = snap.runningDistros.size,
-                        entropicDistroSignature = snap.signature
-                    )
+            return
+        }
+        linuxProviderPool.execute {
+            try {
+                val snap = EntropicLinuxBridge.probeSnapshot(appCtx)
+                if (snap.installed && !snap.readFailed) {
+                    // M-2/L-3: schedule the custom+alias icon warm on the dedicated icon
+                    // pool (never a shared pool — provider reads are unbounded); the
+                    // store bump below re-renders on the main thread with cache-only binds.
+                    EntropicLinuxBridge.prewarmDistroIcons(appCtx, snap.deployedDistros)
                 }
+                if (snap.installed) {
+                    mainHandler.post { ensureLinuxProviderObserver() }
+                }
+                // Round-14 L-7: app installs/removals must still land even when the Linux
+                // provider read failed — loadLaunchableApps merges distros from
+                // latestSnapshot, which a failed probe deliberately left at the last GOOD
+                // read, so the catalog side is correct. Only the store's Linux fields keep
+                // their last-good values instead of the failed snapshot's empty ones.
+                AppCatalog.loadLaunchableApps(appCtx, forceReload = true)
+                if (snap.readFailed) {
+                    // Round-15 R2: the forced reload above already replaced the catalog
+                    // snapshot (and cleared the negative cache) — an app install/remove
+                    // that triggered this task must still bump appCatalogVersion so the
+                    // drawer, search capsule, and workspace signatures re-render. The
+                    // cold-start prewarm bumps via its listener even on a failed probe;
+                    // this direct path used to skip it, making "Sync Distros" appear to
+                    // do nothing while the drawer was open. Only the Linux fields keep
+                    // their last-good values (unchanged below).
+                    mainHandler.post {
+                        store.updateRuntime { it.copy(appCatalogVersion = it.appCatalogVersion + 1) }
+                    }
+                    return@execute
+                }
+                mainHandler.post {
+                    store.updateRuntime {
+                        it.copy(
+                            appCatalogVersion = it.appCatalogVersion + 1,
+                            entropicLinuxInstalled = snap.installed,
+                            entropicLinuxVersion = snap.versionName,
+                            entropicDistros = snap.deployedDistros,
+                            runningDistroCount = snap.runningDistros.size,
+                            entropicDistroSignature = snap.signature
+                        )
+                    }
+                }
+            } finally {
+                linuxProbeBusy = false
             }
         }
     }
 
     fun refreshLinuxBridgeAsync(forceCatalogRefresh: Boolean = false) {
-        ioPool.execute {
+        // Round-17 M-5: dedicated provider pool + in-flight guard — the pulse fires
+        // this every 4s and a hung provider would otherwise pile tasks behind the
+        // blocked read. A skipped probe self-heals on the next pulse (or the
+        // provider observer, which fires again on the next real change).
+        if (!tryBeginLinuxProbe()) return
+        linuxProviderPool.execute {
+            try {
+                doLinuxBridgeRefresh(forceCatalogRefresh)
+            } finally {
+                linuxProbeBusy = false
+            }
+        }
+    }
+
+    private fun doLinuxBridgeRefresh(forceCatalogRefresh: Boolean) {
             // Round-14 L-7: a failed provider read is UNKNOWN state, not "no distros" —
             // keep last-good store state and last-good latestSnapshot; the observer
             // (ensured when installed) and the next 4s pulse retry. Never flip the
@@ -522,7 +619,7 @@ class HardwareBridge(
             val snap = EntropicLinuxBridge.probeSnapshot(appCtx)
             if (snap.readFailed) {
                 if (snap.installed) mainHandler.post { ensureLinuxProviderObserver() }
-                return@execute
+                return
             }
             // Compare against the store's APPLIED signature, not latestSnapshot: the
             // catalog prewarm pool can rewrite latestSnapshot between this task's read
@@ -555,11 +652,13 @@ class HardwareBridge(
                     }
                 }
             }
-        }
     }
 
     private fun ensureLinuxProviderObserver() {
-        if (!started) return
+        // Round-17 M-4: also require the sensing stack — a probe completing after
+        // onForegroundPause unregistered its observer must not silently re-register
+        // one while the launcher is hidden.
+        if (!started || !sensorsRegistered) return
         if (linuxObserverRegistered) return
         if (!EntropicLinuxBridge.isInstalled(appCtx)) return
         val ok = runCatching {
@@ -574,7 +673,20 @@ class HardwareBridge(
     }
 
     fun refreshCastBridgeAsync() {
-        ioPool.execute {
+        // Round-17 M-5: dedicated provider pool + in-flight guard, mirroring the
+        // Linux side — a hung EntropicCast provider must never stall (or be stalled
+        // by) anything else, and the 4s pulse must never queue behind a hang.
+        if (!tryBeginCastProbe()) return
+        castProviderPool.execute {
+            try {
+                doCastBridgeRefresh()
+            } finally {
+                castProbeBusy = false
+            }
+        }
+    }
+
+    private fun doCastBridgeRefresh() {
             // Compare against the store's APPLIED signature, not latestSnapshot: the
             // cast dropdown's own 900ms poll rewrites latestSnapshot without ever writing
             // store.runtime, so a refresh task reading it after a poll sees "no change"
@@ -588,7 +700,7 @@ class HardwareBridge(
             // retries, and the observer (still ensured below) self-heals real changes.
             if (snap.readFailed) {
                 mainHandler.post { ensureCastProviderObserver() }
-                return@execute
+                return
             }
             val changed = snap.signature != prevSig
             if (snap.installed) {
@@ -607,11 +719,11 @@ class HardwareBridge(
                     }
                 }
             }
-        }
     }
 
     private fun ensureCastProviderObserver() {
-        if (!started) return
+        // Round-17 M-4: same sensing-stack gate as the Linux observer.
+        if (!started || !sensorsRegistered) return
         if (castObserverRegistered) return
         if (!EntropicCastBridge.isInstalled(appCtx)) return
         val ok = runCatching {
@@ -674,6 +786,22 @@ class HardwareBridge(
             return
         }
 
+        // Round-17 L-2: a display powered on from standby only fires onDisplayChanged
+        // — no attach event — and the profile switch lives exclusively in the
+        // add/remove branches above, so a launcher started while the display was in
+        // standby (forced to PHONE by the isInitial branch) stayed stuck in PHONE
+        // scale while projecting until a physical unplug/replug. Promote on the
+        // projecting RISING EDGE only (wasProjecting false → true), so a manual
+        // PHONE choice made while already projecting survives unrelated display
+        // events, and a mid-session standby (state OFF, still connected) never
+        // flaps the profile back and forth.
+        val wasProjecting = store.runtime.isProjecting
+        if (projecting && !wasProjecting &&
+            store.layout.autoSwitchProfiles &&
+            store.layout.activeProfile != ScaleProfileMode.TV
+        ) {
+            store.updateLayout(recordUndo = false) { it.copy(activeProfile = ScaleProfileMode.TV) }
+        }
         store.updateRuntime {
             it.copy(isProjecting = projecting, externalDisplayName = displayName)
         }
@@ -834,12 +962,15 @@ class HardwareBridge(
                     }
                 }
             }
-            // Re-check the adapter state at post time: if BT turned OFF between the
-            // caller's check and this task's completion, publishing the task's
-            // enabled=true snapshot would overwrite the OFF broadcast's disabled
-            // update with stale data (the ioPool task lands after it).
-            val stillEnabled = adapter?.isEnabled == true
+            // Round-17 L-4: evaluate the adapter state INSIDE the posted lambda —
+            // when the post actually runs. Capturing it at ioPool task time (as the
+            // r16 F1 comment described) left a window where the BT-off broadcast
+            // published disabled state first and this post then republished stale
+            // enabled=true data over it. One lightweight boolean binder read on the
+            // main thread per refresh; the heavy bonded-set enumeration stays on
+            // the ioPool.
             mainHandler.post {
+                val stillEnabled = adapter?.isEnabled == true
                 store.updateRuntime {
                     it.copy(
                         bluetoothEnabled = stillEnabled,
