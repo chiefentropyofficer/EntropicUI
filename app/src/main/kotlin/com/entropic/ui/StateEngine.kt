@@ -722,12 +722,22 @@ class EntropicStore(private val context: Context) {
     private val undoStack = ArrayDeque<Pair<ThemeState, LayoutState>>()
     private val listeners = LinkedHashSet<() -> Unit>()
 
+    // Round-7 M-3: HardwareBridge's ioPool refresh tasks read these fields across
+    // threads (signature gating in refreshLinuxBridgeAsync / refreshCastBridgeAsync
+    // compares against the APPLIED store state). Without volatile publication those
+    // reads have no happens-before edge and can act on arbitrarily stale values —
+    // nondeterministically resurrecting the exact "rail misses a live transition"
+    // bug class the r5/r6 signature gating was built to fix. All values are immutable
+    // data classes, so volatile reference publication is sufficient.
+    @Volatile
     var theme: ThemeState = loadTheme()
         private set
+    @Volatile
     var layout: LayoutState = loadLayout()
         private set
     var customThemes: List<ThemeState> = loadCustomThemes()
         private set
+    @Volatile
     var runtime: RuntimeState = RuntimeState()
         private set
 
