@@ -1937,8 +1937,15 @@ object DesktopDialogs {
         if (!AppCatalog.hasSnapshot()) {
             val holder = arrayOfNulls<() -> Unit>(1)
             val catalogListener: () -> Unit = {
-                if (dialog.isShowing) render(searchBox.text?.toString().orEmpty())
-                holder[0]?.let { AppCatalog.removeOnCatalogLoadedListener(it) }
+                // notifyCatalogLoaded() fires on background I/O threads (prewarm pool /
+                // background reload) — exactly why HardwareBridge wraps its own listener
+                // in mainHandler.post. Mutating dialog views or detaching from there
+                // throws CalledFromWrongThreadException, so hop to the main thread
+                // BEFORE touching isShowing/render/the listener list.
+                searchBox.post {
+                    if (dialog.isShowing) render(searchBox.text?.toString().orEmpty())
+                    holder[0]?.let { AppCatalog.removeOnCatalogLoadedListener(it) }
+                }
             }
             holder[0] = catalogListener
             AppCatalog.addOnCatalogLoadedListener(catalogListener)
@@ -2084,8 +2091,15 @@ object DesktopDialogs {
         if (!AppCatalog.hasSnapshot()) {
             val holder = arrayOfNulls<() -> Unit>(1)
             val catalogListener: () -> Unit = {
-                if (dialog.isShowing) render(searchBox.text?.toString().orEmpty())
-                holder[0]?.let { AppCatalog.removeOnCatalogLoadedListener(it) }
+                // notifyCatalogLoaded() fires on background I/O threads (prewarm pool /
+                // background reload) — exactly why HardwareBridge wraps its own listener
+                // in mainHandler.post. Mutating dialog views or detaching from there
+                // throws CalledFromWrongThreadException, so hop to the main thread
+                // BEFORE touching isShowing/render/the listener list.
+                searchBox.post {
+                    if (dialog.isShowing) render(searchBox.text?.toString().orEmpty())
+                    holder[0]?.let { AppCatalog.removeOnCatalogLoadedListener(it) }
+                }
             }
             holder[0] = catalogListener
             AppCatalog.addOnCatalogLoadedListener(catalogListener)
