@@ -126,6 +126,13 @@ class MainActivity : Activity() {
         store = EntropicStore(this)
         hardware = HardwareBridge(this, store)
 
+        // r11 L-3: the activity can be killed mid-SAF-pick (memory pressure on the
+        // backgrounded task) and recreated with the result still delivered — restore
+        // the pending target or the completed image pick is silently dropped.
+        savedInstanceState?.getString("pendingImgTarget")?.let { raw ->
+            pendingImageTarget = decodePendingImageTarget(raw)
+        }
+
         buildRootHierarchy()
         applyImmersiveMode()
         registerBackGuard()
@@ -1962,6 +1969,39 @@ class MainActivity : Activity() {
         runCatching { startActivityForResult(intent, REQ_PICK_LOCAL_IMAGE) }.onFailure {
             Toast.makeText(this, "File picker unavailable", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    /** r11 L-3: encodes [PendingImageTarget] for [onSaveInstanceState]. */
+    private fun encodePendingImageTarget(target: PendingImageTarget?): String? = when (target) {
+        null -> null
+        is PendingImageTarget.CanvasWallpaper -> "canvas"
+        is PendingImageTarget.Tile -> "tile|${target.r}|${target.c}|${target.sr ?: -1}|${target.sc ?: -1}"
+    }
+
+    private fun decodePendingImageTarget(raw: String): PendingImageTarget? = when {
+        raw == "canvas" -> PendingImageTarget.CanvasWallpaper
+        raw.startsWith("tile|") -> {
+            val p = raw.split('|')
+            if (p.size == 5) {
+                PendingImageTarget.Tile(
+                    r = p[1].toInt(),
+                    c = p[2].toInt(),
+                    sr = p[3].toInt().takeIf { it >= 0 },
+                    sc = p[4].toInt().takeIf { it >= 0 }
+                )
+            } else {
+                null
+            }
+        }
+        else -> null
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        // r11 L-3: carry the pending image-pick target across process death — Android
+        // still delivers the pending onActivityResult into the recreated instance,
+        // where the target used to be null and the completed pick died on `?: return`.
+        encodePendingImageTarget(pendingImageTarget)?.let { outState.putString("pendingImgTarget", it) }
     }
 
     @Suppress("DEPRECATION")
