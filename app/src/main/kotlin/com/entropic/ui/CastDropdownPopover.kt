@@ -211,10 +211,19 @@ object CastDropdownPopover {
         var currentError: CastUiError? = null
         var closed = false
         var pollRunnable: Runnable? = null
+        // Round-19 M-7: generation of the live poll's read chain — bumped by
+        // stopPolling() and captured by each tick. A result post or hang guard
+        // whose generation is stale must do nothing: a corpse read that returns
+        // after the watchdog escalated (or after a stop/restart) must not
+        // resurrect the dead chain or double-schedule beside a new one.
+        var pollGeneration = 0
 
         fun stopPolling() {
             pollRunnable?.let { mainHandler.removeCallbacks(it) }
             pollRunnable = null
+            // Invalidate any in-flight read's result post and any armed hang
+            // guard (round-19 M-7).
+            pollGeneration++
         }
 
         /**
@@ -282,10 +291,50 @@ object CastDropdownPopover {
             val tick = object : Runnable {
                 override fun run() {
                     if (closed) return
+                    // Round-19 M-7: the tick used to reschedule ONLY inside the
+                    // read's own result post — a probeSnapshot that never returned
+                    // (wedged provider thread) never posted, the chain died, and
+                    // pollReadFails was never incremented: M-2's escalation counts
+                    // only RETURNED failures. The popover sat frozen on
+                    // "Live • label" (or the Save prompt) with no error card and no
+                    // timer, and the L-5 poison watchdog could not help either —
+                    // its swap needs a new bgExecute call, and Step.CASTING's only
+                    // button ("Stop Cast") never makes one. Arm a main-thread hang
+                    // watchdog around every read: it fires at the read's own poison
+                    // line (POISON_MS) and escalates even when the read never
+                    // comes back.
+                    val gen = ++pollGeneration
+                    val hangGuard = Runnable {
+                        if (closed || gen != pollGeneration) return@Runnable
+                        currentError = CastUiError(
+                            code = "BRIDGE_UNAVAILABLE",
+                            title = "EntropicCast Unavailable",
+                            explanation = "EntropicCast did not respond. Open the app or retry in a moment.",
+                            fixAction = EntropicCastBridge.FIX_OPEN_APP,
+                            fixLabel = "Open EntropicCast"
+                        )
+                        currentStep = Step.ERROR
+                        // stopPolling bumps the generation, so the corpse read's
+                        // late result post (should its binder call ever return)
+                        // is dropped instead of resurrecting the chain.
+                        stopPolling()
+                        // Abandon the wedged executor — the corpse read still
+                        // holds it, and without a swap every later cast action
+                        // queues behind it forever (round-19 M-6 re-dispatches
+                        // anything the drain recovers).
+                        swapPoisonedExecutor()
+                        render()
+                    }
+                    mainHandler.postDelayed(hangGuard, POISON_MS)
                     bgExecute {
                         val snap = EntropicCastBridge.probeSnapshot(context)
                         mainHandler.post {
                             if (closed) return@post
+                            // Round-19 M-7: a superseded tick (hang guard fired,
+                            // or the poll was stopped/restarted while this read
+                            // was in flight) — drop the late result.
+                            if (gen != pollGeneration) return@post
+                            mainHandler.removeCallbacks(hangGuard)
                             // Round-13 L-5: transient provider read failure — the state is
                             // UNKNOWN, not IDLE. Keep the current step (no blocked/idle
                             // transitions, no scan restart on a possibly-live session)
