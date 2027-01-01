@@ -553,6 +553,14 @@ class HardwareBridge(
             // the round-5 Linux-side fix).
             val prevSig = store.runtime.castSignature
             val snap = EntropicCastBridge.probeSnapshot(appCtx)
+            // Round-13 L-5: a failed provider read must not be published — the synthetic
+            // IDLE would flip the rail from "Cast · <device>" + Stop to a bare "Cast"
+            // on a transient failure. Keep the last GOOD store state; the next pulse
+            // retries, and the observer (still ensured below) self-heals real changes.
+            if (snap.readFailed) {
+                mainHandler.post { ensureCastProviderObserver() }
+                return@execute
+            }
             val changed = snap.signature != prevSig
             if (snap.installed) {
                 mainHandler.post { ensureCastProviderObserver() }
@@ -875,6 +883,7 @@ class HardwareBridge(
     fun refreshPrivilegesAsync() {
         ioPool.execute {
             val granted = hasMediaRoutingGrant()
+            val shizukuInstalled = findInstalledShizukuPackage() != null
             val shizukuAlive = isShizukuServiceAlive()
             val a11yAlive = EntropicAccessibilityService.isConnected()
             mainHandler.post {
@@ -882,6 +891,7 @@ class HardwareBridge(
                     it.copy(
                         userAudioGranted = granted,
                         shizukuRunning = shizukuAlive,
+                        shizukuInstalled = shizukuInstalled,
                         accessibilityActive = a11yAlive
                     )
                 }
@@ -1019,6 +1029,7 @@ class HardwareBridge(
         }
         ioPool.execute {
             val granted = hasMediaRoutingGrant()
+            val shizukuInstalled = findInstalledShizukuPackage() != null
             val shizukuAlive = isShizukuServiceAlive()
             val a11yAlive = EntropicAccessibilityService.isConnected()
             mainHandler.post {
@@ -1026,6 +1037,7 @@ class HardwareBridge(
                     it.copy(
                         userAudioGranted = granted,
                         shizukuRunning = shizukuAlive,
+                        shizukuInstalled = shizukuInstalled,
                         accessibilityActive = a11yAlive
                     )
                 }

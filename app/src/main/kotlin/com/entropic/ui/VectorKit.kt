@@ -584,7 +584,20 @@ class MiniSvgDrawable(
 
 object MiniSvgParser {
     private val attrRegex = Regex("""([a-zA-Z0-9_:-]+)\s*=\s*["']([^"']*)["']""")
-    private val tagRegex = Regex("""<(/?)(svg|g|path|circle|rect|ellipse|polygon|polyline|line)\b([^>]*?)(/?)>""")
+    private val tagRegex = Regex(
+        """<(/?)(svg|g|path|circle|rect|ellipse|polygon|polyline|line|defs|clipPath|mask|symbol|marker|linearGradient|radialGradient|pattern|filter|style|title|desc|metadata)\b([^>]*?)(/?)>"""
+    )
+
+    // Round-13 M-11: non-rendering container elements (SVG is case-sensitive; the
+    // parser lowercases tag names after matching, so compare lowercased). Geometry
+    // nested inside any of these is DEFINITION content — clip paths, masks, symbols,
+    // gradient/vector defs — not visible shapes. The old scanner had no container
+    // awareness: a <clipPath>-wrapped <path> rendered as a visible black-filled
+    // shape layered into the icon (default fill is Color.BLACK).
+    private val containerTags = setOf(
+        "defs", "clippath", "mask", "symbol", "marker", "lineargradient",
+        "radialgradient", "pattern", "filter", "style", "title", "desc", "metadata"
+    )
 
     private data class GroupStyle(
         val fill: String?,
@@ -615,12 +628,28 @@ object MiniSvgParser {
         val shapes = ArrayList<SvgShape>()
         var sawRootSvg = false
         var rootTransform: Matrix? = null
+        // Nesting depth inside non-rendering containers (see containerTags). Tags
+        // consumed while skipDepth > 0 are definition content and never reach the
+        // shape/style/transform machinery — including nested <g>, whose push/pop
+        // stays balanced because both its open and close are skipped together.
+        var skipDepth = 0
 
         for (match in tagRegex.findAll(svgXml)) {
             val isClosing = match.groupValues[1] == "/"
             val tag = match.groupValues[2].lowercase()
             val rawAttrs = match.groupValues[3]
             val isSelfClosing = match.groupValues[4] == "/"
+
+            if (tag in containerTags) {
+                // Track nesting only; containers never render and never push style.
+                if (isClosing) {
+                    if (skipDepth > 0) skipDepth--
+                } else if (!isSelfClosing) {
+                    skipDepth++
+                }
+                continue
+            }
+            if (skipDepth > 0) continue
 
             if (isClosing) {
                 // r11 L-4: </svg> pops the style stack like </g> — the nested-svg branch
@@ -1568,6 +1597,23 @@ class EntropicSlider(
             return true
         }
         return super.onKeyUp(keyCode, event)
+    }
+
+    // Round-13 L-6: a key gesture can end in a focus loss instead of a key-up — hold
+    // DPAD_RIGHT, then move focus away (DPAD_UP/DOWN falls through to super). The
+    // still-held key's KEYCODE_DPAD_RIGHT key-up is then delivered to the newly
+    // focused view, so the old path left the slider stuck in dragging=true (signal
+    // track on an unfocused row) and the NEXT key gesture skipped onGestureStart
+    // entirely — breaking the undo-snapshot/drag-guard contract the r8 L-6 comment
+    // above calls load-bearing. Ending the gesture here mirrors the key-up close.
+    override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocused: android.graphics.Rect?) {
+        super.onFocusChanged(gainFocus, direction, previouslyFocused)
+        if (!gainFocus && keyGestureActive) {
+            keyGestureActive = false
+            dragging = false
+            trackBar.invalidate()
+            onGestureEnd(currentValue)
+        }
     }
 }
 

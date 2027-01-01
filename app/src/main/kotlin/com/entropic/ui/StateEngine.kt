@@ -682,6 +682,11 @@ data class RuntimeState(
     val userAudioGranted: Boolean = false,
     val audioFailSafeTriggered: Boolean = false,
     val shizukuRunning: Boolean = false,
+    // Round-13 M-8: Shizuku APP presence (a PackageManager query) — probed on ioPool
+    // by refreshPrivilegesAsync and consumed by the audio wizard's step cards, which
+    // used to call findInstalledShizukuPackage() inline on every renderBody (UI thread
+    // binder round-trip, contradicting the file's own round-7 L-3 contract).
+    val shizukuInstalled: Boolean = false,
     val accessibilityActive: Boolean = false,
     val latestDropApkName: String = "",
     val latestDropApkUri: String = "",

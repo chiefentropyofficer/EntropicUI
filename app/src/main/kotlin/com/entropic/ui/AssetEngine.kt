@@ -289,7 +289,10 @@ object AssetRepository {
 
     fun listSavedBackdrops(context: Context): List<File> =
         backdropsDir(context).listFiles()
-            ?.filter { it.isFile && it.length() > 0L }
+            // Round-13 L-2: interrupted-write artifacts (*.tmp from the tmp+rename
+            // paths) must never surface as selectable backdrops — a kill mid-compress
+            // leaves a non-empty truncated file the Local Files tab would offer.
+            ?.filter { it.isFile && it.length() > 0L && !it.name.endsWith(".tmp") }
             ?.sortedByDescending { it.lastModified() }
             ?: emptyList()
 
@@ -321,8 +324,20 @@ object AssetRepository {
 
                 val fileName = "local_${System.currentTimeMillis()}.jpg"
                 val outFile = File(backdropsDir(appCtx), fileName)
-                FileOutputStream(outFile).use { fos ->
+                // Round-13 M-10: tmp + rename, mirroring downloadWallhavenBackdrop —
+                // writing the final name directly meant a process death mid-compress
+                // (a multi-MB 1920px JPEG) stranded a truncated local_*.jpg that
+                // listSavedBackdrops listed forever, loadBackdropBitmap failed to
+                // decode, and clearAllCaches could never remove (wh_*-only sweep).
+                val tmp = File(outFile.parentFile, "${outFile.name}.tmp")
+                FileOutputStream(tmp).use { fos ->
                     bmp.compress(Bitmap.CompressFormat.JPEG, 90, fos)
+                }
+                if (!tmp.renameTo(outFile)) {
+                    runCatching {
+                        FileOutputStream(outFile).use { fos -> bmp.compress(Bitmap.CompressFormat.JPEG, 90, fos) }
+                    }
+                    tmp.delete()
                 }
                 bitmapMemCache.put(fileName, bmp)
                 fileName
@@ -513,8 +528,12 @@ object AssetRepository {
         svgMemCache.evictAll()
         bitmapMemCache.evictAll()
         iconsDir(context).listFiles()?.forEach { runCatching { it.delete() } }
+        // Round-13 M-10/L-2: alongside the Wallhaven backdrops, sweep interrupted-write
+        // artifacts (*.tmp) from both download paths — they are never valid images and
+        // were previously un-removable through any UI surface. Local user imports
+        // (local_*) are personal files and stay untouched by the cache clear.
         backdropsDir(context).listFiles()
-            ?.filter { it.name.startsWith("wh_") }
+            ?.filter { it.name.startsWith("wh_") || it.name.endsWith(".tmp") }
             ?.forEach { runCatching { it.delete() } }
     }
 
@@ -745,7 +764,11 @@ object IconifyBrowserModal {
                                     setStroke(context.dp(1), safeColor(theme.border))
                                 }
                                 val hoverBg = GradientDrawable().apply {
-                                    setColor(withAlpha(safeColor(theme.accent), 32))
+                                    // Round-13 L-7: canonical signal-wash token (0x24 dark /
+                                    // 0x1F light polarity) instead of a hardcoded alpha-32
+                                    // duplicate — the same hover wash rendered at two
+                                    // different intensities within this one modal.
+                                    setColor(DatumTokens.signalWashColor(theme))
                                     cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                                     setStroke(context.dp(1), safeColor(theme.accent))
                                 }
@@ -1382,8 +1405,17 @@ object VectorMaskHelper {
             // InstalledApp.icon instance from the catalog snapshot, and mutate() returns
             // the same instance — tinting it here would leave a sticky SRC_IN filter
             // corrupting every later render of that app icon.
-            (drawable.constantState?.newDrawable()?.mutate() ?: drawable.mutate()).apply {
-                setColorFilter(tintColor, android.graphics.PorterDuff.Mode.SRC_IN)
+            // Round-13 L-14: when constantState is null there IS no private copy — the
+            // old `?: drawable.mutate()` arm tinted the caller's shared instance
+            // anyway (mutate() with no constant state returns `this`). Degrade
+            // gracefully instead: return the original untinted rather than corrupt
+            // every future render of that icon catalog-wide.
+            val privateCopy = drawable.constantState?.newDrawable()?.mutate()
+            if (privateCopy != null) {
+                privateCopy.setColorFilter(tintColor, android.graphics.PorterDuff.Mode.SRC_IN)
+                privateCopy
+            } else {
+                drawable
             }
         }
     }

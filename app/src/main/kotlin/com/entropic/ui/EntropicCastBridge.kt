@@ -22,6 +22,11 @@ import org.json.JSONObject
  */
 data class EntropicCastSnapshot(
     val installed: Boolean = false,
+    // Round-13 L-5: true when the provider is installed but the state READ failed
+    // (query threw / null cursor / empty row set) — the synthetic IDLE defaults must
+    // never be mistaken for a genuine no-cast state. Callers skip state transitions
+    // and retry; latestSnapshot keeps the last GOOD read.
+    val readFailed: Boolean = false,
     val phase: String = EntropicCastBridge.PHASE_IDLE,
     val targetName: String = "",
     val activePack: String = "",
@@ -202,10 +207,18 @@ object EntropicCastBridge {
         var errorExplanation = ""
         var errorFixAction = ""
         var errorFixLabel = ""
+        // Round-13 L-5: the old runCatching swallowed query failures, null cursors, and
+        // empty row sets into the default IDLE snapshot — a transient provider failure
+        // while a cast was LIVE flipped the rail from "Cast · <device>" + Stop to a
+        // bare "Cast" and restarted the dropdown's scan, with the failure itself never
+        // reported anywhere. A failed read now returns a marked snapshot WITHOUT
+        // clobbering latestSnapshot; callers keep their last good state and retry.
+        var readOk = false
 
         runCatching {
             context.contentResolver.query(PROVIDER_STATE_URI, null, null, null, null)?.use { c ->
                 if (c.moveToFirst()) {
+                    readOk = true
                     fun strCol(name: String): String {
                         val idx = c.getColumnIndex(name)
                         return if (idx >= 0 && !c.isNull(idx)) c.getString(idx).orEmpty() else ""
@@ -238,6 +251,12 @@ object EntropicCastBridge {
                     errorFixLabel = strCol("error_fix_label")
                 }
             }
+        }
+
+        if (!readOk) {
+            // Provider is installed but its state row could not be read (throw / null
+            // cursor / empty set). Marker only — latestSnapshot keeps the last GOOD read.
+            return EntropicCastSnapshot(installed = true, readFailed = true)
         }
 
         return EntropicCastSnapshot(
