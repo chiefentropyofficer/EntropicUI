@@ -1810,10 +1810,19 @@ class MainActivity : Activity() {
             if (index > 0) {
                 add(ContextAction(if (vertical) "Move Up" else "Move Left") {
                     store.updateLayout { st ->
+                        // Round-7 L-4: re-resolve the pin's position at CLICK time — the
+                        // menu-build index goes stale if dockPackages changed while the
+                        // menu was open, and removeAt(staleIndex) would move/remove the
+                        // wrong pin. Key-based, like every other dock mutation.
                         val list = st.dockPackages.toMutableList()
-                        val item = list.removeAt(index)
-                        list.add(index - 1, item)
-                        st.copy(dockPackages = list)
+                        val cur = list.indexOf(pkg)
+                        if (cur > 0) {
+                            val item = list.removeAt(cur)
+                            list.add(cur - 1, item)
+                            st.copy(dockPackages = list)
+                        } else {
+                            st
+                        }
                     }
                 })
             }
@@ -1821,9 +1830,14 @@ class MainActivity : Activity() {
                 add(ContextAction(if (vertical) "Move Down" else "Move Right") {
                     store.updateLayout { st ->
                         val list = st.dockPackages.toMutableList()
-                        val item = list.removeAt(index)
-                        list.add(index + 1, item)
-                        st.copy(dockPackages = list)
+                        val cur = list.indexOf(pkg)
+                        if (cur >= 0 && cur < list.lastIndex) {
+                            val item = list.removeAt(cur)
+                            list.add(cur + 1, item)
+                            st.copy(dockPackages = list)
+                        } else {
+                            st
+                        }
                     }
                 })
             }
@@ -1831,7 +1845,7 @@ class MainActivity : Activity() {
             add(ContextAction("Add / Manage Apps", dividerAbove = true) { openDockPicker() })
             add(ContextAction("Remove from Dock", destructive = true) {
                 store.updateLayout { st ->
-                    st.copy(dockPackages = st.dockPackages.toMutableList().also { it.removeAt(index) })
+                    st.copy(dockPackages = st.dockPackages.filterNot { it == pkg })
                 }
             })
         }
