@@ -109,9 +109,9 @@ flowchart TB
     subgraph SHELL["MainActivity — Desktop Shell"]
         TOP["Top Bar: Cast, Session, Linux, Drop APK, Vol, BT, WiFi, Bat, Clock, Gear, Pwr"]
         GRID["2-Level Modular Workspace Grid<br/>1x1 to 4x8 cells, 4x4 sub-tiles"]
-        CAP["Search Capsule<br/>welded under Band 1, right-of-center"]
+        CAP["AABB-solved Search Capsule"]
         DOCK["Dock: Apps button, pinned apps, scale chip"]
-        DRAW["App Drawer — welded above Band 3<br/>Start Menu / Ubuntu Grid"]
+        DRAW["Bottom-Right Floating Drawer<br/>Start Menu / Ubuntu Grid"]
     end
 
     subgraph PEERS["Optional peers"]
