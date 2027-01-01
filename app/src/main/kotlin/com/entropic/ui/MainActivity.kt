@@ -706,6 +706,18 @@ class MainActivity : Activity() {
         // None were members, so wallpaper and profile changes and multi-window
         // resizes left stale tiles until an unrelated structural change.
         append(th.canvasImageFile).append('|').append(ls.activeProfile.name).append('|')
+        // Round-19 M-2: canvasBg itself — round-17 M-2 fixed the wallpaper half
+        // of this exact class and missed the canvas color. The workspace render
+        // consumes groundColor(theme) (canvas-derived) for dashed empty slots,
+        // slot badge/edit/live-chip tints, and the GRADIENT tile endC blend, and
+        // isLightTheme(canvasBg) picks the floating dock's well/hover polarity.
+        // A canvas-only edit (Theme Studio "Canvas Start" with the same polarity:
+        // textPrimary recomputes to the same value, so no other sig member moves)
+        // tripped canvasSig/topBarSig but not this one, leaving stale tiles until
+        // an unrelated workspace change healed them; the JSON import path can
+        // additionally land a polarity flip (light canvas, already-light ink)
+        // leaving the dock on dark-polarity wells.
+        append(th.canvasBg).append('|')
         append(rootFrame.width).append('x').append(rootFrame.height)
     }
 
