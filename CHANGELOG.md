@@ -2,6 +2,12 @@
 
 Session history moved out of `README.md`, which describes only what the system is today.
 
+## Unreleased — R10 Cross-Repo Sizing (EntropicCast audit item)
+
+| # | Severity | Issue | Resolution |
+|---|----------|-------|------------|
+| X-1 | Medium | The EntropicCast R10 audit surfaced the cross-repo call-timeout sizing item: round-18 L-5's flat 12 s poison line reclassified ANY bg task running longer as a hung provider read — but the provider's `probe_and_solve` legitimately runs up to EntropicCast's `CastProbeEngine.PROBE_WALL_BUDGET_MS` = 60 s (the engine's own R8-M2 comment documents healthy rich TVs probing 18-28 s), and `scan_devices` legitimately runs up to nsdMs + `SCAN_WALL_BUDGET_MS` = 33.5 s at this popover's 3.5 s default. A healthy long solve or scan had its executor torn down mid-call by the next queued cast action | `bgExecute` takes a PER-TASK poison budget: short calls (state read, wifi check, start, save) keep the 12 s line; `runSolve` passes `SOLVE_POISON_MS` = 65 s (60 s wall + binder margin), `runScan` passes `SCAN_POISON_MS` = 38.5 s (33.5 s wall + binder margin). The running task's budget is published alongside its start stamp so the poison check uses the RUNNING task's line, never the previous task's; single-thread ordering, executor swap, and the abandoned-thread discipline are otherwise unchanged |
+
 ## Unreleased — Audit Round 18
 
 | # | Severity | Issue | Resolution |

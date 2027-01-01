@@ -52,27 +52,57 @@ object CastDropdownPopover {
     // executor for the entire process lifetime — every later cast action (Retry,
     // device tap, Cast, Save) queued behind it forever. bgExecute keeps
     // single-thread ordering in the healthy case but abandons a POISONED
-    // executor (a task still running after POISON_MS) and swaps in a fresh one;
-    // the wedged daemon thread stays blocked on its binder read and is simply
-    // left behind.
+    // executor (a task still running after ITS poison budget — see POISON_MS /
+    // SOLVE_POISON_MS / SCAN_POISON_MS) and swaps in a fresh one; the wedged
+    // daemon thread stays blocked on its binder read and is simply left behind.
+    //
+    // R10 cross-repo sizing: the poison budget is PER TASK, because the provider
+    // calls have different legitimate worst-case walls. probe_and_solve may take
+    // EntropicCast's full PROBE_WALL_BUDGET_MS = 60 s (the engine's own R8-M2
+    // comment documents healthy rich TVs probing 18-28 s — far past the old flat
+    // 12 s line, which reclassified a healthy solve as a hung read and tore the
+    // executor down mid-probe). Short calls keep the 12 s line.
     private var bgExecutor: ExecutorService = newPopoverExecutor()
     @Volatile private var bgTaskStartMs = 0L
+    @Volatile private var bgTaskPoisonMs = POISON_MS
 
-    /** A bg task still running after this is a hung provider read — poison the executor. */
+    /** Short-call poison line: a non-solve/scan task still running after this is a hung read. */
     private const val POISON_MS = 12_000L
+
+    /**
+     * Solve-call poison line, sized to the provider contract: EntropicCast's
+     * CastProbeEngine.PROBE_WALL_BUDGET_MS (60 s) plus margin for the binder
+     * round trip and result assembly. A probe_and_solve still running under this
+     * line is LEGITIMATE — only past it is the read treated as hung.
+     */
+    private const val SOLVE_POISON_MS = 65_000L
+
+    /**
+     * Scan-call poison line, same sizing discipline: the provider's scan_devices
+     * latch waits nsdMs (this popover passes scanDevices' 3.5 s default) plus its
+     * R8-M2 SCAN_WALL_BUDGET_MS cap (30 s), so a healthy scan may legitimately
+     * run ~33.5 s. 38.5 s = 33.5 s wall + binder margin.
+     */
+    private const val SCAN_POISON_MS = 38_500L
 
     private fun newPopoverExecutor(): ExecutorService =
         Executors.newSingleThreadExecutor { r ->
             Thread(r, "entropic-cast-ui").apply { isDaemon = true }
         }
 
-    private fun bgExecute(task: () -> Unit) {
+    private fun bgExecute(task: () -> Unit) = bgExecute(POISON_MS, task)
+
+    private fun bgExecute(poisonMs: Long, task: () -> Unit) {
         val runningSinceMs = bgTaskStartMs
-        if (runningSinceMs != 0L && SystemClock.elapsedRealtime() - runningSinceMs > POISON_MS) {
+        val runningPoisonMs = bgTaskPoisonMs
+        if (runningSinceMs != 0L && SystemClock.elapsedRealtime() - runningSinceMs > runningPoisonMs) {
             runCatching { bgExecutor.shutdownNow() }
             bgExecutor = newPopoverExecutor()
         }
         bgExecutor.execute {
+            // Publish the budget BEFORE the start stamp so the poison check never
+            // reads the previous task's line for a running one.
+            bgTaskPoisonMs = poisonMs
             bgTaskStartMs = SystemClock.elapsedRealtime()
             try {
                 task()
@@ -333,7 +363,9 @@ object CastDropdownPopover {
             currentStep = Step.SOLVING
             currentError = null
             render()
-            bgExecute {
+            // R10: the solve call gets the provider's 60 s probe_and_solve wall —
+            // see SOLVE_POISON_MS.
+            bgExecute(SOLVE_POISON_MS) {
                 val res = EntropicCastBridge.probeAndSolve(context, hostIp, airPlayPort)
                 mainHandler.post {
                     if (closed) return@post
@@ -366,7 +398,9 @@ object CastDropdownPopover {
             currentStep = Step.SCANNING
             currentError = null
             render()
-            bgExecute {
+            // R10: the scan call gets the provider's nsdMs + 30 s latch wall —
+            // see SCAN_POISON_MS.
+            bgExecute(SCAN_POISON_MS) {
                 val res = EntropicCastBridge.scanDevices(context)
                 mainHandler.post {
                     if (closed) return@post
