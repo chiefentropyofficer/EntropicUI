@@ -45,53 +45,10 @@ data class SearchResultItem(
 )
 
 /**
- * Pure AABB collision and midpoint-axis solver for the Floating Search Capsule.
- */
-object SearchGeometrySolver {
-
-    fun computeDockLeftAnchor(
-        viewportW: Int,
-        viewportH: Int,
-        capsuleW: Int,
-        capsuleH: Int,
-        safeMarginPx: Int,
-        topBarRect: Rect,
-        dockRect: Rect?,
-        dockEnabled: Boolean,
-        dockPosition: DockPosition,
-        gapPx: Int
-    ): Pair<Int, Int> {
-        val safeTop = max(safeMarginPx, topBarRect.bottom + gapPx)
-        val maxLeft = max(safeMarginPx, viewportW - safeMarginPx - capsuleW)
-        val maxTop = max(safeTop, viewportH - safeMarginPx - capsuleH)
-
-        if (dockEnabled && dockRect != null && !dockRect.isEmpty) {
-            return when (dockPosition) {
-                DockPosition.BOTTOM -> {
-                    val x = dockRect.left.coerceIn(safeMarginPx, maxLeft)
-                    val y = (dockRect.top - capsuleH - gapPx).coerceIn(safeTop, maxTop)
-                    x to y
-                }
-                DockPosition.LEFT -> {
-                    val x = (dockRect.right + gapPx).coerceIn(safeMarginPx, maxLeft)
-                    val y = maxTop
-                    x to y
-                }
-                DockPosition.RIGHT -> {
-                    val x = safeMarginPx.coerceIn(safeMarginPx, maxLeft)
-                    val y = maxTop
-                    x to y
-                }
-            }
-        }
-        return safeMarginPx.coerceIn(safeMarginPx, maxLeft) to maxTop
-    }
-}
-
-/**
  * Full-viewport overlay hosting:
- * 1. Floating Search Capsule (axis-aware expansion & leftward right-side pill growth)
- * 2. Midpoint axis-aware, AABB collision-clamped results panel
+ * 1. Search Capsule welded under Band 1, right-of-center (axis-aware expansion & leftward right-side pill growth)
+ * 2. Results panel clamped below the capsule (Round-8 L-7: the retired AABB dock-anchor
+ *    solver and its placement model are gone — see positionCapsule for the real math)
  */
 class SearchCapsuleOverlay(
     context: Context,
