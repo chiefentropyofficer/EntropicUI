@@ -144,6 +144,31 @@ object EntropicLinuxBridge {
         Thread(r, "entropic-linux-icons").apply { isDaemon = true }
     }
 
+    // Round-8 M-2: the ALIAS branch of loadDistroIcon resolves via
+    // PackageManager.getActivityIcon — a binder round-trip the r7 fix left uncached, so
+    // the drawer's Linux strip (rebuilt on every search keystroke) made one call per
+    // distro chip per keystroke. Entries store ConstantState and binds hand out fresh
+    // drawables, so a shared instance can never be mutated underneath two views.
+    // Count-bounded (entries are lightweight constant states, not bitmaps).
+    private val aliasIconCache = object : android.util.LruCache<String, android.graphics.drawable.Drawable.ConstantState>(64) {}
+
+    private fun aliasCacheKey(launchPkg: String, aliasClass: String) = "$launchPkg|$aliasClass"
+
+    /** Resolves the alias launcher icon, serving from (and filling) [aliasIconCache]. Background-thread safe. */
+    private fun decodeAliasIconIntoCache(appCtx: Context, launchPkg: String, aliasClass: String): Drawable? {
+        val key = aliasCacheKey(launchPkg, aliasClass)
+        aliasIconCache.get(key)?.let { return it.newDrawable(appCtx.resources) }
+        val resolved = runCatching {
+            appCtx.packageManager.getActivityIcon(ComponentName(launchPkg, aliasClass))
+        }.getOrNull() ?: return null
+        resolved.constantState?.let { aliasIconCache.put(key, it) }
+        return resolved
+    }
+
+    private fun scheduleAliasIconWarm(appCtx: Context, launchPkg: String, aliasClass: String) {
+        iconWarmPool.execute { decodeAliasIconIntoCache(appCtx, launchPkg, aliasClass) }
+    }
+
     fun isDistroLaunchKey(key: String): Boolean = key.startsWith(DISTRO_KEY_PREFIX)
 
     fun extractDistroId(key: String): String =
@@ -348,14 +373,15 @@ object EntropicLinuxBridge {
     }
 
     /**
-     * Decodes every deployed distro's custom icon into the cache. Called from the
-     * background refresh paths (HardwareBridge's ioPool) BEFORE the store bump that
-     * triggers the main-thread re-render, so drawer/rail/dock binds hit a hot cache.
+     * Warms every deployed distro's display icon — custom provider bitmaps AND alias
+     * launcher icons (round-8 M-2) — into their caches.
      */
-    fun prewarmCustomIcons(context: Context, distros: List<EntropicDistroEntry>) {
+    fun prewarmDistroIcons(context: Context, distros: List<EntropicDistroEntry>) {
         val appCtx = context.applicationContext
         distros.forEach { d ->
             if (d.customIconUri.isNotBlank()) decodeCustomIconIntoCache(appCtx, d.customIconUri)
+            val aliasClass = d.launchComponent.ifBlank { knownDistroIdToAlias[d.id].orEmpty() }
+            if (aliasClass.isNotBlank()) decodeAliasIconIntoCache(appCtx, d.launchPackage, aliasClass)
         }
     }
 
@@ -391,13 +417,22 @@ object EntropicLinuxBridge {
         }
 
         // 2. Exact `<activity-alias>` launcher icon if this distro has one declared in its
-        //    launch package (provider `launch_package` column; defaults to EntropicLinux)
+        //    launch package (provider `launch_package` column; defaults to EntropicLinux).
+        //    Round-8 M-2: getActivityIcon is a binder round-trip — the main-thread path is
+        //    cache-only (a miss schedules a warm and falls through to the monogram for
+        //    this render; the next catalog bump picks the warmed icon up).
         val aliasClass = distro.launchComponent.ifBlank { knownDistroIdToAlias[distro.id].orEmpty() }
         if (aliasClass.isNotBlank()) {
-            val aliasIcon = runCatching {
-                context.packageManager.getActivityIcon(ComponentName(distro.launchPackage, aliasClass))
-            }.getOrNull()
-            if (aliasIcon != null) return aliasIcon
+            if (allowBlockingDecode) {
+                decodeAliasIconIntoCache(context.applicationContext, distro.launchPackage, aliasClass)?.let {
+                    return it
+                }
+            } else {
+                aliasIconCache.get(aliasCacheKey(distro.launchPackage, aliasClass))?.let {
+                    return it.newDrawable(context.resources)
+                }
+                scheduleAliasIconWarm(context.applicationContext, distro.launchPackage, aliasClass)
+            }
         }
 
         // 3. Crisp custom monogram badge themed to the Linux distribution family
@@ -499,6 +534,7 @@ object EntropicLinuxBridge {
 
     fun clearIconCache() {
         customIconCache.evictAll()
+        aliasIconCache.evictAll()
     }
 
     private fun Cursor.optStr(idx: Int): String =

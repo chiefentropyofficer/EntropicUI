@@ -468,9 +468,9 @@ class HardwareBridge(
         ioPool.execute {
             val snap = EntropicLinuxBridge.probeSnapshot(appCtx)
             if (snap.installed) {
-                // M-2: warm custom distro icons on THIS thread before the store bump
-                // below re-renders rail/drawer/dock on the main thread.
-                EntropicLinuxBridge.prewarmCustomIcons(appCtx, snap.deployedDistros)
+                // M-2: warm custom AND alias distro icons on THIS thread before the store
+                // bump below re-renders rail/drawer/dock on the main thread.
+                EntropicLinuxBridge.prewarmDistroIcons(appCtx, snap.deployedDistros)
                 mainHandler.post { ensureLinuxProviderObserver() }
             }
             AppCatalog.loadLaunchableApps(appCtx, forceReload = true)
@@ -500,8 +500,8 @@ class HardwareBridge(
             val changed = snap.signature != prevSig
             if (snap.installed) {
                 // M-2: same prewarm on the 4s pulse path — steady state is one cheap
-                // LruCache probe per distro; only genuinely new URIs decode.
-                EntropicLinuxBridge.prewarmCustomIcons(appCtx, snap.deployedDistros)
+                // LruCache probe per distro; only genuinely new URIs/components decode.
+                EntropicLinuxBridge.prewarmDistroIcons(appCtx, snap.deployedDistros)
                 mainHandler.post { ensureLinuxProviderObserver() }
             }
             if (forceCatalogRefresh || changed) {
