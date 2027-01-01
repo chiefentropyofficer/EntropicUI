@@ -677,6 +677,13 @@ object MiniSvgParser {
     // to eat real tags document-wide up to the next "-->"; (b) after removing
     // closed comments, an UNCLOSED "<!--" still means (per XML) that the rest of
     // the document is comment text — its shapes must not render either.
+    // Round-19 L-5 (documented trade-off in (b)): the unclosed-tail strip runs
+    // on raw text with no attribute awareness, so a literal "<!--" inside an
+    // ATTRIBUTE VALUE (data-note="<!--") truncates the rest of the document.
+    // XML — this parser's actual input domain, all Iconify content — forbids
+    // "<" in attribute values and rejects such documents outright, so the strip
+    // is XML-faithful; only HTML-inlined-SVG-style files that browsers render
+    // anyway lose trailing content. Accepted as documented behavior.
     private val commentRegex = Regex("<!--[\\s\\S]*?-->")
     private val cdataRegex = Regex("<!\\[CDATA\\[[\\s\\S]*?\\]\\]>")
     private val unclosedCommentRegex = Regex("<!--[\\s\\S]*$")
