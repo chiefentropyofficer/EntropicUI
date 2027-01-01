@@ -830,25 +830,13 @@ class HardwareBridge(
         return cmd
     }
 
-    fun refreshPrivileges() {
-        val granted = hasMediaRoutingGrant()
-        val shizukuAlive = isShizukuServiceAlive()
-        val a11yAlive = EntropicAccessibilityService.isConnected()
-        store.updateRuntime {
-            it.copy(
-                userAudioGranted = granted,
-                shizukuRunning = shizukuAlive,
-                accessibilityActive = a11yAlive
-            )
-        }
-    }
-
     /**
-     * Off-main-thread variant for fire-and-forget refreshes (popover opens, resume sweeps).
-     * isShizukuServiceAlive() performs a synchronous binder round-trip to the Shizuku
-     * provider, which can stall the caller when Shizuku is slow or not running — so UI
-     * paths must never block on it. Paths that need the result synchronously (the audio
-     * wizard, selectAudioSink) keep using [refreshPrivileges].
+     * Off-main-thread privilege probe for EVERY UI path (popover opens, resume sweeps,
+     * the audio wizard, sink taps). isShizukuServiceAlive() performs a synchronous
+     * binder round-trip to the Shizuku provider with no timeout, which can stall the
+     * caller when Shizuku is slow or not running — so no main-thread path may block on
+     * it. (Round-9 L-2 removed the last synchronous user, selectAudioSink, and with it
+     * the sync-only refreshPrivileges variant.)
      */
     fun refreshPrivilegesAsync() {
         ioPool.execute {
@@ -982,19 +970,49 @@ class HardwareBridge(
     /**
      * Switches system output across TV, BT, and PC when User Routes Audio is active & granted.
      * Enforces TV-first fail-safe: any error immediately yields routing back to TV.
+     *
+     * Round-9 L-2: the privilege probe runs on ioPool — isShizukuServiceAlive() is a
+     * synchronous, timeout-less binder round-trip into the Shizuku provider, and this
+     * is a UI-tap entry point (volume popover sink buttons), so a hung provider must
+     * never ANR the tap. The switch re-validates mode + grant on the main thread with
+     * the probe's fresh results before applying the route. Returns whether a switch
+     * was INITIATED; the outcome (fail-safe + toast) surfaces asynchronously.
      */
     fun selectAudioSink(target: AudioSink): Boolean {
-        refreshPrivileges()
         if (store.layout.audioMode != AudioRoutingMode.USER_ROUTES) {
             Toast.makeText(context, "Switch to User Routes Audio in Settings first", Toast.LENGTH_SHORT).show()
             return false
         }
-        if (!store.runtime.userAudioGranted) {
-            store.updateRuntime { it.copy(audioFailSafeTriggered = true) }
-            Toast.makeText(context, "Run Audio Setup grant in Settings first", Toast.LENGTH_SHORT).show()
-            return false
+        ioPool.execute {
+            val granted = hasMediaRoutingGrant()
+            val shizukuAlive = isShizukuServiceAlive()
+            val a11yAlive = EntropicAccessibilityService.isConnected()
+            mainHandler.post {
+                store.updateRuntime {
+                    it.copy(
+                        userAudioGranted = granted,
+                        shizukuRunning = shizukuAlive,
+                        accessibilityActive = a11yAlive
+                    )
+                }
+                // Re-validate with fresh state: mode may have changed while the probe
+                // was in flight (the popover is already dismissed on tap).
+                if (store.layout.audioMode != AudioRoutingMode.USER_ROUTES) {
+                    Toast.makeText(context, "Switch to User Routes Audio in Settings first", Toast.LENGTH_SHORT).show()
+                    return@post
+                }
+                if (!store.runtime.userAudioGranted) {
+                    store.updateRuntime { it.copy(audioFailSafeTriggered = true) }
+                    Toast.makeText(context, "Run Audio Setup grant in Settings first", Toast.LENGTH_SHORT).show()
+                    return@post
+                }
+                performAudioSinkSwitch(target)
+            }
         }
+        return true
+    }
 
+    private fun performAudioSinkSwitch(target: AudioSink) {
         val mr = mediaRouter2
         val switched = runCatching {
             when (target) {
@@ -1041,7 +1059,6 @@ class HardwareBridge(
             }
             mainHandler.postDelayed({ refreshAudioState() }, 250L)
         }
-        return switched
     }
 
     fun resetAudioRoute() {
