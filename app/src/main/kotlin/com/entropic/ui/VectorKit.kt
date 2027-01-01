@@ -14,6 +14,7 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -1263,6 +1264,9 @@ class EntropicSwitch(
         orientation = HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         isClickable = true
+        // Round-8 L-6: DPAD/keyboard parity — the rail segments and glyph buttons are
+        // focusable with visible states; switches must be reachable the same way.
+        isFocusable = true
         val padH = context.dp(10)
         val padV = context.dp(8)
         setPadding(padH, padV, padH, padV)
@@ -1281,9 +1285,15 @@ class EntropicSwitch(
         setOnHoverListener { _, e ->
             when (e.actionMasked) {
                 MotionEvent.ACTION_HOVER_ENTER -> { hovered = true; applyRowBg(true); trackView.invalidate() }
-                MotionEvent.ACTION_HOVER_EXIT -> { hovered = false; applyRowBg(false); trackView.invalidate() }
+                MotionEvent.ACTION_HOVER_EXIT -> { hovered = false; applyRowBg(isFocused); trackView.invalidate() }
             }
             false
+        }
+        // L-6: symmetric with the hover listener — losing focus must not drop a
+        // still-hovered row to the flat idle background.
+        setOnFocusChangeListener { _, hasFocus ->
+            applyRowBg(hasFocus || hovered)
+            trackView.invalidate()
         }
         setOnClickListener {
             setChecked(!isChecked, notify = true)
@@ -1337,6 +1347,11 @@ class EntropicSlider(
     private var hovered = false
     private var dragging = false
 
+    // Round-8 L-6: a held DPAD/+/- key runs the same begin→nudge→end gesture contract
+    // as a touch drag, so onGestureStart/End (undo snapshots, drag guards, highlight)
+    // fire exactly once per key gesture.
+    private var keyGestureActive = false
+
     // Single shared track inset: onDraw and touch hit-mapping must map x→value
     // with the exact same padding or the thumb position lies about the value.
     private val trackPadXPx = context.dpF(6f)
@@ -1371,7 +1386,11 @@ class EntropicSlider(
             rect.set(padX, cy - trackH * 0.5f, width - padX, cy + trackH * 0.5f)
             canvas.drawRect(rect, paint)
 
-            val accent = if (dragging) DatumTokens.signalColor(theme) else DatumTokens.inkSecondaryColor(theme)
+            val accent = if (dragging || this@EntropicSlider.isFocused) {
+                DatumTokens.signalColor(theme)
+            } else {
+                DatumTokens.inkSecondaryColor(theme)
+            }
             paint.color = accent
             rect.set(padX, cy - trackH * 0.5f, thumbX, cy + trackH * 0.5f)
             canvas.drawRect(rect, paint)
@@ -1429,6 +1448,8 @@ class EntropicSlider(
 
     init {
         orientation = VERTICAL
+        // Round-8 L-6: reachable + adjustable by DPAD/keyboard like every other control.
+        isFocusable = true
         setPadding(context.dp(4), context.dp(5), context.dp(4), context.dp(5))
 
         val header = LinearLayout(context).apply {
@@ -1463,6 +1484,48 @@ class EntropicSlider(
     }
 
     private fun formatVal(v: Int): String = if (unit.isBlank()) v.toString() else "$v$unit"
+
+    // Round-8 L-6: key-driven adjustment mirroring the touch gesture contract. First
+    // key-down opens the gesture (dragging visuals + onGestureStart), repeats nudge by
+    // one step, key-up closes it (onGestureEnd) — identical undo/drag-guard semantics
+    // to a touch drag.
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        val dir = when (keyCode) {
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MINUS -> -1
+            KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_PLUS, KeyEvent.KEYCODE_EQUALS -> 1
+            else -> return super.onKeyDown(keyCode, event)
+        }
+        if (!keyGestureActive) {
+            keyGestureActive = true
+            dragging = true
+            onGestureStart()
+            trackBar.invalidate()
+        }
+        val next = (currentValue + dir).coerceIn(minVal, maxVal)
+        if (next != currentValue) {
+            currentValue = next
+            valueBadge.text = formatVal(currentValue)
+            trackBar.invalidate()
+            onValueChanged(currentValue)
+        }
+        return true
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT ||
+            keyCode == KeyEvent.KEYCODE_MINUS || keyCode == KeyEvent.KEYCODE_PLUS ||
+            keyCode == KeyEvent.KEYCODE_EQUALS
+        ) {
+            if (keyGestureActive) {
+                keyGestureActive = false
+                dragging = false
+                trackBar.invalidate()
+                onGestureEnd(currentValue)
+            }
+            return true
+        }
+        return super.onKeyUp(keyCode, event)
+    }
 }
 
 class GlyphButtonView(

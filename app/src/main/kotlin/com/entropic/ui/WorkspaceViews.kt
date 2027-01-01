@@ -350,6 +350,15 @@ class TileCardView(
                 onLaunchOrAssign()
             }
         }
+        // Round-8 L-6: the tile is focusable (keyboard/DPAD reachable) but announced
+        // nothing to TalkBack. Prefer the persisted title, then the live app label,
+        // then an explicit slot description.
+        contentDescription = when {
+            spec.title.isNotBlank() -> spec.title
+            boundApp != null -> boundApp.label
+            spec.packageName.isNotBlank() -> "Unbound application slot"
+            else -> "Empty workspace slot"
+        }
         attachDesktopContextMenu(onContextMenu)
     }
 
