@@ -1129,7 +1129,13 @@ class EntropicStore(private val context: Context) {
                     dockPaddingDp = defaults.dockPaddingDp
                 )
             }
-            "search" -> st.copy(search = SearchCapsuleConfig())
+            // r11 L-13: reset ONLY the controls this section shows (enable toggle,
+            // pill width, the icon) — the whole-config reset silently reverted mode/
+            // iconDp/textSp/expandLeftOnRight, which the section does not own.
+            "search" -> st.copy(
+                search = st.search.copy(widthDp = 224, iconKey = ""),
+                searchEnabled = true
+            )
             "system" -> st.withScales {
                 it.copy(tvSafeMarginDp = defaults.tvSafeMarginDp)
             }
@@ -1137,7 +1143,11 @@ class EntropicStore(private val context: Context) {
         }
         fun newTheme(th: ThemeState): ThemeState = when (section) {
             // Theme defaults mirror ThemeState()'s built-in token values.
-            "grid" -> th.copy(heroCornerDp = 0, scrimStrength = 128)
+            // r11 L-16: the section's Corner Radius slider writes quadrantCornerDp too
+            // (v/2) — the reset must restore it or sub-grid tiles keep their rounding
+            // while hero tiles go sharp (a visibly half-reset section with no other
+            // control able to fix the remainder).
+            "grid" -> th.copy(heroCornerDp = 0, quadrantCornerDp = 0, scrimStrength = 128)
             "dock" -> th.copy(dockAlpha = 255, dockCornerDp = 0)
             "system" -> th.copy(canvasDimAlpha = 110, surfaceAlpha = 255)
             else -> th
