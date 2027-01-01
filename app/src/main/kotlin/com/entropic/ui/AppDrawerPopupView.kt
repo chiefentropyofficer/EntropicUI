@@ -380,8 +380,13 @@ class AppDrawerOverlay(
             )
             selectedCategory == CAT_RECENT -> {
                 val map = allApps.associateBy { it.launchKey }
-                recentOrder.mapNotNull { key -> map[key] ?: AppCatalog.getApp(context, key) }
-                    .ifEmpty { allApps.take(12) }
+                // Same cold-start guard as the Start-Menu Recent path below: without a
+                // snapshot, getApp falls through to synchronous PackageManager work on
+                // the main thread. Skip the miss-path lookup in that window — the next
+                // catalog bump re-renders this body with the fresh snapshot.
+                recentOrder.mapNotNull { key ->
+                    map[key] ?: if (AppCatalog.hasSnapshot()) AppCatalog.getApp(context, key) else null
+                }.ifEmpty { allApps.take(12) }
             }
             selectedCategory == CAT_ALL -> allApps
             else -> allApps.filter { it.category.name == selectedCategory }
