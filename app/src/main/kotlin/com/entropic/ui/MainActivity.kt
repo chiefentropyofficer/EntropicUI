@@ -295,14 +295,6 @@ class MainActivity : Activity() {
                 handleEscapeStack()
                 return true
             }
-            if (event.keyCode == KeyEvent.KEYCODE_ALL_APPS ||
-                (event.keyCode == KeyEvent.KEYCODE_SPACE && event.isAltPressed)
-            ) {
-                if (store.layout.appDrawerEnabled) {
-                    appDrawerOverlay.toggle()
-                    return true
-                }
-            }
             if (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP || event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
                 mainHandler.postDelayed({ hardware.refreshAudioState() }, 120L)
                 return super.dispatchKeyEvent(event)
@@ -311,6 +303,15 @@ class MainActivity : Activity() {
             val typingFocused = currentFocus is EditText
             if (!typingFocused && !settingsOverlay.isDrawerOpen && !searchOverlay.isExpandedOrFocused() && !appDrawerOverlay.isOpen) {
                 when {
+                    // r11 L-2: ALL_APPS / Alt+Space now sits BEHIND the same typing-focus
+                    // guard as every other shortcut — it used to run before the guard,
+                    // stacking the drawer over a still-focused search capsule.
+                    (event.keyCode == KeyEvent.KEYCODE_ALL_APPS ||
+                        (event.keyCode == KeyEvent.KEYCODE_SPACE && event.isAltPressed)) &&
+                        store.layout.appDrawerEnabled -> {
+                        appDrawerOverlay.toggle()
+                        return true
+                    }
                     (event.keyCode == KeyEvent.KEYCODE_SPACE || event.keyCode == KeyEvent.KEYCODE_SLASH) &&
                         store.layout.searchEnabled -> {
                         searchOverlay.focusAndOpen()
