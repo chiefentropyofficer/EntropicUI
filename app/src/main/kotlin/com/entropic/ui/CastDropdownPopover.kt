@@ -1,9 +1,11 @@
 package com.entropic.ui
 
+import android.app.ActivityOptions
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -106,6 +108,20 @@ object CastDropdownPopover {
                     it.deviceFingerprint == activeFingerprint &&
                     (it.adapterKey.isBlank() || it.adapterKey == activeAdapterKey)
             }
+
+        /**
+         * Shared card for every needs-permission dead end: a retry without the grant
+         * loops forever, so route to the app instead of the generic "Retry" dead-end.
+         * Used for the provider's needs_permission failure AND for a broken/failed
+         * consent trampoline launch (both must never fall into the live poll).
+         */
+        fun permissionRequiredError() = CastUiError(
+            code = "PERMISSION_REQUIRED",
+            title = "Projection Permission Needed",
+            explanation = "EntropicCast needs its projection permission granted once before mirroring can start.",
+            fixAction = EntropicCastBridge.FIX_OPEN_APP,
+            fixLabel = "Open EntropicCast"
+        )
 
         fun makeActionBtn(label: String, primary: Boolean, onClick: () -> Unit): TextView =
             TextView(context).apply {
@@ -590,13 +606,7 @@ object CastDropdownPopover {
                                             // The provider's needs_permission failure: a retry
                                             // without the grant loops forever, so route to the
                                             // app instead of the generic "Retry" dead-end.
-                                            CastUiError(
-                                                code = "PERMISSION_REQUIRED",
-                                                title = "Projection Permission Needed",
-                                                explanation = "EntropicCast needs its projection permission granted once before mirroring can start.",
-                                                fixAction = EntropicCastBridge.FIX_OPEN_APP,
-                                                fixLabel = "Open EntropicCast"
-                                            )
+                                            permissionRequiredError()
                                         } else {
                                             res.error ?: CastUiError(
                                                 code = "START_FAILED",
@@ -619,13 +629,54 @@ object CastDropdownPopover {
                                             // way for the user to grant. The live poll below
                                             // then tracks the outcome (grant → casting,
                                             // deny → provider error phase).
-                                            res.permissionPendingIntent?.let { pi ->
-                                                runCatching {
-                                                    context.startIntentSender(pi.intentSender, null, 0, 0, 0)
+                                            val pi = res.permissionPendingIntent
+                                            if (pi == null) {
+                                                // Broken contract: needs_permission without a
+                                                // consent PendingIntent. Never fall into the
+                                                // live poll — it would wait forever on a
+                                                // prompt that can never appear.
+                                                currentError = permissionRequiredError()
+                                                currentStep = Step.ERROR
+                                                render()
+                                            } else {
+                                                // Android 14+ (targetSdk 36): a foreground app
+                                                // launching a PendingIntent minted by another
+                                                // package (EntropicCast) must opt in to the
+                                                // background activity start via ActivityOptions,
+                                                // or the OS can silently block the consent
+                                                // trampoline while the dropdown polls forever.
+                                                val launched = runCatching {
+                                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                                                        // API 34-36 BAL opt-in: MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                                                        // (= 1, verified against android-36/android.jar) is the only
+                                                        // opt-in spanning all three levels — the API-36 android.jar
+                                                        // flags it @Deprecated in favor of an API-36-only boolean
+                                                        // setter that is itself flagged there.
+                                                        @Suppress("DEPRECATION")
+                                                        val balAllowed =
+                                                            ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                                                        val options = ActivityOptions.makeBasic()
+                                                        options.setPendingIntentBackgroundActivityStartMode(balAllowed)
+                                                        context.startIntentSender(
+                                                            pi.intentSender, null, 0, 0, 0, options.toBundle()
+                                                        )
+                                                    } else {
+                                                        context.startIntentSender(pi.intentSender, null, 0, 0, 0)
+                                                    }
+                                                }
+                                                if (launched.isFailure) {
+                                                    // Trampoline launch failed: without this
+                                                    // fallback the dead poll below never resolves.
+                                                    currentError = permissionRequiredError()
+                                                    currentStep = Step.ERROR
+                                                    render()
+                                                } else {
+                                                    startLivePoll()
                                                 }
                                             }
+                                        } else {
+                                            startLivePoll()
                                         }
-                                        startLivePoll()
                                     }
                                 }
                             }
