@@ -439,6 +439,9 @@ object ThemeStudioModal {
         store.markThemeStudioRevertPoint(originalTheme)
         var livePreviewDesktop = true
         var appliedAndKept = false
+        // r12 L-6: the name this studio session last saved as — re-saving that target
+        // is a normal update; a matching DIFFERENT custom theme needs an overwrite confirm.
+        var savedAsName: String? = null
 
         val chromeTheme = store.theme
         val root = LinearLayout(context).apply {
@@ -509,15 +512,20 @@ object ThemeStudioModal {
             canvasImageSink = null
             if (!appliedAndKept && store.theme != originalTheme) {
                 store.updateTheme(recordUndo = false) { originalTheme }
-                // Round-10 M-1: updateTheme only SCHEDULED the 240 ms-debounced save —
-                // until it lands, the disk still holds the live-preview DRAFT. Write the
-                // revert through BEFORE clearing the marker below: a callback-less kill
-                // (LMK, force-stop, crash) in that window would otherwise find the
-                // draft persisted and the marker gone — the round-7 H-1 data loss
-                // reopened through the dismiss door. flushNow() also invalidates the
-                // queued debounced save (round-9 M-1), so nothing regresses after it.
-                store.flushNow()
             }
+            // r11 M-1 + M-2: write the session's outcome through BEFORE the marker is
+            // dropped — UNCONDITIONALLY. The round-10 guard covered only the revert
+            // branch: a Live-Preview-OFF toggle or a Save As left the in-memory theme
+            // already equal to the marker content while DISK still held the
+            // live-preview draft (nothing but a 240 ms-debounced save pending), and
+            // Apply's two updateTheme calls were debounced-only — in every one of those
+            // paths a callback-less kill inside the window deleted the marker ahead of
+            // the durable state (the never-applied draft became permanent, or the
+            // explicitly applied theme was lost). flushNow() lands the final state
+            // synchronously and invalidates the queued debounced save (r9 M-1), so the
+            // marker is never again cleared ahead of the state it protects — for
+            // revert, apply, and save-as alike.
+            store.flushNow()
             // The session resolved in-memory (applied or reverted): drop the durable
             // revert point so the next launch does NOT undo this outcome (H-1).
             store.clearThemeStudioRevertPoint()
@@ -730,13 +738,25 @@ object ThemeStudioModal {
                         currentHex = hex
                     ) { clean ->
                         draft = when (key) {
-                            "canvasBg" -> draft.copy(canvasBg = clean)
+                            // r12 H-2: text polarity follows the CANVAS — the file's own
+                            // documented rule. The old canvasBg branch did no recompute
+                            // (light canvas, stale light ink → invisible text after Apply)
+                            // and the surfaceBg branch recomputed from the picked SURFACE
+                            // (dark ink flipped onto a still-dark canvas).
+                            "canvasBg" -> {
+                                val canvasLight = isLightColor(safeColor(clean))
+                                draft.copy(
+                                    canvasBg = clean,
+                                    textPrimary = if (canvasLight) DatumTokens.HEX_GROUND else DatumTokens.HEX_INK,
+                                    textMuted = DatumTokens.HEX_INK_MUTED
+                                )
+                            }
                             "canvasBgEnd" -> draft.copy(canvasBgEnd = clean)
                             "surfaceBg" -> {
-                                val light = isLightColor(safeColor(clean))
+                                val canvasLight = isLightColor(safeColor(draft.canvasBg))
                                 draft.copy(
                                     surfaceBg = clean,
-                                    textPrimary = if (light) DatumTokens.HEX_GROUND else DatumTokens.HEX_INK,
+                                    textPrimary = if (canvasLight) DatumTokens.HEX_GROUND else DatumTokens.HEX_INK,
                                     textMuted = DatumTokens.HEX_INK_MUTED
                                 )
                             }
@@ -833,7 +853,11 @@ object ThemeStudioModal {
             tabContent.addView(EntropicSlider(
                 context, chromeTheme, "Surface opacity", 0, 255, draft.surfaceAlpha.coerceIn(0, 255),
                 onValueChanged = { v ->
-                    draft = draft.copy(surfaceAlpha = v, dockAlpha = v, capsuleAlpha = v)
+                    // r12 L-4: write ONLY the token the slider displays — the old
+                    // triple-write silently snapped independently tuned dockAlpha/
+                    // capsuleAlpha (Settings → Dock → Opacity writes dockAlpha alone)
+                    // to the surface value on the first studio drag.
+                    draft = draft.copy(surfaceAlpha = v)
                     refreshPreview()
                 }
             ))
@@ -947,8 +971,20 @@ object ThemeStudioModal {
                         setTextColor(DatumTokens.STOP)
                         setPadding(context.dp(8), context.dp(4), context.dp(8), context.dp(4))
                         setOnClickListener {
-                            store.deleteCustomTheme(item.name)
-                            renderActiveTab()
+                            // r11 L-15: deletion rewrites CustomThemes.json synchronously
+                            // with no undo (the stack holds theme+layout pairs only) —
+                            // confirm first, like the sibling Clear Asset Cache action.
+                            DesktopDialogs.showConfirmModal(
+                                context,
+                                chromeTheme,
+                                title = "Delete \"${item.name}\"?",
+                                message = "This saved theme is removed permanently.",
+                                confirmLabel = "Delete",
+                                destructive = true
+                            ) {
+                                store.deleteCustomTheme(item.name)
+                                renderActiveTab()
+                            }
                         }
                     })
                 }
@@ -1025,21 +1061,42 @@ object ThemeStudioModal {
                 hint = "Theme name"
             ) { name ->
                 val clean = name.ifBlank { "Custom Theme" }
-                // Adopt the STORE-normalized theme (de-collided "(Custom)" suffix, 40-char
-                // truncation): keeping the pre-rename draft would diverge the active
-                // theme from its saved Library row and re-target the next Save As at the
-                // built-in preset's name.
-                val saved = store.saveCustomTheme(draft.copy(name = clean))
-                draft = saved
-                originalTheme = saved
-                // Save As is a commit point: move the durable revert point to the saved
-                // theme so a process death right after saving restores "saved is
-                // active", not the pre-studio theme (H-1).
-                store.markThemeStudioRevertPoint(saved)
-                store.updateTheme { saved }
-                refreshPreview()
-                Toast.makeText(context, "Saved \"${saved.name}\"", Toast.LENGTH_SHORT).show()
-                if (activeTab == 2) renderActiveTab()
+                fun commitSave() {
+                    // Adopt the STORE-normalized theme (de-collided "(Custom)" suffix, 40-char
+                    // truncation): keeping the pre-rename draft would diverge the active
+                    // theme from its saved Library row and re-target the next Save As at the
+                    // built-in preset's name.
+                    val saved = store.saveCustomTheme(draft.copy(name = clean))
+                    draft = saved
+                    originalTheme = saved
+                    savedAsName = saved.name
+                    // Save As is a commit point: move the durable revert point to the saved
+                    // theme so a process death right after saving restores "saved is
+                    // active", not the pre-studio theme (H-1).
+                    store.markThemeStudioRevertPoint(saved)
+                    store.updateTheme { saved }
+                    refreshPreview()
+                    Toast.makeText(context, "Saved \"${saved.name}\"", Toast.LENGTH_SHORT).show()
+                    if (activeTab == 2) renderActiveTab()
+                }
+                // r12 L-6: saveCustomTheme is an upsert — typing a DIFFERENT existing
+                // custom theme's name silently replaced its contents with no undo.
+                // Confirm that case; re-saving this session's own target updates it.
+                val existingOther = store.customThemes.firstOrNull {
+                    it.name.equals(clean, ignoreCase = true) && it.name != savedAsName
+                }
+                if (existingOther != null) {
+                    DesktopDialogs.showConfirmModal(
+                        context,
+                        chromeTheme,
+                        title = "Overwrite \"${existingOther.name}\"?",
+                        message = "A saved custom theme with this name exists and will be replaced.",
+                        confirmLabel = "Overwrite",
+                        destructive = true
+                    ) { commitSave() }
+                } else {
+                    commitSave()
+                }
             }
         }
 
@@ -1178,8 +1235,12 @@ object ThemeStudioModal {
         hexRow.addView(makeChipBtn(context, theme, "Use Hex", accent = true) {
             val raw = hexInput.text.toString().trim()
             val clean = if (raw.startsWith("#")) raw else "#$raw"
-            if (runCatching { Color.parseColor(clean) }.isFailure) {
-                Toast.makeText(context, "Invalid hex color", Toast.LENGTH_SHORT).show()
+            // r12 L-3: strictly 6-digit #RRGGBB per the hint. Color.parseColor also
+            // accepts #AARRGGBB/#RGB/#ARGB — an alpha-bearing token renders
+            // half-translucent while colorToHex re-encoding strips alpha from derived
+            // tokens, producing an inconsistent set after Apply.
+            if (!clean.matches(Regex("^#[0-9a-fA-F]{6}$"))) {
+                Toast.makeText(context, "Use a 6-digit hex color (#RRGGBB)", Toast.LENGTH_SHORT).show()
                 return@makeChipBtn
             }
             dialog.dismiss()

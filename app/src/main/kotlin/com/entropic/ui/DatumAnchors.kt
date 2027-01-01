@@ -114,6 +114,19 @@ data class DatumAnchors(
             dialog.window?.let { win ->
                 win.setGravity(android.view.Gravity.BOTTOM or gravityHorizontal)
                 win.setDimAmount(0f)
+                if (wrapHeight) {
+                    // r12 H-1: wrap-height sheets dock to the screen BOTTOM — under the
+                    // modal theme's adjustNothing, a tap on their input summons an IME
+                    // that covers the whole dialog (blind typing, Save unreachable —
+                    // showTextPrompt and the studio's hex picker are the text-entry
+                    // modals). adjustPan lets these windows pan up out from under the
+                    // keyboard; full-height sheets keep adjustNothing (their inputs sit
+                    // above the IME and panning would wobble the whole sheet).
+                    win.setSoftInputMode(
+                        android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN or
+                            android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN
+                    )
+                }
                 win.setLayout(
                     targetW,
                     if (wrapHeight) android.view.ViewGroup.LayoutParams.WRAP_CONTENT else maxH

@@ -126,6 +126,13 @@ class MainActivity : Activity() {
         store = EntropicStore(this)
         hardware = HardwareBridge(this, store)
 
+        // r11 L-3: the activity can be killed mid-SAF-pick (memory pressure on the
+        // backgrounded task) and recreated with the result still delivered — restore
+        // the pending target or the completed image pick is silently dropped.
+        savedInstanceState?.getString("pendingImgTarget")?.let { raw ->
+            pendingImageTarget = decodePendingImageTarget(raw)
+        }
+
         buildRootHierarchy()
         applyImmersiveMode()
         registerBackGuard()
@@ -295,14 +302,6 @@ class MainActivity : Activity() {
                 handleEscapeStack()
                 return true
             }
-            if (event.keyCode == KeyEvent.KEYCODE_ALL_APPS ||
-                (event.keyCode == KeyEvent.KEYCODE_SPACE && event.isAltPressed)
-            ) {
-                if (store.layout.appDrawerEnabled) {
-                    appDrawerOverlay.toggle()
-                    return true
-                }
-            }
             if (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP || event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
                 mainHandler.postDelayed({ hardware.refreshAudioState() }, 120L)
                 return super.dispatchKeyEvent(event)
@@ -311,6 +310,15 @@ class MainActivity : Activity() {
             val typingFocused = currentFocus is EditText
             if (!typingFocused && !settingsOverlay.isDrawerOpen && !searchOverlay.isExpandedOrFocused() && !appDrawerOverlay.isOpen) {
                 when {
+                    // r11 L-2: ALL_APPS / Alt+Space now sits BEHIND the same typing-focus
+                    // guard as every other shortcut — it used to run before the guard,
+                    // stacking the drawer over a still-focused search capsule.
+                    (event.keyCode == KeyEvent.KEYCODE_ALL_APPS ||
+                        (event.keyCode == KeyEvent.KEYCODE_SPACE && event.isAltPressed)) &&
+                        store.layout.appDrawerEnabled -> {
+                        appDrawerOverlay.toggle()
+                        return true
+                    }
                     (event.keyCode == KeyEvent.KEYCODE_SPACE || event.keyCode == KeyEvent.KEYCODE_SLASH) &&
                         store.layout.searchEnabled -> {
                         searchOverlay.focusAndOpen()
@@ -586,7 +594,11 @@ class MainActivity : Activity() {
         append(rt.isProjecting).append('|').append(rt.externalDisplayName).append('|')
         append(rt.latestDropApkName).append('|').append(rt.touchEditMode).append('|')
         append(rt.entropicLinuxInstalled).append('|').append(rt.entropicDistros.size).append('|').append(rt.runningDistroCount).append('|')
-        append(rt.castSignature)
+        append(rt.castSignature).append('|')
+        // r11 L-1: the settings-gear glyph's active bit renders from rebuilds of this
+        // signature — without the drawer term the accent highlight froze at whatever
+        // the last rebuild saw (stale "open" after close, plain gear while open).
+        append(settingsOverlay.isDrawerOpen)
     }
 
     private fun updateTopBarTelemetryInPlace(theme: ThemeState, rt: RuntimeState) {
@@ -1224,6 +1236,10 @@ class MainActivity : Activity() {
         heroTileViews.clear()
         subTileViews.clear()
         activeDockView = null
+        // r12 M-2: a pin removed by this rebuild never fires HOVER_EXIT — reset the
+        // label or it freezes on screen with stale text/margins (the catalog prewarm
+        // and distro state changes rebuild the dock under a stationary pointer).
+        updateDockHoverLabel(null)
 
         val grid = layoutState.grid
         val rows = grid.rows.coerceIn(1, 4)
@@ -1425,7 +1441,18 @@ class MainActivity : Activity() {
                         }
                         false
                     }
-                    setOnClickListener { AppCatalog.launch(this@MainActivity, pkg) }
+                    setOnClickListener {
+                        // r12 M-1: Touch Edit Mode opens the pin's menu instead of
+                        // launching — the contract every other tappable surface already
+                        // honors (tiles, floating-dock pins).
+                        if (store.runtime.touchEditMode) {
+                            val loc = IntArray(2)
+                            getLocationOnScreen(loc)
+                            showDockIconMenu(idx, pkg, loc[0] + width / 2f, loc[1] + height / 2f)
+                        } else {
+                            AppCatalog.launch(this@MainActivity, pkg)
+                        }
+                    }
                     attachDesktopContextMenu { x, y -> showDockIconMenu(idx, pkg, x, y) }
                 }
                 val iconView = ImageView(this).apply {
@@ -1942,6 +1969,39 @@ class MainActivity : Activity() {
         runCatching { startActivityForResult(intent, REQ_PICK_LOCAL_IMAGE) }.onFailure {
             Toast.makeText(this, "File picker unavailable", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    /** r11 L-3: encodes [PendingImageTarget] for [onSaveInstanceState]. */
+    private fun encodePendingImageTarget(target: PendingImageTarget?): String? = when (target) {
+        null -> null
+        is PendingImageTarget.CanvasWallpaper -> "canvas"
+        is PendingImageTarget.Tile -> "tile|${target.r}|${target.c}|${target.sr ?: -1}|${target.sc ?: -1}"
+    }
+
+    private fun decodePendingImageTarget(raw: String): PendingImageTarget? = when {
+        raw == "canvas" -> PendingImageTarget.CanvasWallpaper
+        raw.startsWith("tile|") -> {
+            val p = raw.split('|')
+            if (p.size == 5) {
+                PendingImageTarget.Tile(
+                    r = p[1].toInt(),
+                    c = p[2].toInt(),
+                    sr = p[3].toInt().takeIf { it >= 0 },
+                    sc = p[4].toInt().takeIf { it >= 0 }
+                )
+            } else {
+                null
+            }
+        }
+        else -> null
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        // r11 L-3: carry the pending image-pick target across process death — Android
+        // still delivers the pending onActivityResult into the recreated instance,
+        // where the target used to be null and the completed pick died on `?: return`.
+        encodePendingImageTarget(pendingImageTarget)?.let { outState.putString("pendingImgTarget", it) }
     }
 
     @Suppress("DEPRECATION")

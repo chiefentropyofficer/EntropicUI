@@ -234,8 +234,13 @@ class SearchCapsuleOverlay(
         capsuleContainer.visibility = GONE
 
         searchInput?.let { et ->
-            if (et.text.isNotEmpty()) et.setText("")
+            // r11 H-1: drop focus BEFORE clearing the text. setText("") fires the
+            // TextWatcher synchronously; while the field still held focus its guard
+            // (hasFocus() || isResultsVisible) was satisfied, re-entering runQuery("")
+            // and resurrecting the results panel this collapse had just hidden — on
+            // EVERY dismissal with a non-empty query.
             et.clearFocus()
+            if (et.text.isNotEmpty()) et.setText("")
             val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
             imm?.hideSoftInputFromWindow(et.windowToken, 0)
         }
@@ -461,8 +466,10 @@ class SearchCapsuleOverlay(
                     executeSelectedResult(); true
                 } else false
             }
-            et.attachDesktopContextMenu { x, y -> showCapsuleContextMenu(x, y) }
-
+            // r11 L-12: no desktop context menu on the EditText itself — consuming the
+            // touch long-press here killed the platform paste/select menu, leaving
+            // touch-only users no way to paste into the search field. The capsule
+            // container keeps the menu.
             searchInput = et
             clearButton = clr
             capsuleContainer.setOnClickListener {
@@ -513,6 +520,12 @@ class SearchCapsuleOverlay(
 
         val actions = listOf(
             ContextAction("Choose Icon (Iconify)") { onRequestIconPicker() },
+            // r11 L-8: the toggle those computed vals were built for — without this
+            // entry, capsule mode was unreachable in-app (settable only via JSON import)
+            // and nextMode/nextModeLabel were dead code.
+            ContextAction(nextModeLabel) {
+                store.updateLayout { st -> st.copy(search = st.search.copy(mode = nextMode)) }
+            },
             ContextAction("Search Settings", dividerAbove = true) { onOpenSettingsSection("search") },
             // Capsule is welded flush below Band 1 by design; only its geometry is user-tunable.
             ContextAction("Reset Size") {
@@ -639,6 +652,9 @@ class SearchCapsuleOverlay(
         selectedIndex = 0
         isResultsVisible = true
         positionAndRenderResults()
+        // r11 M-4: only a NEW query snaps to the top; selection stepping scrolls its
+        // row into view instead of resetting the scroll.
+        resultsScroll.post { resultsScroll.scrollTo(0, 0) }
     }
 
     private fun fuzzyScore(query: String, primary: String, secondary: String): Int {
@@ -694,12 +710,16 @@ class SearchCapsuleOverlay(
         renderResultRows()
     }
 
+    // r11 M-4: the rendered row views, so keyboard selection can scroll its row into view.
+    private var resultRowViews: List<View> = emptyList()
+
     private fun renderResultRows() {
         val theme = store.theme
         val accent = safeColor(theme.accent)
         resultsList.removeAllViews()
 
         if (currentResults.isEmpty()) {
+            resultRowViews = emptyList()
             resultsList.addView(TextView(context).apply {
                 text = "No matching apps, settings, or actions"
                 textSize = 12.5f
@@ -715,6 +735,7 @@ class SearchCapsuleOverlay(
         val signalWash = DatumTokens.signalWashColor(theme)
         val hoverFill = DatumTokens.hoverPlateColor(theme)
         val inkCol = DatumTokens.inkColor(theme)
+        val rows = ArrayList<View>()
 
         (0..currentResults.lastIndex).forEach { rankIdx ->
             val item = currentResults[rankIdx]
@@ -833,18 +854,27 @@ class SearchCapsuleOverlay(
                 setPadding(context.dp(6), 0, 0, 0)
             })
 
+            rows.add(row)
             resultsList.addView(row, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
             ))
         }
-
-        resultsScroll.post { resultsScroll.scrollTo(0, 0) }
+        resultRowViews = rows
     }
 
     private fun stepSelection(up: Boolean) {
         if (currentResults.isEmpty()) return
         selectedIndex = (selectedIndex + if (up) -1 else 1).coerceIn(0, currentResults.lastIndex)
         renderResultRows()
+        // r11 M-4: keep the selected row on screen — the card holds up to 24 rows of
+        // ~46dp in at most 380dp, so selection can step past the viewport and ENTER
+        // would launch an app the user never saw highlighted.
+        resultsScroll.post {
+            resultRowViews.getOrNull(selectedIndex)?.let { row ->
+                val target = (row.top + row.height / 2 - resultsScroll.height / 2).coerceAtLeast(0)
+                resultsScroll.smoothScrollTo(0, target)
+            }
+        }
     }
 
     private fun executeSelectedResult() {

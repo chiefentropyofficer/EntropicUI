@@ -29,6 +29,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.PopupWindow
@@ -616,6 +617,29 @@ object ModalDialogRegistry {
 }
 
 /**
+ * r11 L-10: focusable PopupWindows intercept key events in their own window, so
+ * MainActivity.dispatchKeyEvent (the universal Esc sheet-closer) never ran while a
+ * popover or context menu owned focus — Esc did nothing; only outside-touch or Back
+ * dismissed. Wrapping the popup's content in a dispatchKeyEvent interceptor gives
+ * both popup factories Esc-to-dismiss parity with the modal dialogs (round-10 L-2).
+ */
+private fun escDismissibleContainer(popup: PopupWindow, content: View): ViewGroup =
+    object : FrameLayout(content.context) {
+        override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+            if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_ESCAPE) {
+                popup.dismiss()
+                return true
+            }
+            return super.dispatchKeyEvent(event)
+        }
+    }.apply {
+        addView(
+            content,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        )
+    }
+
+/**
  * Creates the themed modal Dialog — the one factory every modal site goes through —
  * and tracks it in [ModalDialogRegistry].
  *
@@ -764,11 +788,15 @@ object DesktopContextMenu {
         val y = rawY.toInt().coerceIn(context.dp(8), maxY)
 
         val windowHeight = if (desiredHeight > maxAllowedHeight) popupHeight else ViewGroup.LayoutParams.WRAP_CONTENT
-        activePopup = PopupWindow(scrollWrapper, popupWidth, windowHeight, true).apply {
-            isOutsideTouchable = true
-            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-            showAtLocation(anchorRoot, Gravity.NO_GRAVITY, x, y)
-        }
+        // r11 L-10: Esc dismisses the menu — focusable popups intercept keys in their
+        // own window, so the activity's Esc stack never ran while a menu is open.
+        val popup = PopupWindow(popupWidth, windowHeight)
+        popup.isFocusable = true
+        popup.contentView = escDismissibleContainer(popup, scrollWrapper)
+        popup.isOutsideTouchable = true
+        popup.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        popup.showAtLocation(anchorRoot, Gravity.NO_GRAVITY, x, y)
+        activePopup = popup
     }
 }
 
@@ -852,12 +880,15 @@ object DesktopPopovers {
         val maxY = (anchorRoot.height - card.measuredHeight).coerceAtLeast(0)
         val clampedY = relBottom.coerceIn(0, maxY)
 
-        return PopupWindow(card, widthPx, ViewGroup.LayoutParams.WRAP_CONTENT, true).apply {
-            isOutsideTouchable = true
-            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-            showAtLocation(anchorRoot, Gravity.NO_GRAVITY, clampedX, clampedY)
-            activePopup = this
-        }
+        // r11 L-10: Esc dismisses the popover (see escDismissibleContainer).
+        val popup = PopupWindow(widthPx, ViewGroup.LayoutParams.WRAP_CONTENT)
+        popup.isFocusable = true
+        popup.contentView = escDismissibleContainer(popup, card)
+        popup.isOutsideTouchable = true
+        popup.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        popup.showAtLocation(anchorRoot, Gravity.NO_GRAVITY, clampedX, clampedY)
+        activePopup = popup
+        return popup
     }
 
     fun showVolumePopover(
@@ -1012,8 +1043,23 @@ object DesktopPopovers {
                 else DatumTokens.STOP
             )
             routeLabel.text = if (canRouteNow) "Output route" else "OUTPUT ROUTE (LOCKED)"
+            // r12 L-2: the accent highlight follows the LIVE active sink — a system
+            // reroute while the popover is open (BT headset powers on) used to leave the
+            // highlight on the old chip until reopen, since only alpha was live-updated.
+            // The chip styling mirrors makeChipBtn's idle appearance for both states.
+            val chipTheme = store.theme
+            val chipAccentCol = safeColor(chipTheme.accent)
+            val chipIdleFill = DatumTokens.wellColor(chipTheme)
+            val chipIdleStroke = safeColor(chipTheme.border)
             sinkButtons.forEach { (btn, sink) ->
-                btn.alpha = if (canRouteNow || liveRt.activeAudioSink == sink) 1f else 0.55f
+                val activeSink = liveRt.activeAudioSink == sink
+                btn.alpha = if (canRouteNow || activeSink) 1f else 0.55f
+                btn.background = GradientDrawable().apply {
+                    setColor(if (activeSink) withAlpha(chipAccentCol, 42) else chipIdleFill)
+                    cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
+                    setStroke(context.dp(1), if (activeSink) chipAccentCol else chipIdleStroke)
+                }
+                btn.setTextColor(if (activeSink) chipAccentCol else safeColor(chipTheme.textPrimary))
             }
         }
         renderRouteState()
@@ -1420,12 +1466,13 @@ object DesktopPopovers {
         val dateFmt = "EEEE, d MMMM yyyy"
 
         val box = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        box.addView(TextView(context).apply {
+        val timeTv = TextView(context).apply {
             text = SimpleDateFormat(timeFmt, Locale.getDefault()).format(now)
             textSize = 28f
             typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
             setTextColor(safeColor(theme.textPrimary))
-        })
+        }
+        box.addView(timeTv)
         box.addView(TextView(context).apply {
             text = SimpleDateFormat(dateFmt, Locale.getDefault()).format(now)
             textSize = 13f
@@ -1435,6 +1482,13 @@ object DesktopPopovers {
 
         box.addView(EntropicSwitch(context, theme, "24-Hour Clock", store.layout.use24HourClock) { checked ->
             store.updateLayout { it.copy(use24HourClock = checked) }
+            // r12 L-1: the popover's own face follows the toggle it just flipped — the
+            // top-bar clock updates via the store; this static box didn't, so a 24-hour
+            // toggle left "1:47 PM" on screen until reopen.
+            timeTv.text = SimpleDateFormat(
+                if (checked) "HH:mm" else "h:mm a",
+                Locale.getDefault()
+            ).format(Date())
         })
         box.addView(EntropicSwitch(context, theme, "Show Date in Tray", store.layout.showDateInClock) { checked ->
             store.updateLayout { it.copy(showDateInClock = checked) }
@@ -1873,7 +1927,12 @@ object AudioSetupWizardModal {
         val privilegesListener: () -> Unit = {
             if (dialog.isShowing) {
                 val sig = computePrivSig()
-                if (sig != lastPrivSig) {
+                // r11 L-9: a deliberate Verify tap gets its toast even when the probe
+                // returned the SAME state — the common case is tapping Verify before
+                // running the grant (granted=false unchanged), exactly when the
+                // "Grant not active yet" guidance matters. The old sig gate made the
+                // button look completely dead on failure.
+                if (sig != lastPrivSig || pendingVerifyToast) {
                     lastPrivSig = sig
                     renderBody()
                     if (pendingVerifyToast) {
@@ -2061,11 +2120,11 @@ object DesktopDialogs {
         // kicked the background reload, so a snapshot landing in that window made the
         // gate read warm, registered nothing, and left the dialog stranded on
         // "Loading apps…" until the user typed. A warm-open listener is harmless — it
-        // self-removes after its first fire and is detached on dismiss — and it now
         // also live-refreshes the list when a package install/remove lands while the
         // picker is open. The background reload's completion (appCatalogVersion bump)
         // only reaches the activity's view tree — this Dialog has its own window.
-        val holder = arrayOfNulls<() -> Unit>(1)
+        // (r11 L-11: the listener no longer self-detaches after its first fire — it
+        // stays attached for the dialog's lifetime; the dismiss listener owns detach.)
         val catalogListener: () -> Unit = {
             // notifyCatalogLoaded() fires on background I/O threads (prewarm pool /
             // background reload) — exactly why HardwareBridge wraps its own listener
@@ -2074,10 +2133,8 @@ object DesktopDialogs {
             // BEFORE touching isShowing/render/the listener list.
             searchBox.post {
                 if (dialog.isShowing) render(searchBox.text?.toString().orEmpty())
-                holder[0]?.let { AppCatalog.removeOnCatalogLoadedListener(it) }
             }
         }
-        holder[0] = catalogListener
         AppCatalog.addOnCatalogLoadedListener(catalogListener)
         dialog.setOnDismissListener { AppCatalog.removeOnCatalogLoadedListener(catalogListener) }
         searchBox.addTextChangedListener(object : TextWatcher {
@@ -2218,11 +2275,11 @@ object DesktopDialogs {
         // kicked the background reload, so a snapshot landing in that window made the
         // gate read warm, registered nothing, and left the dialog stranded on
         // "Loading apps…" until the user typed. A warm-open listener is harmless — it
-        // self-removes after its first fire and is detached on dismiss — and it now
         // also live-refreshes the list when a package install/remove lands while the
         // picker is open. The background reload's completion (appCatalogVersion bump)
         // only reaches the activity's view tree — this Dialog has its own window.
-        val holder = arrayOfNulls<() -> Unit>(1)
+        // (r11 L-11: the listener no longer self-detaches after its first fire — it
+        // stays attached for the dialog's lifetime; the dismiss listener owns detach.)
         val catalogListener: () -> Unit = {
             // notifyCatalogLoaded() fires on background I/O threads (prewarm pool /
             // background reload) — exactly why HardwareBridge wraps its own listener
@@ -2231,10 +2288,8 @@ object DesktopDialogs {
             // BEFORE touching isShowing/render/the listener list.
             searchBox.post {
                 if (dialog.isShowing) render(searchBox.text?.toString().orEmpty())
-                holder[0]?.let { AppCatalog.removeOnCatalogLoadedListener(it) }
             }
         }
-        holder[0] = catalogListener
         AppCatalog.addOnCatalogLoadedListener(catalogListener)
         dialog.setOnDismissListener { AppCatalog.removeOnCatalogLoadedListener(catalogListener) }
         searchBox.addTextChangedListener(object : TextWatcher {
