@@ -790,7 +790,11 @@ class SearchCapsuleOverlay(
                     setImageDrawable(
                         VectorMaskHelper.createMaskedDrawable(
                             context = context,
-                            cacheKey = item.id,
+                            // Round-7 L-9: cache under the bare launch key like every
+                            // other surface — item.id ("app_<launchKey>") duplicated
+                            // bitmap entries inside the 8MB mask LRU and halved cache
+                            // coverage for the same icons.
+                            cacheKey = item.id.removePrefix("app_"),
                             drawable = item.appIcon,
                             sizePx = iconSize,
                             tintColor = inkCol
