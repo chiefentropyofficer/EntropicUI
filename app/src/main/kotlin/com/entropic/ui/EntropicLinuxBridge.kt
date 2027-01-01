@@ -501,20 +501,27 @@ object EntropicLinuxBridge {
 
         // Fallback: try launching via enabled activity-alias if trampoline direct call failed.
         // The alias lives in the distro's own launch package (provider `launch_package`).
-        val distro = findDistro(distroId)
-        val aliasClass = distro?.launchComponent?.ifBlank { knownDistroIdToAlias[distroId].orEmpty() }
-            ?: knownDistroIdToAlias[distroId].orEmpty()
-        val aliasPackage = distro?.launchPackage?.ifBlank { null } ?: PACKAGE_NAME
-        if (aliasClass.isNotBlank()) {
-            val aliasIntent = Intent(Intent.ACTION_MAIN).apply {
-                addCategory(Intent.CATEGORY_LAUNCHER)
-                component = ComponentName(aliasPackage, aliasClass)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        // r11 M-3: NOT for safe-2D — an alias launch is a plain CATEGORY_LAUNCHER start
+        // carrying no UI_ACTION/SAFE_GRAPHICS extras, i.e. the full-session outcome the
+        // mode exists to prevent, on exactly the legacy builds that lack the control
+        // trampoline. Safe-2D degrades straight to a focused Console instead — the
+        // degradation sendDistroAction's doctrine prescribes.
+        if (!safe2d) {
+            val distro = findDistro(distroId)
+            val aliasClass = distro?.launchComponent?.ifBlank { knownDistroIdToAlias[distroId].orEmpty() }
+                ?: knownDistroIdToAlias[distroId].orEmpty()
+            val aliasPackage = distro?.launchPackage?.ifBlank { null } ?: PACKAGE_NAME
+            if (aliasClass.isNotBlank()) {
+                val aliasIntent = Intent(Intent.ACTION_MAIN).apply {
+                    addCategory(Intent.CATEGORY_LAUNCHER)
+                    component = ComponentName(aliasPackage, aliasClass)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                if (runCatching { context.startActivity(aliasIntent); true }.getOrDefault(false)) return
             }
-            if (runCatching { context.startActivity(aliasIntent); true }.getOrDefault(false)) return
         }
 
-        openConsole(context)
+        openConsole(context, focusDistroId = if (safe2d) distroId else null)
     }
 
     fun sendDistroAction(context: Context, distroId: String, action: String) {
