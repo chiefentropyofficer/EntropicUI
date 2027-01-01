@@ -590,8 +590,15 @@ class SearchCapsuleOverlay(
 
         if (q.isEmpty()) {
             items.addAll(systemActions.take(4))
-            val dockSet = store.layout.dockPackages
-            allApps.filter { dockSet.contains(it.launchKey) || dockSet.contains(it.packageName) }.take(4).forEach { app ->
+            // Round-7 M-1: canonical-compare distro keys (alias-form rows vs
+            // `entropic-distro:` pins and vice versa) while keeping the legacy
+            // bare-packageName match — canonicalDockKey passes non-distro keys through
+            // unchanged, so plain-app semantics are identical to the old contains().
+            val dockCanons = store.layout.dockPackages.map { EntropicLinuxBridge.canonicalDockKey(it) }
+            allApps.filter { app ->
+                val appCanon = EntropicLinuxBridge.canonicalDockKey(app.launchKey)
+                dockCanons.contains(appCanon) || dockCanons.contains(app.packageName)
+            }.take(4).forEach { app ->
                 val sub = if (app.isEntropicDistro) "Linux • Dock" else "App • Dock"
                 items.add(SearchResultItem("app_${app.launchKey}", app.label, sub, SearchResultKind.APP, 10, appIcon = app.icon) {
                     AppCatalog.launch(context, app.launchKey)

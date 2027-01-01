@@ -850,7 +850,15 @@ class AppDrawerOverlay(
     // ========================================================================
 
     private fun showAppContextMenu(app: InstalledApp, rawX: Float, rawY: Float) {
-        val pinnedToDock = store.layout.dockPackages.contains(app.launchKey)
+        // Round-7 M-1: canonical-compare BOTH sides, mirroring toggleDockPin and the
+        // Systems popover. The row may be enumerated through its alias component while
+        // the dock stores the `entropic-distro:<id>` form (or vice versa in legacy
+        // state); a raw contains() then mislabels the action and toggleDockPin does
+        // the OPPOSITE of what the label says.
+        val appCanon = EntropicLinuxBridge.canonicalDockKey(app.launchKey)
+        val pinnedToDock = store.layout.dockPackages.any {
+            EntropicLinuxBridge.canonicalDockKey(it) == appCanon
+        }
         val actions = buildList {
             add(ContextAction("Launch ${app.label}") {
                 close()
@@ -894,7 +902,11 @@ class AppDrawerOverlay(
     }
 
     private fun showDistroContextMenu(d: EntropicDistroEntry, rawX: Float, rawY: Float) {
-        val pinned = store.layout.dockPackages.contains(d.launchKey)
+        // Canonical equivalence, same as the Systems popover pin chip (round-7 M-1):
+        // legacy state may hold the alias component form of the same distro.
+        val pinned = store.layout.dockPackages.any {
+            EntropicLinuxBridge.canonicalDockKey(it) == d.launchKey
+        }
         val actions = buildList {
             add(ContextAction(if (d.isRunning) "Resume ${d.effectiveLabel}" else "Launch ${d.effectiveLabel}") {
                 close()
