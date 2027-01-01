@@ -2,6 +2,8 @@ package com.entropic.ui
 
 import android.content.Context
 import android.graphics.Color
+import android.graphics.Path
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
@@ -193,8 +195,14 @@ private class SelectionRowDrawable(
 /**
  * Flat surface with selective hairline seams: paints [bgColor] (any alpha, including
  * fully transparent) across the rounded bounds, then paints 1dp [ruleColor] bands
- * along the requested edges by clipping the same rounded rect — the seam follows the
- * corner arcs exactly and nothing shows through where it shouldn't.
+ * along the requested edges by clipping the same rounded-rect path — the seam follows
+ * the corner arcs exactly and nothing shows through where it shouldn't.
+ *
+ * The 8-element [radii] array carries an independent (x, y) pair per corner
+ * (TL, TR, BR, BL); the path is built via addRoundRect so all four free-corner radii
+ * are honored (the previous drawRoundRect(radii[0], radii[1]) call silently flattened
+ * every corner to the top-left pair). Scratch geometry is preallocated — zero
+ * allocations inside draw().
  */
 private class HairlineBorderDrawable(
     private val bgColor: Int,
@@ -212,6 +220,12 @@ private class HairlineBorderDrawable(
     }
     private var alphaMod = 255
 
+    // Reusable scratch geometry: the old draw() allocated a fresh RectF band every frame.
+    private val boundsRect = RectF()
+    private val bandRect = RectF()
+    private val bgPath = Path()
+    private var pathDirty = true
+
     private fun applyColor(color: Int) {
         paint.color = color
         if (alphaMod != 255) {
@@ -219,42 +233,55 @@ private class HairlineBorderDrawable(
         }
     }
 
+    private fun rebuildPathIfDirty() {
+        if (!pathDirty) return
+        boundsRect.set(bounds)
+        bgPath.rewind()
+        bgPath.addRoundRect(boundsRect, radii, Path.Direction.CW)
+        pathDirty = false
+    }
+
+    override fun onBoundsChange(bounds: Rect) {
+        super.onBoundsChange(bounds)
+        pathDirty = true
+    }
+
     override fun draw(canvas: android.graphics.Canvas) {
         val w = bounds.width().toFloat()
         val h = bounds.height().toFloat()
         if (w <= 0f || h <= 0f) return
+        rebuildPathIfDirty()
         if (bgColor != Color.TRANSPARENT) {
             applyColor(bgColor)
-            canvas.drawRoundRect(0f, 0f, w, h, radii[0], radii[1], paint)
+            canvas.drawPath(bgPath, paint)
         }
         if (!top && !bottom && !left && !right) return
         applyColor(ruleColor)
         // Each seam band gets its own save/clip/restore: successive clipRect calls
         // INTERSECT, so combining bands in one clip would cancel them out. Clipping
-        // the same rounded rect to a band makes the seam follow the corner arcs.
-        val band = RectF()
+        // the same rounded-rect path to a band makes the seam follow the corner arcs.
         if (left) {
-            band.set(0f, 0f, strokePx.toFloat(), h)
-            drawSeam(canvas, band, w, h)
+            bandRect.set(0f, 0f, strokePx.toFloat(), h)
+            drawSeam(canvas)
         }
         if (top) {
-            band.set(0f, 0f, w, strokePx.toFloat())
-            drawSeam(canvas, band, w, h)
+            bandRect.set(0f, 0f, w, strokePx.toFloat())
+            drawSeam(canvas)
         }
         if (right) {
-            band.set(w - strokePx, 0f, w, h)
-            drawSeam(canvas, band, w, h)
+            bandRect.set(w - strokePx, 0f, w, h)
+            drawSeam(canvas)
         }
         if (bottom) {
-            band.set(0f, h - strokePx, w, h)
-            drawSeam(canvas, band, w, h)
+            bandRect.set(0f, h - strokePx, w, h)
+            drawSeam(canvas)
         }
     }
 
-    private fun drawSeam(canvas: android.graphics.Canvas, band: RectF, w: Float, h: Float) {
+    private fun drawSeam(canvas: android.graphics.Canvas) {
         val saved = canvas.save()
-        canvas.clipRect(band)
-        canvas.drawRoundRect(0f, 0f, w, h, radii[0], radii[1], paint)
+        canvas.clipRect(bandRect)
+        canvas.drawPath(bgPath, paint)
         canvas.restoreToCount(saved)
     }
 
