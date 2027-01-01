@@ -602,7 +602,7 @@ object ModalDialogRegistry {
 
 /** Creates the themed modal Dialog and tracks it in [ModalDialogRegistry]. */
 fun entropicModalDialog(context: Context): Dialog {
-    val dialog = entropicModalDialog(context) // L-2: tracked for teardown
+    val dialog = Dialog(context, R.style.Theme_Entropic_Modal) // L-2: tracked for teardown
     ModalDialogRegistry.register(dialog)
     return dialog
 }
