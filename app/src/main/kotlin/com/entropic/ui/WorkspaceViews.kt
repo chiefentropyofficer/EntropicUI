@@ -667,8 +667,10 @@ class FloatingDockView(
 
             val plusIcon = object : View(context) {
                 private val glyph = GlyphDrawable(TrayGlyph.PLUS, safeColor(theme.textMuted), accentCol)
+                private val b = Rect() // reused per-draw (L-1)
                 override fun onDraw(canvas: Canvas) {
-                    glyph.bounds = Rect(0, 0, width, height)
+                    b.set(0, 0, width, height)
+                    glyph.bounds = b
                     glyph.draw(canvas)
                 }
             }
@@ -727,6 +729,9 @@ class TargetHighlightOverlay(context: Context) : View(context) {
         textSize = context.spF(11.5f)
         typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
     }
+    // Reused per-draw scratch (round-7 L-1): slider drags invalidate every frame.
+    private val expandedRect = RectF()
+    private val pillRect = RectF()
 
     init {
         isClickable = false
@@ -753,9 +758,9 @@ class TargetHighlightOverlay(context: Context) : View(context) {
         fillPaint.color = withAlpha(accentColor, 26)
 
         for (r in targetRects) {
-            val expanded = RectF(r.left - inset, r.top - inset, r.right + inset, r.bottom + inset)
-            canvas.drawRoundRect(expanded, corner, corner, fillPaint)
-            canvas.drawRoundRect(expanded, corner, corner, strokePaint)
+            expandedRect.set(r.left - inset, r.top - inset, r.right + inset, r.bottom + inset)
+            canvas.drawRoundRect(expandedRect, corner, corner, fillPaint)
+            canvas.drawRoundRect(expandedRect, corner, corner, strokePaint)
         }
 
         if (badgeText.isNotBlank()) {
@@ -781,7 +786,7 @@ class TargetHighlightOverlay(context: Context) : View(context) {
             val top = if (aboveTop >= context.dpF(8f)) aboveTop
             else (anchor.bottom + context.dpF(8f)).coerceAtMost(max(context.dpF(8f), height - pillH - context.dpF(8f)))
 
-            val pillRect = RectF(left, top, left + pillW, top + pillH)
+            pillRect.set(left, top, left + pillW, top + pillH)
             fillPaint.color = badgeBgColor
             canvas.drawRoundRect(pillRect, corner, corner, fillPaint)
             strokePaint.strokeWidth = context.dpF(1f)

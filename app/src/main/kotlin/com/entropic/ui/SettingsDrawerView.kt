@@ -371,8 +371,10 @@ class SettingsDrawerOverlay(
                 DatumTokens.inkSecondaryColor(theme),
                 DatumTokens.signalColor(theme)
             )
+            private val b = Rect() // reused per-draw (L-1)
             override fun onDraw(canvas: Canvas) {
-                d.bounds = Rect(0, 0, width, height)
+                b.set(0, 0, width, height)
+                d.bounds = b
                 d.draw(canvas)
             }
         }.apply {
@@ -681,8 +683,10 @@ class SettingsDrawerOverlay(
                 if (isOpen) DatumTokens.inkColor(theme) else DatumTokens.inkSecondaryColor(theme),
                 DatumTokens.signalColor(theme)
             )
+            private val b = Rect() // reused per-draw (L-1)
             override fun onDraw(canvas: Canvas) {
-                d.bounds = Rect(0, 0, width, height)
+                b.set(0, 0, width, height)
+                d.bounds = b
                 d.draw(canvas)
             }
         }.apply {

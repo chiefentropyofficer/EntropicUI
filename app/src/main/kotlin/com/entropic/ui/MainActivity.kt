@@ -903,7 +903,8 @@ class MainActivity : Activity() {
                 })
                 addView(object : View(this@MainActivity) {
                     private val d = GlyphDrawable(TrayGlyph.CLOSE, mutedColor, accentColor)
-                    override fun onDraw(canvas: Canvas) { d.bounds = Rect(0, 0, width, height); d.draw(canvas) }
+                    private val b = Rect() // reused per-draw (L-1)
+                    override fun onDraw(canvas: Canvas) { b.set(0, 0, width, height); d.bounds = b; d.draw(canvas) }
                 }.apply { setOnClickListener { hardware.dismissCurrentDrop() } }, LinearLayout.LayoutParams(dp(14), dp(14)))
             }
             rightRail.addView(dropSeg, LinearLayout.LayoutParams(
@@ -937,8 +938,10 @@ class MainActivity : Activity() {
                 }
                 addView(object : View(this@MainActivity) {
                     private val d = GlyphDrawable(TrayGlyph.SEARCH, fgColor, accentColor)
+                    private val b = Rect() // reused per-draw (L-1)
                     override fun onDraw(canvas: Canvas) {
-                        d.bounds = Rect(0, 0, width, height)
+                        b.set(0, 0, width, height)
+                        d.bounds = b
                         d.draw(canvas)
                     }
                 }, LinearLayout.LayoutParams(dp(14), dp(14)).apply { marginEnd = dp(6) })
@@ -1094,7 +1097,8 @@ class MainActivity : Activity() {
                 )
                 batteryGlyphRef = g
                 val batIcon = object : View(this@MainActivity) {
-                    override fun onDraw(canvas: Canvas) { g.bounds = Rect(0, 0, width, height); g.draw(canvas) }
+                    private val b = Rect() // reused per-draw (L-1)
+                    override fun onDraw(canvas: Canvas) { b.set(0, 0, width, height); g.bounds = b; g.draw(canvas) }
                 }
                 batteryIconRef = batIcon
                 addView(batIcon, LinearLayout.LayoutParams(batIconPx, batIconPx))
@@ -1432,9 +1436,11 @@ class MainActivity : Activity() {
 
             val pinAddBtn = object : View(this) {
                 private val d = GlyphDrawable(TrayGlyph.PLUS, mutedCol, fgCol)
+                private val b = Rect() // reused per-draw (L-1)
                 override fun onDraw(canvas: Canvas) {
                     val pad = dp(if (isTv) 12 else 9)
-                    d.bounds = Rect(pad, pad, width - pad, height - pad)
+                    b.set(pad, pad, width - pad, height - pad)
+                    d.bounds = b
                     d.draw(canvas)
                 }
             }.apply {

@@ -1451,6 +1451,9 @@ class GlyphButtonView(
     private var iconPx = context.dp(iconSizeDp)
     private var padPx = context.dp(padDp)
     private var hovered = false
+    // Reused per-draw bounds (round-7 L-1): onDraw runs on every hover, focus, and
+    // telemetry invalidation — a fresh Rect each frame is pure GC churn.
+    private val glyphBounds = Rect()
 
     init {
         isClickable = true
@@ -1492,7 +1495,8 @@ class GlyphButtonView(
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        drawable.bounds = Rect(padPx, padPx, width - padPx, height - padPx)
+        glyphBounds.set(padPx, padPx, width - padPx, height - padPx)
+        drawable.bounds = glyphBounds
         drawable.draw(canvas)
     }
 }

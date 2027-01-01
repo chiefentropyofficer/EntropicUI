@@ -445,7 +445,8 @@ class AppDrawerOverlay(
                 accent,
                 active = rt.runningDistroCount > 0
             )
-            override fun onDraw(canvas: Canvas) { d.bounds = Rect(0, 0, width, height); d.draw(canvas) }
+            private val b = Rect() // reused per-draw (L-1)
+            override fun onDraw(canvas: Canvas) { b.set(0, 0, width, height); d.bounds = b; d.draw(canvas) }
         }, LinearLayout.LayoutParams(context.dp(16), context.dp(16)).apply { marginEnd = context.dp(7) })
 
         val chipsRow = LinearLayout(context).apply {
@@ -1053,7 +1054,8 @@ class AppDrawerOverlay(
             setOnClickListener { onClick() }
             addView(object : View(context) {
                 private val d = GlyphDrawable(glyph, safeColor(theme.textMuted), accent)
-                override fun onDraw(canvas: Canvas) { d.bounds = Rect(0, 0, width, height); d.draw(canvas) }
+                private val b = Rect() // reused per-draw (L-1)
+                override fun onDraw(canvas: Canvas) { b.set(0, 0, width, height); d.bounds = b; d.draw(canvas) }
             }, LinearLayout.LayoutParams(context.dp(15), context.dp(15)).apply { marginEnd = context.dp(9) })
             addView(TextView(context).apply {
                 text = label

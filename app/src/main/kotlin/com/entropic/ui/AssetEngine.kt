@@ -103,6 +103,8 @@ class SvgCanvasView(
 ) : View(context) {
 
     private var drawable: MiniSvgDrawable? = parsedSvg?.let { MiniSvgDrawable(it, tintColor, mirrorHorizontal) }
+    // Reused per-draw bounds (round-7 L-1): every icon-grid invalidate reallocates here.
+    private val drawableBounds = Rect()
 
     fun setSvg(svg: ParsedSvg?, tint: Int?, mirror: Boolean = mirrorHorizontal) {
         parsedSvg = svg
@@ -122,7 +124,8 @@ class SvgCanvasView(
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val d = drawable ?: return
-        d.bounds = Rect(paddingLeft, paddingTop, width - paddingRight, height - paddingBottom)
+        drawableBounds.set(paddingLeft, paddingTop, width - paddingRight, height - paddingBottom)
+        d.bounds = drawableBounds
         d.draw(canvas)
     }
 }

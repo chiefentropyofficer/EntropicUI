@@ -373,8 +373,10 @@ class SearchCapsuleOverlay(
                     active = isResultsVisible,
                     mirrorHorizontal = expandLeft
                 )
+                private val b = Rect() // reused per-draw (L-1)
                 override fun onDraw(canvas: Canvas) {
-                    d.bounds = Rect(0, 0, width, height)
+                    b.set(0, 0, width, height)
+                    d.bounds = b
                     d.draw(canvas)
                 }
             }
@@ -417,9 +419,11 @@ class SearchCapsuleOverlay(
 
             val clr = object : View(context) {
                 private val d = GlyphDrawable(TrayGlyph.CLOSE, safeColor(theme.textMuted), accent)
+                private val b = Rect() // reused per-draw (L-1)
                 override fun onDraw(canvas: Canvas) {
                     val p = context.dp(3)
-                    d.bounds = Rect(p, p, width - p, height - p)
+                    b.set(p, p, width - p, height - p)
+                    d.bounds = b
                     d.draw(canvas)
                 }
             }.apply {
@@ -799,9 +803,11 @@ class SearchCapsuleOverlay(
                 val g = item.glyph ?: TrayGlyph.SEARCH
                 row.addView(object : View(context) {
                     private val drawable = GlyphDrawable(g, DatumTokens.inkSecondaryColor(theme), signalCol, active = false)
+                    private val b = Rect() // reused per-draw (L-1)
                     override fun onDraw(canvas: Canvas) {
                         val p = context.dp(3)
-                        drawable.bounds = Rect(p, p, width - p, height - p)
+                        b.set(p, p, width - p, height - p)
+                        drawable.bounds = b
                         drawable.draw(canvas)
                     }
                 }.apply {
