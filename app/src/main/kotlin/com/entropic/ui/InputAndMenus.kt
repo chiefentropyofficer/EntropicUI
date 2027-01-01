@@ -23,6 +23,7 @@ import android.text.Editable
 import android.text.TextUtils
 import android.text.TextWatcher
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -600,9 +601,28 @@ object ModalDialogRegistry {
     }
 }
 
-/** Creates the themed modal Dialog and tracks it in [ModalDialogRegistry]. */
+/**
+ * Creates the themed modal Dialog — the one factory every modal site goes through —
+ * and tracks it in [ModalDialogRegistry].
+ *
+ * Round-10 L-2: a focused Dialog intercepts key events in its own window, so
+ * MainActivity.dispatchKeyEvent (the app's universal Esc sheet-closer) never runs
+ * for it, and no dialog registered any key listener of its own — Esc was dead inside
+ * every modal while Back dismissed via the dialog's default handling. The factory is
+ * the single place to close that gap for all eleven modals at once. Esc is not a
+ * text-entry key, so the JSON editor and pickers are unaffected; confirm modals with
+ * destructive actions keep their explicit buttons.
+ */
 fun entropicModalDialog(context: Context): Dialog {
     val dialog = Dialog(context, R.style.Theme_Entropic_Modal) // L-2: tracked for teardown
+    dialog.setOnKeyListener { _, keyCode, keyEvent ->
+        if (keyCode == KeyEvent.KEYCODE_ESCAPE && keyEvent?.action == KeyEvent.ACTION_DOWN) {
+            dialog.dismiss()
+            true
+        } else {
+            false
+        }
+    }
     ModalDialogRegistry.register(dialog)
     return dialog
 }
