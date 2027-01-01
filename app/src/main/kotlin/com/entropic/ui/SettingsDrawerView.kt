@@ -159,6 +159,18 @@ class SettingsDrawerOverlay(
         pendingRebuildAfterDrag = false
         store.clearHighlight()
         visibility = GONE
+        // r12 M-3: hide the IME the drawer's search field may hold — under the
+        // round-11 stateHidden window flag a tap can summon it, and hiding the shell
+        // alone can strand the keyboard over the workspace with no visible editor.
+        // Both sibling input surfaces (app drawer, search capsule) already do this.
+        hideSoftwareKeyboard()
+    }
+
+    private fun hideSoftwareKeyboard() {
+        val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as?
+            android.view.inputmethod.InputMethodManager ?: return
+        val token = activeSearchInput?.windowToken ?: windowToken
+        runCatching { imm.hideSoftInputFromWindow(token, 0) }
     }
 
     fun toggle() {
@@ -185,6 +197,10 @@ class SettingsDrawerOverlay(
         return buildString {
             append(th.name).append('|').append(th.canvasBg).append('|').append(th.surfaceBg).append('|')
             append(th.accent).append('|').append(th.accentSecondary).append('|').append(th.canvasImageFile).append('|')
+            // r11 L-14: the drawer's rows/rules/labels draw from these inks — a Theme
+            // JSON import changing ONLY textPrimary/textMuted/border used to leave the
+            // open drawer rendering pre-import colors until another sig member changed.
+            append(th.textPrimary).append('|').append(th.textMuted).append('|').append(th.border).append('|')
             // Theme tokens this drawer's own sliders display: without them the sliders
             // go stale when the same tokens change through Theme Studio or the JSON
             // editor while the drawer is open.
@@ -432,6 +448,19 @@ class SettingsDrawerOverlay(
             override fun afterTextChanged(s: Editable?) {}
         })
 
+        // r12 L-5: while a hardware keyboard is attached, a tap on this field must not
+        // raise the software keyboard next to it (the framework shows it on some
+        // devices) — the hardware input serves the field, matching the capsule's
+        // gated summon and the attach-moment sweep.
+        input.setOnFocusChangeListener { v, hasFocus ->
+            if (hasFocus && store.runtime.hasKeyboard) {
+                v.post {
+                    val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as?
+                        android.view.inputmethod.InputMethodManager
+                    imm?.hideSoftInputFromWindow(v.windowToken, 0)
+                }
+            }
+        }
         activeSearchInput = input
         activeSearchClear = clearBtn
         well.addView(searchGlyph)

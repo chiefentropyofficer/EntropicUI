@@ -259,6 +259,17 @@ class AppDrawerOverlay(
             }
             override fun afterTextChanged(s: Editable?) {}
         })
+        // r12 L-5: while a hardware keyboard is attached, a tap on this field must not
+        // raise the software keyboard next to it — the hardware input serves the field.
+        searchInput.setOnFocusChangeListener { v, hasFocus ->
+            if (hasFocus && store.runtime.hasKeyboard) {
+                v.post {
+                    val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as?
+                        android.view.inputmethod.InputMethodManager
+                    imm?.hideSoftInputFromWindow(v.windowToken, 0)
+                }
+            }
+        }
         activeSearchInput = searchInput
         searchBox.addView(searchInput)
         searchBox.addView(clearBtn)
