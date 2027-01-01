@@ -572,6 +572,18 @@ class MiniSvgDrawable(
 
         for (shape in svg.shapes) {
             shape.path.transform(matrix, transformedPath)
+            // Round-19 M-4: drawPaint is shared across every shape AND every
+            // draw() call, and pathEffect was only ever assigned in the stroke
+            // branch below — the round-15 P10c comment says "solid strokes reset
+            // the effect each shape", but fills never touched it. Skia applies
+            // the path effect to the path BEFORE filling, so a dash left over
+            // from a previous dashed stroke shattered a later shape's solid fill
+            // into perimeter slivers (<path stroke-dasharray …/><path fill …/>),
+            // and a single fill+dashed-stroke shape was correct on frame 1 and
+            // corrupted on every later frame (its own stroke's effect persisted
+            // in the field into the next draw()'s fill). Reset per shape so
+            // every branch starts effect-free.
+            drawPaint.pathEffect = null
             val effectiveFill = when {
                 // Round-18 M-6: a gradient-reference fill renders like currentColor —
                 // the tint in mono-color contexts (restores the single-path tint the
