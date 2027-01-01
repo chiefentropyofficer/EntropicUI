@@ -29,6 +29,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.PopupWindow
@@ -616,6 +617,29 @@ object ModalDialogRegistry {
 }
 
 /**
+ * r11 L-10: focusable PopupWindows intercept key events in their own window, so
+ * MainActivity.dispatchKeyEvent (the universal Esc sheet-closer) never ran while a
+ * popover or context menu owned focus — Esc did nothing; only outside-touch or Back
+ * dismissed. Wrapping the popup's content in a dispatchKeyEvent interceptor gives
+ * both popup factories Esc-to-dismiss parity with the modal dialogs (round-10 L-2).
+ */
+private fun escDismissibleContainer(popup: PopupWindow, content: View): ViewGroup =
+    object : FrameLayout(content.context) {
+        override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+            if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_ESCAPE) {
+                popup.dismiss()
+                return true
+            }
+            return super.dispatchKeyEvent(event)
+        }
+    }.apply {
+        addView(
+            content,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        )
+    }
+
+/**
  * Creates the themed modal Dialog — the one factory every modal site goes through —
  * and tracks it in [ModalDialogRegistry].
  *
@@ -764,11 +788,15 @@ object DesktopContextMenu {
         val y = rawY.toInt().coerceIn(context.dp(8), maxY)
 
         val windowHeight = if (desiredHeight > maxAllowedHeight) popupHeight else ViewGroup.LayoutParams.WRAP_CONTENT
-        activePopup = PopupWindow(scrollWrapper, popupWidth, windowHeight, true).apply {
-            isOutsideTouchable = true
-            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-            showAtLocation(anchorRoot, Gravity.NO_GRAVITY, x, y)
-        }
+        // r11 L-10: Esc dismisses the menu — focusable popups intercept keys in their
+        // own window, so the activity's Esc stack never ran while a menu is open.
+        val popup = PopupWindow(popupWidth, windowHeight)
+        popup.isFocusable = true
+        popup.contentView = escDismissibleContainer(popup, scrollWrapper)
+        popup.isOutsideTouchable = true
+        popup.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        popup.showAtLocation(anchorRoot, Gravity.NO_GRAVITY, x, y)
+        activePopup = popup
     }
 }
 
@@ -852,12 +880,15 @@ object DesktopPopovers {
         val maxY = (anchorRoot.height - card.measuredHeight).coerceAtLeast(0)
         val clampedY = relBottom.coerceIn(0, maxY)
 
-        return PopupWindow(card, widthPx, ViewGroup.LayoutParams.WRAP_CONTENT, true).apply {
-            isOutsideTouchable = true
-            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-            showAtLocation(anchorRoot, Gravity.NO_GRAVITY, clampedX, clampedY)
-            activePopup = this
-        }
+        // r11 L-10: Esc dismisses the popover (see escDismissibleContainer).
+        val popup = PopupWindow(widthPx, ViewGroup.LayoutParams.WRAP_CONTENT)
+        popup.isFocusable = true
+        popup.contentView = escDismissibleContainer(popup, card)
+        popup.isOutsideTouchable = true
+        popup.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        popup.showAtLocation(anchorRoot, Gravity.NO_GRAVITY, clampedX, clampedY)
+        activePopup = popup
+        return popup
     }
 
     fun showVolumePopover(
