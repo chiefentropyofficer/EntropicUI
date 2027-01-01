@@ -587,7 +587,11 @@ class MainActivity : Activity() {
         append(rt.isProjecting).append('|').append(rt.externalDisplayName).append('|')
         append(rt.latestDropApkName).append('|').append(rt.touchEditMode).append('|')
         append(rt.entropicLinuxInstalled).append('|').append(rt.entropicDistros.size).append('|').append(rt.runningDistroCount).append('|')
-        append(rt.castSignature)
+        append(rt.castSignature).append('|')
+        // r11 L-1: the settings-gear glyph's active bit renders from rebuilds of this
+        // signature — without the drawer term the accent highlight froze at whatever
+        // the last rebuild saw (stale "open" after close, plain gear while open).
+        append(settingsOverlay.isDrawerOpen)
     }
 
     private fun updateTopBarTelemetryInPlace(theme: ThemeState, rt: RuntimeState) {
