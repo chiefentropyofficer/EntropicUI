@@ -1229,6 +1229,10 @@ class MainActivity : Activity() {
         heroTileViews.clear()
         subTileViews.clear()
         activeDockView = null
+        // r12 M-2: a pin removed by this rebuild never fires HOVER_EXIT — reset the
+        // label or it freezes on screen with stale text/margins (the catalog prewarm
+        // and distro state changes rebuild the dock under a stationary pointer).
+        updateDockHoverLabel(null)
 
         val grid = layoutState.grid
         val rows = grid.rows.coerceIn(1, 4)
@@ -1430,7 +1434,18 @@ class MainActivity : Activity() {
                         }
                         false
                     }
-                    setOnClickListener { AppCatalog.launch(this@MainActivity, pkg) }
+                    setOnClickListener {
+                        // r12 M-1: Touch Edit Mode opens the pin's menu instead of
+                        // launching — the contract every other tappable surface already
+                        // honors (tiles, floating-dock pins).
+                        if (store.runtime.touchEditMode) {
+                            val loc = IntArray(2)
+                            getLocationOnScreen(loc)
+                            showDockIconMenu(idx, pkg, loc[0] + width / 2f, loc[1] + height / 2f)
+                        } else {
+                            AppCatalog.launch(this@MainActivity, pkg)
+                        }
+                    }
                     attachDesktopContextMenu { x, y -> showDockIconMenu(idx, pkg, x, y) }
                 }
                 val iconView = ImageView(this).apply {
