@@ -2061,11 +2061,11 @@ object DesktopDialogs {
         // kicked the background reload, so a snapshot landing in that window made the
         // gate read warm, registered nothing, and left the dialog stranded on
         // "Loading apps…" until the user typed. A warm-open listener is harmless — it
-        // self-removes after its first fire and is detached on dismiss — and it now
         // also live-refreshes the list when a package install/remove lands while the
         // picker is open. The background reload's completion (appCatalogVersion bump)
         // only reaches the activity's view tree — this Dialog has its own window.
-        val holder = arrayOfNulls<() -> Unit>(1)
+        // (r11 L-11: the listener no longer self-detaches after its first fire — it
+        // stays attached for the dialog's lifetime; the dismiss listener owns detach.)
         val catalogListener: () -> Unit = {
             // notifyCatalogLoaded() fires on background I/O threads (prewarm pool /
             // background reload) — exactly why HardwareBridge wraps its own listener
@@ -2074,10 +2074,8 @@ object DesktopDialogs {
             // BEFORE touching isShowing/render/the listener list.
             searchBox.post {
                 if (dialog.isShowing) render(searchBox.text?.toString().orEmpty())
-                holder[0]?.let { AppCatalog.removeOnCatalogLoadedListener(it) }
             }
         }
-        holder[0] = catalogListener
         AppCatalog.addOnCatalogLoadedListener(catalogListener)
         dialog.setOnDismissListener { AppCatalog.removeOnCatalogLoadedListener(catalogListener) }
         searchBox.addTextChangedListener(object : TextWatcher {
@@ -2218,11 +2216,11 @@ object DesktopDialogs {
         // kicked the background reload, so a snapshot landing in that window made the
         // gate read warm, registered nothing, and left the dialog stranded on
         // "Loading apps…" until the user typed. A warm-open listener is harmless — it
-        // self-removes after its first fire and is detached on dismiss — and it now
         // also live-refreshes the list when a package install/remove lands while the
         // picker is open. The background reload's completion (appCatalogVersion bump)
         // only reaches the activity's view tree — this Dialog has its own window.
-        val holder = arrayOfNulls<() -> Unit>(1)
+        // (r11 L-11: the listener no longer self-detaches after its first fire — it
+        // stays attached for the dialog's lifetime; the dismiss listener owns detach.)
         val catalogListener: () -> Unit = {
             // notifyCatalogLoaded() fires on background I/O threads (prewarm pool /
             // background reload) — exactly why HardwareBridge wraps its own listener
@@ -2231,10 +2229,8 @@ object DesktopDialogs {
             // BEFORE touching isShowing/render/the listener list.
             searchBox.post {
                 if (dialog.isShowing) render(searchBox.text?.toString().orEmpty())
-                holder[0]?.let { AppCatalog.removeOnCatalogLoadedListener(it) }
             }
         }
-        holder[0] = catalogListener
         AppCatalog.addOnCatalogLoadedListener(catalogListener)
         dialog.setOnDismissListener { AppCatalog.removeOnCatalogLoadedListener(catalogListener) }
         searchBox.addTextChangedListener(object : TextWatcher {
