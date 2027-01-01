@@ -763,7 +763,9 @@ class EntropicStore(private val context: Context) {
 
     @Synchronized
     private fun writeIfCurrent(seq: Long, themeJson: String, layoutJson: String) {
-        if (seq != saveSeq.get()) return // superseded by a newer save or flush
+        // Superseded by a newer save or ANY synchronous write (flush/import — see
+        // writeAtomicNow): abort instead of regressing the newer state on disk.
+        if (seq != saveSeq.get()) return
         atomicWrite(themeFile, themeJson)
         atomicWrite(layoutFile, layoutJson)
     }
@@ -1177,14 +1179,21 @@ class EntropicStore(private val context: Context) {
 
     fun flushNow() {
         handler.removeCallbacks(saveRunnable)
-        // Invalidate any queued async save BEFORE writing synchronously: the queued
-        // task's seq re-check (under the same lock) then sees the mismatch and aborts,
-        // so it can never regress the file to older state after this flush.
-        saveSeq.incrementAndGet()
+        // writeAtomicNow bumps the save sequence (round-9 M-1), so any queued async
+        // save aborts at its staleness re-check and can never regress state after
+        // this flush.
         writeAtomicNow()
     }
 
     private fun writeAtomicNow() {
+        // Round-9 M-1: bump FIRST so EVERY synchronous write — JSON imports, teardown
+        // flushes, the studio-revert restore — invalidates queued async saves: a task
+        // enqueued before this write fails its seq re-check in writeIfCurrent and
+        // aborts instead of regressing the just-persisted state. A task already past
+        // its check holds the store monitor across its whole document pair (and each
+        // atomicWrite below serializes on the same monitor), so this write lands
+        // after it and the newest state wins on disk.
+        saveSeq.incrementAndGet()
         atomicWrite(themeFile, theme.toJson().toString(2))
         atomicWrite(layoutFile, layout.toJson().toString(2))
     }
