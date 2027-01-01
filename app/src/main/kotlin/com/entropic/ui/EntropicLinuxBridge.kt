@@ -137,6 +137,13 @@ object EntropicLinuxBridge {
         override fun sizeOf(key: String, value: Bitmap): Int = max(1, value.byteCount / 1024)
     }
 
+    // Round-7 M-2: cache misses observed on the main thread are warmed from here —
+    // openInputStream into another package's provider + BitmapFactory.decodeStream can
+    // neither run on (nor ANR) the UI thread.
+    private val iconWarmPool = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "entropic-linux-icons").apply { isDaemon = true }
+    }
+
     fun isDistroLaunchKey(key: String): Boolean = key.startsWith(DISTRO_KEY_PREFIX)
 
     fun extractDistroId(key: String): String =
@@ -318,20 +325,68 @@ object EntropicLinuxBridge {
         return DISTRO_KEY_PREFIX + distroId
     }
 
-    fun loadDistroIcon(context: Context, distro: EntropicDistroEntry): Drawable {
+    /**
+     * Decodes [uriStr] into [customIconCache] unless already cached. Returns the
+     * (cached or freshly decoded) bitmap, or null when the provider read/decode fails.
+     * Round-7 M-2: extracted so EVERY decode site is explicitly background — main-thread
+     * callers of [loadDistroIcon] get a cache-only path plus a scheduled warm instead.
+     */
+    private fun decodeCustomIconIntoCache(appCtx: Context, uriStr: String): Bitmap? {
+        customIconCache.get(uriStr)?.let { if (!it.isRecycled) return it }
+        val decoded = runCatching {
+            appCtx.contentResolver.openInputStream(Uri.parse(uriStr))?.use { stream ->
+                BitmapFactory.decodeStream(stream)
+            }
+        }.getOrNull() ?: return null
+        if (decoded.isRecycled) return null
+        customIconCache.put(uriStr, decoded)
+        return decoded
+    }
+
+    private fun scheduleCustomIconWarm(appCtx: Context, uriStr: String) {
+        iconWarmPool.execute { decodeCustomIconIntoCache(appCtx, uriStr) }
+    }
+
+    /**
+     * Decodes every deployed distro's custom icon into the cache. Called from the
+     * background refresh paths (HardwareBridge's ioPool) BEFORE the store bump that
+     * triggers the main-thread re-render, so drawer/rail/dock binds hit a hot cache.
+     */
+    fun prewarmCustomIcons(context: Context, distros: List<EntropicDistroEntry>) {
+        val appCtx = context.applicationContext
+        distros.forEach { d ->
+            if (d.customIconUri.isNotBlank()) decodeCustomIconIntoCache(appCtx, d.customIconUri)
+        }
+    }
+
+    /**
+     * Resolves the distro's display icon: custom provider icon (cache-only on the main
+     * thread) → exact <activity-alias> launcher icon → themed monogram.
+     *
+     * [allowBlockingDecode] is for BACKGROUND callers only (the catalog build runs on
+     * the prewarm/refresh pools): they may decode a cold custom icon inline so the
+     * snapshot's InstalledApp.icon is accurate. Main-thread callers (drawer keystroke
+     * re-renders, Systems popover, dock/tile binds) pass the default false — a miss
+     * schedules the warm and falls through to the alias/monogram chain for this
+     * render; the next re-render (catalog bump / signature change) picks the warmed
+     * bitmap up.
+     */
+    fun loadDistroIcon(
+        context: Context,
+        distro: EntropicDistroEntry,
+        allowBlockingDecode: Boolean = false
+    ): Drawable {
         // 1. Custom icon URI served by EntropicLinux v1.0.0 provider (if configured)
         if (distro.customIconUri.isNotBlank()) {
             customIconCache[distro.customIconUri]?.let { bmp ->
                 if (!bmp.isRecycled) return BitmapDrawable(context.resources, bmp)
             }
-            val decoded = runCatching {
-                context.contentResolver.openInputStream(Uri.parse(distro.customIconUri))?.use { stream ->
-                    BitmapFactory.decodeStream(stream)
+            if (allowBlockingDecode) {
+                decodeCustomIconIntoCache(context.applicationContext, distro.customIconUri)?.let {
+                    return BitmapDrawable(context.resources, it)
                 }
-            }.getOrNull()
-            if (decoded != null) {
-                customIconCache.put(distro.customIconUri, decoded)
-                return BitmapDrawable(context.resources, decoded)
+            } else {
+                scheduleCustomIconWarm(context.applicationContext, distro.customIconUri)
             }
         }
 

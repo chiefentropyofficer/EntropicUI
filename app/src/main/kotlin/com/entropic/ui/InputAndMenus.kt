@@ -284,7 +284,9 @@ object AppCatalog {
         if (linuxSnap.installed) {
             for (distro in linuxSnap.deployedDistros) {
                 if (coveredDistroIds.contains(distro.id)) continue
-                val icon = EntropicLinuxBridge.loadDistroIcon(appCtx, distro)
+                // Background caller (prewarm/refresh pools): may decode a cold custom
+                // icon inline so the snapshot's InstalledApp.icon is accurate (M-2).
+                val icon = EntropicLinuxBridge.loadDistroIcon(appCtx, distro, allowBlockingDecode = true)
                 val item = InstalledApp(
                     label = distro.effectiveLabel,
                     packageName = EntropicLinuxBridge.PACKAGE_NAME,
