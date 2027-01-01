@@ -509,6 +509,14 @@ object ThemeStudioModal {
             canvasImageSink = null
             if (!appliedAndKept && store.theme != originalTheme) {
                 store.updateTheme(recordUndo = false) { originalTheme }
+                // Round-10 M-1: updateTheme only SCHEDULED the 240 ms-debounced save —
+                // until it lands, the disk still holds the live-preview DRAFT. Write the
+                // revert through BEFORE clearing the marker below: a callback-less kill
+                // (LMK, force-stop, crash) in that window would otherwise find the
+                // draft persisted and the marker gone — the round-7 H-1 data loss
+                // reopened through the dismiss door. flushNow() also invalidates the
+                // queued debounced save (round-9 M-1), so nothing regresses after it.
+                store.flushNow()
             }
             // The session resolved in-memory (applied or reverted): drop the durable
             // revert point so the next launch does NOT undo this outcome (H-1).
