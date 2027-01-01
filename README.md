@@ -1,6 +1,6 @@
 <div align="center">
 
-# ENTROPIC UI
+<h1><img src="assets/banner.svg" alt="ENTROPIC — .: disordering the order back into disordered order :. — ENTROPIC UI" width="880"></h1>
 
 **A zero-dependency, desktop-first Android workspace shell — each installed Linux distro becomes its own first-class workspace beside native Android apps, built for pointer + keyboard with full touch parity.**
 
