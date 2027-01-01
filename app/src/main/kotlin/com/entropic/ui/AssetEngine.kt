@@ -686,7 +686,9 @@ object IconifyBrowserModal {
         val closeBtn = GlyphButtonView(
             context, theme,
             GlyphDrawable(TrayGlyph.CLOSE, safeColor(theme.textPrimary), safeColor(theme.accent)),
-            iconSizeDp = 16, padDp = 6
+            iconSizeDp = 16, padDp = 6,
+            // Round-15 P2: label the icon-only close button for TalkBack.
+            label = "Close"
         ).apply { setOnClickListener { dialog.dismiss() } }
         header.addView(closeBtn)
         root.addView(header)
@@ -967,7 +969,9 @@ object BackdropBrowserModal {
         header.addView(GlyphButtonView(
             context, theme,
             GlyphDrawable(TrayGlyph.CLOSE, safeColor(theme.textPrimary), safeColor(theme.accent)),
-            iconSizeDp = 16, padDp = 6
+            iconSizeDp = 16, padDp = 6,
+            // Round-15 P2: label the icon-only close button for TalkBack.
+            label = "Close"
         ).apply { setOnClickListener { dialog.dismiss() } })
         root.addView(header)
 
@@ -1481,14 +1485,30 @@ object VectorMaskHelper {
             }
         }
 
-        // Draw foreground layer alone when available to avoid solid rounded-square backgrounds
-        val target = if (adaptive?.foreground != null) {
-            adaptive.foreground.constantState?.newDrawable()?.mutate() ?: adaptive.foreground
+        // Draw foreground layer alone when available to avoid solid rounded-square
+        // backgrounds.
+        // Round-15 R9: the `?: adaptive.foreground` / `?: drawable` fallback arms
+        // (constantState null → NO private copy exists) still called setBounds on the
+        // SHARED catalog instance — the same shared-instance mutation class rounds
+        // 13/14 removed from the tint arms above. The shared arm now saves and
+        // immediately restores the bounds around the draw, so no later render of
+        // that icon observes the transient state; the private-copy arms are
+        // unchanged (they own their instance outright).
+        val privateTarget = if (adaptive?.foreground != null) {
+            adaptive.foreground.constantState?.newDrawable()?.mutate()
         } else {
-            drawable.constantState?.newDrawable()?.mutate() ?: drawable
+            drawable.constantState?.newDrawable()?.mutate()
         }
-        target.setBounds(0, 0, sizePx, sizePx)
-        target.draw(canvas)
+        if (privateTarget != null) {
+            privateTarget.setBounds(0, 0, sizePx, sizePx)
+            privateTarget.draw(canvas)
+        } else {
+            val shared = adaptive?.foreground ?: drawable
+            val savedBounds = Rect(shared.bounds)
+            shared.setBounds(0, 0, sizePx, sizePx)
+            shared.draw(canvas)
+            shared.bounds = savedBounds
+        }
 
         val pixels = IntArray(sizePx * sizePx)
         srcBitmap.getPixels(pixels, 0, sizePx, 0, 0, sizePx, sizePx)

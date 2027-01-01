@@ -1103,9 +1103,15 @@ class EntropicStore(private val context: Context) {
         fun newLayout(st: LayoutState): LayoutState = when (section) {
             // "tray" also restores item order/enabled set (what resetTrayItems did), so
             // the section Reset is one atomic change behind the single snapshot below.
+            // Round-15 P5: r11 L-13's doctrine applied to this branch — reset ONLY the
+            // controls the tray section itself renders. trayEnabled's toggle lives in
+            // the "Workspace chrome" section and is NOT force-restored here anymore;
+            // the 24-hour clock / show-date switches the tray section DOES render are
+            // now included (to their LayoutState defaults: true / false).
             "tray" -> st.copy(
-                trayEnabled = true,
-                trayItems = TrayItemConfig.defaults()
+                trayItems = TrayItemConfig.defaults(),
+                use24HourClock = true,
+                showDateInClock = false
             ).withScales {
                 it.copy(
                     clockScaleSp = defaults.clockScaleSp,

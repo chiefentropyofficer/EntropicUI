@@ -504,7 +504,9 @@ object ThemeStudioModal {
         header.addView(GlyphButtonView(
             context, chromeTheme,
             GlyphDrawable(TrayGlyph.CLOSE, safeColor(chromeTheme.textPrimary), safeColor(chromeTheme.accent)),
-            iconSizeDp = 16, padDp = 6
+            iconSizeDp = 16, padDp = 6,
+            // Round-15 P2: label the icon-only close button for TalkBack.
+            label = "Close"
         ).apply { setOnClickListener { dialog.dismiss() } })
         root.addView(header)
 
@@ -745,6 +747,11 @@ object ThemeStudioModal {
                             // (dark ink flipped onto a still-dark canvas).
                             "canvasBg" -> {
                                 val canvasLight = isLightColor(safeColor(clean))
+                                // Round-15 P9: keep the darkMode draft variable in sync
+                                // with a polarity-flipping canvas pick — the generator
+                                // chips/label and the next Randomize generated for the
+                                // stale polarity otherwise.
+                                darkMode = !canvasLight
                                 draft.copy(
                                     canvasBg = clean,
                                     textPrimary = if (canvasLight) DatumTokens.HEX_GROUND else DatumTokens.HEX_INK,
@@ -827,7 +834,9 @@ object ThemeStudioModal {
                     ),
                     iconSizeDp = 14,
                     padDp = 5,
-                    highlighted = isLocked
+                    highlighted = isLocked,
+                    // Round-15 P2: label the icon-only token lock for TalkBack.
+                    label = if (isLocked) "Unlock $label" else "Lock $label"
                 ).apply {
                     layoutParams = LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
@@ -908,7 +917,12 @@ object ThemeStudioModal {
 
             allThemes.forEach { item ->
                 val isCustom = item.name !in builtInNames
-                val isDraft = item.name == draft.name
+                // Round-15 P9 companion: the draft highlight matched the NAME alone —
+                // a different saved theme sharing a generated name ("<Harmony> <10-99>",
+                // ~1/540 per click) got the draft's highlight row. Match structurally
+                // (the click adopts the item modulo the retained canvas image file).
+                val isDraft = item.name == draft.name &&
+                    item.copy(canvasImageFile = draft.canvasImageFile) == draft
                 val row = LinearLayout(context).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
@@ -1040,10 +1054,17 @@ object ThemeStudioModal {
                 draft = when (selection) {
                     BackdropSelection.ThemeSurface, BackdropSelection.Transparent ->
                         draft.copy(canvasImageFile = "")
-                    is BackdropSelection.SolidColor ->
+                    is BackdropSelection.SolidColor -> {
+                        // Round-15 P9: the wallpaper paths change the canvas polarity
+                        // too — sync the generator's darkMode draft variable or the
+                        // chips/label and the next Randomize use the stale mode.
+                        darkMode = !isLightColor(safeColor(selection.hex))
                         draft.copy(canvasImageFile = "", canvasBg = selection.hex, canvasBgEnd = selection.hex)
-                    is BackdropSelection.Gradient ->
+                    }
+                    is BackdropSelection.Gradient -> {
+                        darkMode = !isLightColor(safeColor(selection.startHex))
                         draft.copy(canvasImageFile = "", canvasBg = selection.startHex, canvasBgEnd = selection.endHex)
+                    }
                     is BackdropSelection.ImageFile ->
                         draft.copy(canvasImageFile = selection.fileName)
                 }
@@ -1162,7 +1183,9 @@ object ThemeStudioModal {
         header.addView(GlyphButtonView(
             context, theme,
             GlyphDrawable(TrayGlyph.CLOSE, safeColor(theme.textPrimary), safeColor(theme.accent)),
-            iconSizeDp = 15, padDp = 6
+            iconSizeDp = 15, padDp = 6,
+            // Round-15 P2: label the icon-only close button for TalkBack.
+            label = "Close"
         ).apply { setOnClickListener { dialog.dismiss() } })
         root.addView(header)
 

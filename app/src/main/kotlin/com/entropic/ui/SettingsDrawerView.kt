@@ -135,6 +135,15 @@ class SettingsDrawerOverlay(
         if (focusSection != null) {
             expandedSections.clear()
             expandedSections.add(focusSection)
+            // Round-15 P4: a deep link must land on its target section — a stale
+            // searchQuery ("wifi" typed before the drawer was last closed) made the
+            // target section fail the section filter and the anchor scroll no-op,
+            // silently swallowing the link. Only the DEEP-LINK open clears the
+            // filter; a plain reopen keeps it by design.
+            if (searchQuery.isNotBlank()) {
+                searchQuery = ""
+                activeSearchInput?.setText("")
+            }
         }
         isDrawerOpen = true
         visibility = VISIBLE
@@ -155,6 +164,13 @@ class SettingsDrawerOverlay(
     fun close() {
         if (!isDrawerOpen) return
         isDrawerOpen = false
+        // Round-15 P6: a scrim/Escape close mid-drag used to reset the drag-guard
+        // flags but leave the alpha-20 drag scrim live on the next open (never
+        // restored) — and the in-flight touch stream kept delivering blind slider
+        // store writes until finger-up. Restore the scrim here; the slider itself
+        // self-cancels its gesture once hidden (see EntropicSlider.trackBar) and the
+        // drawer's onValueChanged is gated on an open drawer (see makeScaleSlider).
+        if (isSliderDragging) updateScrimForDrag(false)
         isSliderDragging = false
         pendingRebuildAfterDrag = false
         store.clearHighlight()
@@ -226,8 +242,30 @@ class SettingsDrawerOverlay(
             append(rt.entropicLinuxInstalled).append('|').append(rt.entropicDistroSignature).append('|')
             append(store.canUndo()).append('|')
             append(notificationBridgeEnabled()).append('|')
+            // Round-15 P1: customThemes was NOT a member — Theme Studio Library
+            // deletions landed while the drawer was open left the preset list stale,
+            // and tapping the deleted row silently re-activated the deleted theme.
+            append(store.customThemes.joinToString("|") { it.name }).append('|')
+            // Round-15 P7: viewport dims + density — an open drawer re-anchors across
+            // a display/density change (HDMI/cast swap, fold; configChanges handled
+            // in place) instead of keeping stale chrome until a close/reopen.
+            append(resources.displayMetrics.widthPixels).append('x')
+                .append(resources.displayMetrics.heightPixels).append('|')
+                .append(resources.displayMetrics.densityDpi).append('|')
             append(expandedSections.joinToString(",")).append('|')
             append(fineTuneSections.joinToString(","))
+        }
+    }
+
+    // Round-15 P7: re-anchor the open drawer in the frame its own size changes —
+    // the app drawer overlay's onSizeChanged pattern (P7's twin there).
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (!isDrawerOpen || (w == oldw && h == oldh)) return
+        val sig = computeStructuralSignature()
+        if (sig != lastStructuralSignature) {
+            lastStructuralSignature = sig
+            rebuildDrawer(preserveScroll = true)
         }
     }
 
@@ -336,7 +374,9 @@ class SettingsDrawerOverlay(
                 if (store.canUndo()) DatumTokens.inkColor(theme) else DatumTokens.inkMutedColor(theme),
                 DatumTokens.signalColor(theme)
             ),
-            iconSizeDp = 15, padDp = 6
+            iconSizeDp = 15, padDp = 6,
+            // Round-15 P2: label the icon-only undo button for TalkBack.
+            label = "Undo last change"
         ).apply {
             isEnabled = store.canUndo()
             setOnClickListener {
@@ -1042,7 +1082,9 @@ class SettingsDrawerOverlay(
                     safeColor(theme.accent),
                     mirrorHorizontal = isRtl
                 ),
-                iconSizeDp = 12, padDp = 4
+                iconSizeDp = 12, padDp = 4,
+                // Round-15 P2: label the icon-only reorder button for TalkBack.
+                label = "Move tray item up"
             ).apply {
                 isEnabled = idx > 0
                 setOnClickListener { store.moveTrayItem(item.id, -1) }
@@ -1055,7 +1097,9 @@ class SettingsDrawerOverlay(
                     safeColor(theme.accent),
                     mirrorHorizontal = isRtl
                 ),
-                iconSizeDp = 12, padDp = 4
+                iconSizeDp = 12, padDp = 4,
+                // Round-15 P2: label the icon-only reorder button for TalkBack.
+                label = "Move tray item down"
             ).apply {
                 isEnabled = idx < layoutState.trayItems.lastIndex
                 setOnClickListener { store.moveTrayItem(item.id, +1) }
@@ -1527,6 +1571,10 @@ class SettingsDrawerOverlay(
                 updateScrimForDrag(true)
             },
             onValueChanged = { v ->
+                // Round-15 P6: never write (or snapshot) from a closed drawer — a
+                // mid-drag close left the in-flight gesture writing blind store
+                // changes until finger-up (the slider self-cancel handles the tail).
+                if (!isDrawerOpen) return@EntropicSlider
                 if (!snapshotPushedForGesture) {
                     snapshotPushedForGesture = true
                     store.pushUndoSnapshot()

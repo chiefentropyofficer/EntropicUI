@@ -74,6 +74,13 @@ class GlyphDrawable(
     var charging: Boolean = false,
     var audioBadge: AudioBadgeState = AudioBadgeState.NONE,
     var badgeCutoutColor: Int = DatumTokens.GROUND,
+    // Round-15 P3: status colors for the battery fill / charging / low-charge and the
+    // audio denial/active badges. DatumTokens.PROVEN/STOP are DARK-palette constants —
+    // light "Drafting Paper" themes rendered dark badges (#C94A4A) instead of the
+    // theme-aware tokens used everywhere else. Caller-themed exactly like
+    // badgeCutoutColor above; the defaults keep non-tray callers unchanged.
+    var statusOkColor: Int = DatumTokens.PROVEN,
+    var statusStopColor: Int = DatumTokens.STOP,
     var mirrorHorizontal: Boolean = false
 ) : Drawable() {
 
@@ -257,7 +264,7 @@ class GlyphDrawable(
                 val ringR = 3.2f * u
                 applyColor(fillPaint, badgeCutoutColor)
                 c.drawCircle(bx, by, outerR, fillPaint)
-                applyColor(strokePaint, DatumTokens.STOP)
+                applyColor(strokePaint, statusStopColor)
                 strokePaint.strokeWidth = max(1.4f, 1.45f * u)
                 c.drawCircle(bx, by, ringR, strokePaint)
                 val d = ringR * 0.68f
@@ -271,7 +278,7 @@ class GlyphDrawable(
                 val by = 18.6f * u
                 applyColor(fillPaint, badgeCutoutColor)
                 c.drawCircle(bx, by, 4.4f * u, fillPaint)
-                applyColor(fillPaint, DatumTokens.PROVEN)
+                applyColor(fillPaint, statusOkColor)
                 c.drawCircle(bx, by, 3.1f * u, fillPaint)
                 applyColor(fillPaint, Color.argb(120, 255, 255, 255))
                 c.drawCircle(bx - 0.8f * u, by - 0.9f * u, 0.85f * u, fillPaint)
@@ -289,8 +296,8 @@ class GlyphDrawable(
 
         val pct = glyphLevel.coerceIn(0, 100) / 100f
         val fillColor = when {
-            charging -> DatumTokens.PROVEN
-            glyphLevel <= 20 -> DatumTokens.STOP
+            charging -> statusOkColor
+            glyphLevel <= 20 -> statusStopColor
             else -> baseColor
         }
         applyColor(fillPaint, fillColor)
@@ -499,6 +506,14 @@ class MiniSvgDrawable(
     private val matrix = Matrix()
     private val transformedPath = Path()
 
+    // Round-15 P10c: a dashed icon used to allocate a fresh scaled list, a filter
+    // list, and a DashPathEffect for EVERY dashed shape on EVERY draw call.
+    // Cache the scaled effect per shape; rebuild only when the fit scale changes
+    // (bounds change). Keyed by shape identity — SvgShape equality degenerates to
+    // path identity, which is exactly the needed semantics, and the cache is
+    // bounded by this drawable's own dashed-shape count.
+    private val dashEffectCache = HashMap<SvgShape, Pair<Float, DashPathEffect?>>()
+
     // Round-7 L-2: same fix as GlyphDrawable — draw() re-assigns drawPaint.color every
     // shape, which replaces the alpha byte a direct setAlpha wrote.
     private var alphaMod = 255
@@ -554,11 +569,21 @@ class MiniSvgDrawable(
                 // r12 L-7: the dash pattern (transform-scaled at parse, fit-scaled here)
                 // — dasharray icons used to stroke as solid lines. drawPaint is shared
                 // across every shape, so solid strokes reset the effect each shape.
-                drawPaint.pathEffect = shape.dashArray
-                    ?.map { it * scale }
-                    ?.filter { it > 0f }
-                    ?.takeIf { it.isNotEmpty() }
-                    ?.let { floats -> DashPathEffect(floats.toFloatArray(), 0f) }
+                // Round-15 P10c: served from the per-shape cache above — the scaled
+                // list + effect objects are only built when the fit scale changes.
+                drawPaint.pathEffect = shape.dashArray?.let { spec ->
+                    val cached = dashEffectCache[shape]
+                    if (cached != null && cached.first == scale) {
+                        cached.second
+                    } else {
+                        val effect = spec.map { it * scale }
+                            .filter { it > 0f }
+                            .takeIf { it.isNotEmpty() }
+                            ?.let { floats -> DashPathEffect(floats.toFloatArray(), 0f) }
+                        dashEffectCache[shape] = scale to effect
+                        effect
+                    }
+                }
                 canvas.drawPath(transformedPath, drawPaint)
             }
         }
@@ -805,7 +830,14 @@ object MiniSvgParser {
             // scaling the stroke leaves `scale(.5)` icons outlined at full thickness
             // (bloated blobs). Approximate the (possibly non-uniform) transform with
             // sqrt(|det|), the geometric-mean scale of the two axes.
-            val strokeScale = composedScale(composed)
+            // Round-15 P10a: the ROOT <svg> transform is deliberately kept out of
+            // matrixStack (MiniSvgDrawable composes it AFTER the viewBox fit), so
+            // composedScale(composed) excluded it — a root transform="scale(k)" scaled
+            // the geometry but not the stroke width or dash pattern. Fold the root
+            // transform's geometric-mean scale into the same factor (the drawable's
+            // fit-scale multiplication completes the chain).
+            val strokeScale = composedScale(composed) *
+                (rootTransform?.let { composedScale(it) } ?: 1f)
             val strokeW = rawStrokeW * strokeScale
             // r12 L-7: dash lengths follow the same transform scaling as strokeW.
             val dash = rawDash?.map { it * strokeScale }
@@ -1280,7 +1312,7 @@ object MiniSvgParser {
 class EntropicSwitch(
     context: Context,
     private val theme: ThemeState,
-    label: String,
+    private val label: String,
     initialChecked: Boolean,
     private val onToggle: (Boolean) -> Unit
 ) : LinearLayout(context) {
@@ -1370,6 +1402,14 @@ class EntropicSwitch(
         setOnClickListener {
             setChecked(!isChecked, notify = true)
         }
+        updateA11yDescription()
+    }
+
+    // Round-15 P10f: the switch never exposed its checked state — TalkBack
+    // announced only the label with no on/off. The description carries the state
+    // and refreshes (with a spoken announcement) on every toggle.
+    private fun updateA11yDescription() {
+        contentDescription = "$label, ${if (isChecked) "on" else "off"}"
     }
 
     private var thumbAnimator: ValueAnimator? = null
@@ -1377,6 +1417,8 @@ class EntropicSwitch(
     fun setChecked(checked: Boolean, notify: Boolean = false) {
         if (isChecked == checked) return
         isChecked = checked
+        updateA11yDescription()
+        announceForAccessibility("$label ${if (checked) "on" else "off"}")
         // Cancel the previous toggle's animator so rapid taps can't run two concurrent
         // 120ms animations writing thumbProgress to conflicting values each frame.
         thumbAnimator?.cancel()
@@ -1486,6 +1528,20 @@ class EntropicSlider(
                     return true
                 }
                 MotionEvent.ACTION_MOVE -> {
+                    // Round-15 P6: a scrim/Escape close mid-drag hides this row while
+                    // the in-flight touch stream keeps delivering to it (visibility
+                    // GONE does not cancel an established target). Self-cancel once
+                    // hidden and gate further moves — no blind value writes from a
+                    // drawer the user can no longer see.
+                    if (dragging && !isShown) {
+                        dragging = false
+                        parent?.requestDisallowInterceptTouchEvent(false)
+                        invalidate()
+                        onGestureEnd(currentValue)
+                        if (!hovered) onHoverState(false, "")
+                        return true
+                    }
+                    if (!dragging) return true
                     updateFromX(event.x)
                     onHoverState(true, "$label ${formatVal(currentValue)}")
                     return true
@@ -1557,6 +1613,19 @@ class EntropicSlider(
 
     private fun formatVal(v: Int): String = if (unit.isBlank()) v.toString() else "$v$unit"
 
+    // Round-15 P10d: the whole row (label + value-badge area above the bar) is the
+    // slider's touch surface — 48dp guidance — not just the 24dp bar. Events no child
+    // consumes land on this LinearLayout; forward them to the bar translated into
+    // bar-local coordinates, so a press on the label starts the same drag the bar
+    // itself would (the bar clamps the value fraction to its track range).
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        val local = MotionEvent.obtain(event)
+        local.setLocation(event.x - trackBar.left, event.y - trackBar.top)
+        val handled = trackBar.dispatchTouchEvent(local)
+        local.recycle()
+        return handled
+    }
+
     // Round-8 L-6: key-driven adjustment mirroring the touch gesture contract. First
     // key-down opens the gesture (dragging visuals + onGestureStart), repeats nudge by
     // one step, key-up closes it (onGestureEnd) — identical undo/drag-guard semantics
@@ -1623,7 +1692,13 @@ class GlyphButtonView(
     val drawable: GlyphDrawable,
     iconSizeDp: Int,
     padDp: Int = 7,
-    private val highlighted: Boolean = false
+    private val highlighted: Boolean = false,
+    // Round-15 P2: icon-only buttons were invisible to TalkBack — the class exposed
+    // no label at all, so close/undo/lock/reorder buttons across every modal
+    // announced nothing. The label becomes the contentDescription (the repo's own
+    // norm — tray buttons label their icon-only views). Blank keeps the caller free
+    // to set its own description afterwards (tray items do).
+    label: String = ""
 ) : View(context) {
 
     private var iconPx = context.dp(iconSizeDp)
@@ -1636,6 +1711,7 @@ class GlyphButtonView(
     init {
         isClickable = true
         isFocusable = true
+        if (label.isNotBlank()) contentDescription = label
         applyBg()
         setOnHoverListener { _, e ->
             when (e.actionMasked) {
@@ -1649,10 +1725,19 @@ class GlyphButtonView(
         setOnFocusChangeListener { _, hasFocus -> applyBg(); invalidate() }
     }
 
+    // Round-15 P10e: pressed-state feedback — hover and focus had visible washes
+    // but a click/press showed nothing until the action landed.
+    override fun setPressed(pressed: Boolean) {
+        super.setPressed(pressed)
+        applyBg()
+        invalidate()
+    }
+
     private fun applyBg() {
         val accent = safeColor(theme.accent)
         val fill = when {
             highlighted -> withAlpha(accent, 36)
+            isPressed -> withAlpha(accent, 44)
             hovered || isFocused -> DatumTokens.hoverPlateColor(theme)
             else -> Color.TRANSPARENT
         }

@@ -13,6 +13,7 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsets
 import android.view.animation.DecelerateInterpolator
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
@@ -150,10 +151,15 @@ class AppDrawerOverlay(
         // Round-14 M-1/L-5: the third inset (band-3 strip height) and the active profile
         // are members — a BOTTOM dock re-enabled mid-open and a Phone↔TV auto-switch
         // both re-anchor the open sheet instead of keeping stale chrome.
+        // Round-15 P7: the viewport dims + density are members too — an open sheet
+        // re-anchors across a display/density change (HDMI/cast swap, fold; the
+        // activity handles those configChanges in place) instead of keeping stale
+        // chrome until a close/reopen.
         return "${th.surfaceBg}|${th.canvasBg}|${th.accent}|${th.border}|${th.textPrimary}|" +
             "${ls.appDrawerStyle.name}|${ls.dockPackages.joinToString(",")}|" +
             "${ls.dockEnabled}|${ls.dockPosition.name}|${ls.activeProfile.name}|" +
             "${ins.first}|${ins.second}|${ins.third}|" +
+            "${width}|${height}|${dm.densityDpi}|" +
             "${rt.appCatalogVersion}|${rt.entropicDistroSignature}|${rt.touchEditMode}"
     }
 
@@ -220,14 +226,37 @@ class AppDrawerOverlay(
         val ins = computeDockInsets(if (width > 0) width else dm.widthPixels)
         // Round-14 M-1/L-5: the bottom inset + profile are tag members so a dock
         // re-enabled mid-open or a TV auto-switch rebuilds the chrome's anchor.
+        // Round-15 P7: densityDpi joins them — anchors/dp→px geometry re-derives on a
+        // pure density change (same pixel dims) instead of staying stale.
         return "${ls.appDrawerStyle.name}|${th.surfaceBg}|${th.accent}|" +
-            "${ls.activeProfile.name}|${ins.first}|${ins.second}|${ins.third}"
+            "${ls.activeProfile.name}|${ins.first}|${ins.second}|${ins.third}|${dm.densityDpi}"
+    }
+
+    // Round-15 P7: an open sheet re-anchors in the frame its own size changes —
+    // SearchCapsuleOverlay's onSizeChanged pattern. Without this, a display/density
+    // change (HDMI/cast swap, fold — all handled in place via configChanges) kept
+    // the stale sheet until the next store tick or a close/reopen.
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (!isOpen || w == oldw && h == oldh) return
+        val sig = computePopupDataSig()
+        if (sig != lastPopupDataSig) {
+            lastPopupDataSig = sig
+            if (popupCard.tag != currentChromeTag()) buildPopupChrome()
+            populateDynamicContent()
+        }
     }
 
     fun close() {
         if (!isOpen) return
         isOpen = false
         hideKeyboard()
+        // Round-15 R4: hiding the PARENT card does not clear a child's focus (only a
+        // view's own visibility change clears its own focus) — the old EditText stayed
+        // focused inside the GONE card, so round-14 L-6's capture at the next open()
+        // read the surviving hasFocus() and re-focused + IME-summoned the fresh field
+        // with no user action. Clear the focus here so the reopen capture starts clean.
+        activeSearchInput?.clearFocus()
         backdropScrim.visibility = GONE
         popupCard.visibility = GONE
     }
@@ -273,7 +302,14 @@ class AppDrawerOverlay(
         // Round-14 L-6: a chrome rebuild while open (dock-geometry change mid-search)
         // detaches the focused search EditText — capture the focus so it can be restored
         // after the rebuild instead of dropping the typing session.
+        // Round-15 R7: hasFocus() alone is the wrong proxy for "the IME is deliberately
+        // up" — a BACK dismissal hides the keyboard but RETAINS focus, so a rebuild
+        // re-summoned the IME against the user's explicit dismissal. The focus itself
+        // is always restored; the keyboard only when it was genuinely visible
+        // (minSdk 30: rootWindowInsets/type API always present).
         val restoreSearchFocus = isOpen && activeSearchInput?.hasFocus() == true
+        val imeWasUp = restoreSearchFocus &&
+            activeSearchInput?.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true
 
         val dm = context.resources.displayMetrics
         val availW = if (width > 0) width else dm.widthPixels
@@ -290,8 +326,16 @@ class AppDrawerOverlay(
         // bottom strip height — flows through computeDockInsets so the chrome tag above
         // tracks every dock-geometry change (enabled/position/profile) in one place.
         val (dockInsetLeft, dockInsetRight, dockInsetBottom) = computeDockInsets(availW)
+        // Round-15 P11: the 240dp floor plus dockInsetLeft could push the sheet ~26dp
+        // past the window edge on a compact screen with a large vertical-dock inset
+        // (320dp screen + 80dp-icon dock): 240 + ~96 inset > 320 available. Physical
+        // fit wins over the floor — the sheet is never wider than the space left
+        // beside the dock — with a degenerate-case minimum so an inset covering more
+        // than the viewport cannot collapse it to nothing.
         val targetW = (anchors.twoThirdWidthPx - dockInsetLeft - dockInsetRight)
             .coerceAtLeast(context.dp(240))
+            .coerceAtMost(availW - dockInsetLeft - dockInsetRight)
+            .coerceAtLeast(context.dp(180))
         val targetH = (availH - dockInsetBottom).coerceAtLeast(context.dp(240))
 
         val lp = (popupCard.layoutParams as? LayoutParams)
@@ -398,10 +442,12 @@ class AppDrawerOverlay(
         popupCard.addView(searchBox)
         // Round-14 L-6: restore the typing session across the rebuild — the IME stays
         // up only when the user deliberately summoned it (software keyboard, no hardware
-        // keyboard attached), matching the r11/r12 IME discipline.
+        // keyboard attached), matching the r11/r12 IME discipline. Round-15 R7: the
+        // IME is only re-summoned when it was genuinely visible before the rebuild
+        // (imeWasUp) — a BACK-dismissed IME stays down while the focus returns.
         if (restoreSearchFocus) {
             searchInput.requestFocus()
-            if (!store.runtime.hasKeyboard) {
+            if (!store.runtime.hasKeyboard && imeWasUp) {
                 val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
                 imm?.showSoftInput(searchInput, 0)
             }

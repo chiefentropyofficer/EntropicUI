@@ -87,7 +87,13 @@ data class CastWifiCheckResult(
     val hasInternet: Boolean,
     val vpnActive: Boolean,
     val savedCasts: List<CastSavedProfile>,
-    val error: CastUiError? = null
+    val error: CastUiError? = null,
+    // Round-15 R3: true ONLY when the provider call itself failed (callProvider
+    // returned null — dead/restarting process). A provider-ANSWERED soft error
+    // (e.g. VPN active alongside a valid saved_casts_json) keeps callFailed=false:
+    // its saves are real data and must be adopted, not discarded. Distinguishing
+    // the two via error==null conflated them in round-14's L-8 guard.
+    val callFailed: Boolean = false
 )
 
 data class CastDiscoveredDevice(
@@ -218,7 +224,6 @@ object EntropicCastBridge {
         runCatching {
             context.contentResolver.query(PROVIDER_STATE_URI, null, null, null, null)?.use { c ->
                 if (c.moveToFirst()) {
-                    readOk = true
                     fun strCol(name: String): String {
                         val idx = c.getColumnIndex(name)
                         return if (idx >= 0 && !c.isNull(idx)) c.getString(idx).orEmpty() else ""
@@ -249,6 +254,12 @@ object EntropicCastBridge {
                     errorExplanation = strCol("error_explanation")
                     errorFixAction = strCol("error_fix_action")
                     errorFixLabel = strCol("error_fix_label")
+                    // Round-15 R6: the row's column reads all completed without
+                    // throwing — only now is this a GOOD read. The round-13 L-5
+                    // marker fired on moveToNext() alone, so a DeadObjectException
+                    // out of a column read escaped with readOk=true and published
+                    // the defaulted (IDLE) fields as a genuine no-cast state.
+                    readOk = true
                 }
             }
         }
@@ -296,7 +307,8 @@ object EntropicCastBridge {
                     explanation = "EntropicCast did not respond. Open the app or retry in a moment.",
                     fixAction = FIX_OPEN_APP,
                     fixLabel = "Open EntropicCast"
-                )
+                ),
+                callFailed = true
             )
         return CastWifiCheckResult(
             connected = bundle.getBoolean("connected", false),
