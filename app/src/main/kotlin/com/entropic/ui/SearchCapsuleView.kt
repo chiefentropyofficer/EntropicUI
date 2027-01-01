@@ -207,8 +207,18 @@ class SearchCapsuleOverlay(
         dismissScrim.visibility = VISIBLE
         searchInput?.let { et ->
             et.requestFocus()
-            val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-            imm?.showSoftInput(et, InputMethodManager.SHOW_IMPLICIT)
+            // Round-11 IME discipline: the software keyboard is summoned ONLY for this
+            // deliberate user action (a tap on the capsule — the input itself — or an
+            // explicit open shortcut), and NEVER while a hardware keyboard is attached
+            // (hasKeyboard tracks every external alphabetic input device, Bluetooth
+            // included; with hardware keys present the field accepts that input instead).
+            // Flag 0 marks the request as a DIRECT user action: SHOW_IMPLICIT is, by
+            // its own contract, the assumption-based summon ("user action indirectly
+            // requesting the keyboard") this app must not make.
+            if (!store.runtime.hasKeyboard) {
+                val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                imm?.showSoftInput(et, 0)
+            }
         }
         runQuery(currentQuery)
     }
