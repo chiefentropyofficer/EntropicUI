@@ -741,7 +741,32 @@ class EntropicStore(private val context: Context) {
     var runtime: RuntimeState = RuntimeState()
         private set
 
-    private val saveRunnable = Runnable { writeAtomicNow() }
+    // Round-8 L-5: steady-state saves must not do file I/O on the main thread. JSON is
+    // serialized on the caller (pure CPU, sub-millisecond); only the tmp+rename write
+    // moves to this dedicated writer thread. Teardown (flushNow) stays SYNCHRONOUS —
+    // the write must land before the process can die — and invalidates any queued
+    // async save via the sequence counter so a stale queued write can never overwrite
+    // a newer flush (the seq re-check happens inside the same store lock as the write).
+    private val ioWriter = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "entropic-store-io").apply { isDaemon = true }
+    }
+    private val saveSeq = java.util.concurrent.atomic.AtomicLong(0L)
+
+    private val saveRunnable = Runnable { saveAsync() }
+
+    private fun saveAsync() {
+        val seq = saveSeq.incrementAndGet()
+        val themeJson = theme.toJson().toString(2)
+        val layoutJson = layout.toJson().toString(2)
+        ioWriter.execute { writeIfCurrent(seq, themeJson, layoutJson) }
+    }
+
+    @Synchronized
+    private fun writeIfCurrent(seq: Long, themeJson: String, layoutJson: String) {
+        if (seq != saveSeq.get()) return // superseded by a newer save or flush
+        atomicWrite(themeFile, themeJson)
+        atomicWrite(layoutFile, layoutJson)
+    }
 
     init {
         ActiveProfileCache.active = layout.activeProfile
@@ -1152,6 +1177,10 @@ class EntropicStore(private val context: Context) {
 
     fun flushNow() {
         handler.removeCallbacks(saveRunnable)
+        // Invalidate any queued async save BEFORE writing synchronously: the queued
+        // task's seq re-check (under the same lock) then sees the mismatch and aborts,
+        // so it can never regress the file to older state after this flush.
+        saveSeq.incrementAndGet()
         writeAtomicNow()
     }
 
@@ -1165,6 +1194,7 @@ class EntropicStore(private val context: Context) {
         atomicWrite(customThemesFile, arr.toString(2))
     }
 
+    @Synchronized
     private fun atomicWrite(target: File, content: String) {
         runCatching {
             val tmp = File(target.parentFile, "${target.name}.tmp")
