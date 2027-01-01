@@ -81,7 +81,7 @@ class AppDrawerOverlay(
         isFocusable = false
 
         addView(backdropScrim, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-        addView(popupCard, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.START))
+        addView(popupCard, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.LEFT)) // L-4: absolute physical
     }
 
     fun open() {
@@ -173,10 +173,15 @@ class AppDrawerOverlay(
         val targetH = (availH - dockStripH).coerceAtLeast(context.dp(240))
 
         val lp = (popupCard.layoutParams as? LayoutParams)
-            ?: LayoutParams(targetW, targetH, Gravity.BOTTOM or Gravity.START)
+            ?: LayoutParams(targetW, targetH, Gravity.BOTTOM or Gravity.LEFT)
         lp.width = targetW
         lp.height = targetH
-        lp.gravity = Gravity.BOTTOM or Gravity.START
+        // Round-8 L-4: absolute physical LEFT — the sheet is welded to the left screen
+        // edge with physical zero margins; under the old Gravity.START an RTL locale
+        // flipped it to the right edge while the background's right=true hairline seam
+        // (drawn physically) stayed on the OUTER screen edge instead of the welded
+        // inner edge.
+        lp.gravity = Gravity.BOTTOM or Gravity.LEFT
         lp.leftMargin = 0
         lp.rightMargin = 0
         lp.bottomMargin = dockStripH

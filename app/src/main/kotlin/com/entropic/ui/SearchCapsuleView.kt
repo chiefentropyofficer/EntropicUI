@@ -528,7 +528,12 @@ class SearchCapsuleOverlay(
         val lp = (capsuleContainer.layoutParams as? LayoutParams) ?: LayoutParams(capW, capH)
         lp.width = capW
         lp.height = capH
-        lp.gravity = Gravity.TOP or Gravity.START
+        // Round-8 L-4: absolute physical LEFT + physical margins. The old
+        // Gravity.START flipped to the trailing edge under RTL while leftMargin stayed
+        // physical, pinning the capsule flush against the wrong screen edge with the
+        // 120dp inset lost — the welded chrome is non-mirrored by design (same choice
+        // as the dock hover label).
+        lp.gravity = Gravity.TOP or Gravity.LEFT
         lp.leftMargin = left
         lp.topMargin = top
         capsuleContainer.layoutParams = lp
@@ -714,7 +719,7 @@ class SearchCapsuleOverlay(
         val lp = (resultsCard.layoutParams as? LayoutParams) ?: LayoutParams(resW, desiredH)
         lp.width = resW
         lp.height = desiredH
-        lp.gravity = Gravity.TOP or Gravity.START
+        lp.gravity = Gravity.TOP or Gravity.LEFT // L-4: absolute physical, mirrors the capsule
         lp.leftMargin = capLp.leftMargin.coerceIn(0, max(0, width - resW))
         lp.topMargin = resTop
         resultsCard.layoutParams = lp

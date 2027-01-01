@@ -128,7 +128,7 @@ class SettingsDrawerOverlay(
         )
 
         addView(scrimBackdrop, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-        addView(drawerShell, LayoutParams(context.dp(400), LayoutParams.MATCH_PARENT, Gravity.END))
+        addView(drawerShell, LayoutParams(context.dp(400), LayoutParams.MATCH_PARENT, Gravity.RIGHT)) // L-4: absolute physical
     }
 
     fun open(focusSection: String? = null) {
@@ -224,7 +224,12 @@ class SettingsDrawerOverlay(
         val theme = store.theme
         val layoutState = store.layout
 
-        val drawerGravity = if (layoutState.dockPosition == DockPosition.RIGHT) Gravity.START else Gravity.END
+        // Round-8 L-4: absolute physical gravity — START/END flipped the drawer to the
+        // trailing edge under RTL while the hairline seam below is drawn physically,
+        // landing the welded edge on the OUTSIDE of the screen. Physical LEFT/RIGHT
+        // keeps the seam on the inner edge in every layout direction, matching the
+        // dock-hover-label / drawer / capsule chrome contract.
+        val drawerGravity = if (layoutState.dockPosition == DockPosition.RIGHT) Gravity.LEFT else Gravity.RIGHT
         val isTv = store.layout.activeProfile == ScaleProfileMode.TV
         val anchors = DatumAnchors.compute(
             context = context,
@@ -237,8 +242,8 @@ class SettingsDrawerOverlay(
         drawerShell.background = DatumDrawables.hairlineBorder(
             context = context,
             bgColor = DatumTokens.plateColor(theme),
-            left = drawerGravity == Gravity.END,
-            right = drawerGravity == Gravity.START,
+            left = drawerGravity == Gravity.RIGHT,
+            right = drawerGravity == Gravity.LEFT,
             ruleColor = DatumTokens.ruleActiveColor(theme)
         )
 
@@ -970,6 +975,10 @@ class SettingsDrawerOverlay(
 
     private fun renderTraySection(body: LinearLayout, theme: ThemeState, layoutState: LayoutState) {
         val scales = layoutState.scales
+        // Round-8 L-4: the reorder row's child order mirrors under RTL while the raw
+        // chevron glyphs don't — mirror the drawables so "Move Up"/"Move Down" keep
+        // pointing outward symmetrically in both layout directions.
+        val isRtl = context.resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
 
         body.addView(makeSubLabel("Items and order", theme))
         layoutState.trayItems.forEachIndexed { idx, item ->
@@ -1001,7 +1010,8 @@ class SettingsDrawerOverlay(
                 GlyphDrawable(
                     TrayGlyph.CHEVRON_LEFT,
                     if (idx > 0) safeColor(theme.textPrimary) else withAlpha(safeColor(theme.textMuted), 70),
-                    safeColor(theme.accent)
+                    safeColor(theme.accent),
+                    mirrorHorizontal = isRtl
                 ),
                 iconSizeDp = 12, padDp = 4
             ).apply {
@@ -1013,7 +1023,8 @@ class SettingsDrawerOverlay(
                 GlyphDrawable(
                     TrayGlyph.CHEVRON_RIGHT,
                     if (idx < layoutState.trayItems.lastIndex) safeColor(theme.textPrimary) else withAlpha(safeColor(theme.textMuted), 70),
-                    safeColor(theme.accent)
+                    safeColor(theme.accent),
+                    mirrorHorizontal = isRtl
                 ),
                 iconSizeDp = 12, padDp = 4
             ).apply {
