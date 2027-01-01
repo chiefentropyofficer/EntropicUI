@@ -161,6 +161,14 @@ object CastDropdownPopover {
                         val snap = EntropicCastBridge.probeSnapshot(context)
                         mainHandler.post {
                             if (closed) return@post
+                            // Round-13 L-5: transient provider read failure — the state is
+                            // UNKNOWN, not IDLE. Keep the current step (no blocked/idle
+                            // transitions, no scan restart on a possibly-live session)
+                            // and retry on the next tick.
+                            if (snap.readFailed) {
+                                mainHandler.postDelayed(this, 900L)
+                                return@post
+                            }
                             if (snap.isBlocked) {
                                 currentError = CastUiError(
                                     code = snap.errorCode.ifBlank { "CAST_ERROR" },
@@ -180,12 +188,22 @@ object CastDropdownPopover {
                                 val alreadySaved = isAlreadySaved(snap.activeFingerprint, snap.activeAdapterKey)
                                 if (!alreadySaved) {
                                     currentStep = Step.ASK_SAVE
-                                    stopPolling()
+                                    // Round-13 L-4: keep polling from ASK_SAVE — the old
+                                    // stopPolling() here permanently froze the dropdown on
+                                    // "Connected • <label>" when the display dropped the stream
+                                    // while the save prompt was up: no ERROR transition (the
+                                    // blocked branch never ran again) and Save Cast could
+                                    // write a profile row for a dead session. The blocked
+                                    // branch above and the IDLE restart below both fire now.
                                     render()
                                     return@post
                                 }
                             }
-                            if (snap.phase == EntropicCastBridge.PHASE_IDLE && currentStep == Step.CASTING) {
+                            if (snap.phase == EntropicCastBridge.PHASE_IDLE &&
+                                (currentStep == Step.CASTING || currentStep == Step.ASK_SAVE)
+                            ) {
+                                // L-4 twin: a stream that ended while the save prompt was
+                                // showing restarts the flow instead of idling stale.
                                 runWifiCheck()
                                 return@post
                             }
@@ -264,12 +282,16 @@ object CastDropdownPopover {
                     if (res.ssid.isNotBlank()) currentSsid = res.ssid
                     devices = res.devices
                     savedForSsid = res.savedCasts
-                    if (res.error != null && devices.isEmpty()) {
-                        currentError = res.error
+                    // Round-13 L-3: an error surfaced ONLY when the device list was empty
+                    // was silently dropped when devices came back with it — a partial
+                    // scan failure auto-advanced into solving with zero indication.
+                    if (res.error != null) currentError = res.error
+                    if (devices.isEmpty() && res.error != null) {
                         currentStep = Step.ERROR
                         render()
-                    } else if (devices.size == 1) {
+                    } else if (devices.size == 1 && res.error == null) {
                         // Step 3.1 -> 3.2: auto-advance when a single display is discovered
+                        // (never past a reported scan error — the list shows it first)
                         val d = devices.first()
                         runSolve(d.ip, d.airPlayPort)
                     } else {
@@ -286,6 +308,15 @@ object CastDropdownPopover {
             render()
             bgExecutor.execute {
                 val snap = EntropicCastBridge.probeSnapshot(context)
+                // Round-13 L-5: transient read failure — state unknown. Neither claim a
+                // live session nor restart the scan (the synthetic IDLE used to do both);
+                // stay on "Checking…" and retry the check shortly.
+                if (snap.readFailed) {
+                    mainHandler.post {
+                        if (!closed) mainHandler.postDelayed({ if (!closed) runWifiCheck() }, 1200L)
+                    }
+                    return@execute
+                }
                 // PAUSED counts as active too: the rail renders "Cast · X (Paused)" with a
                 // Stop for those sessions, so a dropdown reopen must land in the
                 // live-session view — not skip to a fresh scan and risk issuing a second
@@ -420,6 +451,19 @@ object CastDropdownPopover {
                 }
 
                 Step.DEVICE_LIST -> {
+                    // Round-13 L-3: partial-scan failures that still returned devices
+                    // surface as a one-line caution above the list instead of vanishing.
+                    currentError?.let { err ->
+                        body.addView(TextView(context).apply {
+                            text = "${err.title} — scan incomplete"
+                            textSize = 10.5f
+                            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                            setTextColor(stopCol)
+                            maxLines = 1
+                            ellipsize = TextUtils.TruncateAt.END
+                            setPadding(0, 0, 0, context.dp(6))
+                        })
+                    }
                     if (savedForSsid.isNotEmpty()) {
                         body.addView(TextView(context).apply {
                             text = "SAVED ON THIS WI-FI"

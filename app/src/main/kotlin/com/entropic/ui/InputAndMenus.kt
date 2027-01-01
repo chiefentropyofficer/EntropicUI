@@ -115,6 +115,16 @@ object AppCatalog {
         snapshot = null
     }
 
+    // Round-13 M-4: keys proven absent (PackageManager.NameNotFoundException on the
+    // getApp miss path). Un-installed-but-still-pinned dock keys and dead recent keys
+    // re-ran that live binder call on EVERY drawer render — including every search
+    // keystroke — because only the success path was cached. Entries are definitive
+    // (the OS reports the package gone) and are cleared on every catalog reload,
+    // which is exactly when an install can resurrect a key.
+    private val knownMissingKeys = java.util.Collections.newSetFromMap(
+        java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+    )
+
     /**
      * Kicks the full launchable-app enumeration on a background thread immediately at
      * cold start, so the first UI-thread `loadLaunchableApps(context)` (app drawer, app
@@ -319,6 +329,9 @@ object AppCatalog {
 
         val nextSnapshot = CatalogSnapshot(result, ConcurrentHashMap(keyMap))
         snapshot = nextSnapshot
+        // A fresh enumeration is the one point where a previously-absent key can have
+        // come back (install/enable/alias change) — drop the definitive-miss marks.
+        knownMissingKeys.clear()
         return result
     }
 
@@ -346,6 +359,9 @@ object AppCatalog {
         }
 
         val pm = context.packageManager
+        // Round-13 M-4: skip the binder round-trip for keys the OS already reported
+        // absent (see knownMissingKeys) — they cannot resolve until the next reload.
+        if (key in knownMissingKeys) return null
         // Handle explicit component keys (`packageName/activityName`, including <activity-alias>)
         if (key.contains("/")) {
             val cn = ComponentName.unflattenFromString(key)
@@ -403,7 +419,13 @@ object AppCatalog {
                 launchKey = pkg,
                 category = classifyApp(pkg, info)
             ).also { snap?.byKey?.put(key, it) }
-        }.getOrNull()
+        }.getOrElse { err ->
+            // Round-13 M-4: NameNotFoundException is definitive (package gone) —
+            // mark it so per-keystroke renders stop re-querying the binder. Transient
+            // failures (dead binder objects etc.) stay uncached and simply retry.
+            if (err is PackageManager.NameNotFoundException) knownMissingKeys.add(key)
+            null
+        }
     }
 
     fun launch(context: Context, launchKey: String) {
@@ -782,8 +804,17 @@ object DesktopContextMenu {
             )
         }
 
-        val maxX = (anchorRoot.width - popupWidth - context.dp(10)).coerceAtLeast(context.dp(8))
-        val maxY = (anchorRoot.height - popupHeight - context.dp(10)).coerceAtLeast(context.dp(8))
+        // Round-13 M-7: rawX/rawY are screen-space (MotionEvent.getRaw*) and the
+        // popup positions in the anchor's WINDOW — the edge-to-edge launcher window
+        // makes the two spaces identical. Clamping against anchorRoot.height mixed
+        // the origins: sub-overlay anchors (the drawer, the search capsule) live in
+        // band2Stage below the top rail, so menus opened from their lower rows landed
+        // one rail height (40dp phone / 54dp TV) above the press. Clamp against the
+        // real window extent instead.
+        val screenW = anchorRoot.resources.displayMetrics.widthPixels
+        val screenH = anchorRoot.resources.displayMetrics.heightPixels
+        val maxX = (screenW - popupWidth - context.dp(10)).coerceAtLeast(context.dp(8))
+        val maxY = (screenH - popupHeight - context.dp(10)).coerceAtLeast(context.dp(8))
         val x = rawX.toInt().coerceIn(context.dp(8), maxX)
         val y = rawY.toInt().coerceIn(context.dp(8), maxY)
 
@@ -1753,7 +1784,13 @@ object AudioSetupWizardModal {
 
             if (mode == AudioRoutingMode.USER_ROUTES) {
                 // 5-Step Guided Walkthrough
-                val shizukuInstalled = hardware.findInstalledShizukuPackage() != null
+                // Round-13 M-8: Shizuku presence reads the ioPool-probed runtime state
+                // instead of calling findInstalledShizukuPackage() inline — the latter
+                // is a synchronous PackageManager binder round-trip on every renderBody
+                // (open, Recheck, mode switch), exactly the pattern the round-7 L-3
+                // comment above bans. refreshPrivilegesAsync() is already kicked on
+                // every render; the privilegesListener re-renders when it lands.
+                val shizukuInstalled = rt.shizukuInstalled
                 val shizukuAlive = rt.shizukuRunning
                 val granted = rt.userAudioGranted
 
@@ -2245,6 +2282,14 @@ object DesktopDialogs {
                 } else app.launchKey
                 val isChecked = selected.any { EntropicLinuxBridge.canonicalDockKey(it) == rowKey } ||
                     (!app.isEntropicDistro && selected.contains(app.packageName))
+                // Round-13 M-9: a legacy bare-package pin ("pkg") of a multi-activity
+                // app marks EVERY activity row checked through the shared clause above,
+                // while static switches never re-read `selected` — toggling one row
+                // used to leave siblings showing ON for a state that no longer exists
+                // (and toggle-ON kept BOTH forms → duplicate dock pin after Apply).
+                val legacyPinPresent = !app.isEntropicDistro &&
+                    rowKey != app.packageName &&
+                    selected.contains(app.packageName)
                 val sw = EntropicSwitch(
                     context = context,
                     theme = theme,
@@ -2255,10 +2300,18 @@ object DesktopDialogs {
                         if (selected.none { EntropicLinuxBridge.canonicalDockKey(it) == rowKey }) {
                             selected.add(rowKey)
                         }
+                        // Normalize the legacy form to this row's component key — keeping
+                        // both would pin the same app twice after Apply.
+                        if (legacyPinPresent) selected.remove(app.packageName)
                     } else {
                         // Remove every stored form that resolves to this row's key.
                         selected.removeAll { EntropicLinuxBridge.canonicalDockKey(it) == rowKey }
                         if (!app.isEntropicDistro) selected.remove(app.packageName)
+                    }
+                    if (legacyPinPresent) {
+                        // Sibling activity rows shared the legacy pin's checked state —
+                        // re-render so every switch reflects the post-toggle selection.
+                        render(searchBox.text?.toString().orEmpty())
                     }
                 }.apply {
                     layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)

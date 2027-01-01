@@ -1656,6 +1656,10 @@ class MainActivity : Activity() {
         val topRect = viewRectInBandInt(topBar) ?: Rect()
         val dockRect = activeDockView?.let { viewRectInBandInt(it) }
         searchOverlay.syncWithState(topRect, dockRect)
+        // Round-13 M-1: the drawer sheet insets around vertical (LEFT/RIGHT) floating
+        // docks using the MEASURED dock rect — the estimate-only inset covered the
+        // dock column or mis-sized the sheet before the first geometry pass.
+        appDrawerOverlay.syncDockRect(dockRect)
         updateTargetHighlight()
     }
 

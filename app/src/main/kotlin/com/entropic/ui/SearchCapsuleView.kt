@@ -145,11 +145,21 @@ class SearchCapsuleOverlay(
         visibility = VISIBLE
 
         val activeOpen = isResultsVisible || isIconModeExpanded
-        capsuleContainer.visibility = if (activeOpen) VISIBLE else GONE
+        // Round-13 M-5: the container used to be visible ONLY while "open" — and every
+        // open state forces showPill=true — so ICON_ONLY's icon-only layout branch was
+        // unreachable dead code and the r11 L-8 "Mode → Icon-Only" toggle changed
+        // nothing the user could see. The idle ICON_ONLY capsule now renders as a
+        // small icon hit target (48dp minimum — see computeTargetCapsuleWidthPx) that
+        // expands into the full pill through focusAndOpen, exactly like a rail tap.
+        val idleIconOnly = !activeOpen && layoutState.search.mode == SearchCapsuleMode.ICON_ONLY
+        capsuleContainer.visibility = if (activeOpen || idleIconOnly) VISIBLE else GONE
         if (!activeOpen) {
             resultsCard.visibility = GONE
             dismissScrim.visibility = GONE
-            return
+            // Fall through for idleIconOnly so the icon-only capsule is built,
+            // re-positioned, and its geometry stays live (width/icon/theme changes
+            // re-render through the signature below instead of freezing stale).
+            if (!idleIconOnly) return
         }
 
         val showPill = layoutState.search.mode == SearchCapsuleMode.PILL || isIconModeExpanded
@@ -271,7 +281,12 @@ class SearchCapsuleOverlay(
      * TargetHighlightOverlay canvas draws in, since it is another band2Stage child.
      */
     fun getCapsuleScreenRect(): RectF? {
-        if (!store.layout.searchEnabled || visibility != VISIBLE || capsuleContainer.width <= 0) return null
+        // Round-13 M-6: check the CAPSULE's visibility, not the overlay's — the idle
+        // PILL-mode overlay is VISIBLE while capsuleContainer is GONE, and the old
+        // check returned a stale-geometry rect for the hidden capsule (its last
+        // laid-out width) that the SEARCH_CAPSULE highlight target drew over nothing.
+        // Mirrors viewRectInBand's non-VISIBLE → null contract for every other target.
+        if (!store.layout.searchEnabled || capsuleContainer.visibility != VISIBLE || capsuleContainer.width <= 0) return null
         val band = parent as? View ?: return null
         val bandLoc = IntArray(2)
         val capLoc = IntArray(2)

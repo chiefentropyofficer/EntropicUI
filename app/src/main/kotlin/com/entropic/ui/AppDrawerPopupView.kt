@@ -53,10 +53,32 @@ class AppDrawerOverlay(
     private var selectedCategory: String = CAT_ALL
     private var lastPopupDataSig: String = ""
 
+    // Round-13 M-1/M-3: measured Band-2-local rect of the active dock (pushed from
+    // MainActivity.syncGeometryOverlays). LEFT/RIGHT docks are floating columns the
+    // sheet must clear instead of covering; the rect feeds the horizontal insets so
+    // the popup welds to the vertical dock's inner edge exactly like the bottom case
+    // welds above the band-3 strip.
+    private var dockRectBand: Rect? = null
+
     private val backdropScrim = View(context).apply {
         visibility = GONE
         setBackgroundColor(Color.argb(48, 0, 0, 0))
         setOnClickListener { close() }
+        // Round-13 L-1: secondary-button presses on the dimmed backdrop must not
+        // bubble unconsumed to rootFrame's desktop-canvas menu (which opened the
+        // wallpaper context menu OVER the still-open drawer). A right-click on the
+        // scrim is an outside interaction — treat it exactly like the tap that
+        // dismisses: close.
+        setOnGenericMotionListener { _, e ->
+            if (e.actionMasked == MotionEvent.ACTION_BUTTON_PRESS &&
+                e.actionButton == MotionEvent.BUTTON_SECONDARY
+            ) {
+                close()
+                true
+            } else {
+                false
+            }
+        }
     }
 
     private val popupCard = LinearLayout(context).apply {
@@ -65,6 +87,14 @@ class AppDrawerOverlay(
         isClickable = true
         isFocusable = true
         elevation = 0f
+        // Round-13 L-1: chrome-only secondary presses (header, footer, padding) are
+        // consumed here so they never reach rootFrame's canvas-menu listener; entry
+        // rows keep their own attachDesktopContextMenu handlers (child listeners run
+        // first and consume there).
+        setOnGenericMotionListener { _, e ->
+            e.actionMasked == MotionEvent.ACTION_BUTTON_PRESS &&
+                e.actionButton == MotionEvent.BUTTON_SECONDARY
+        }
     }
 
     // Persistent popup search input so typing never loses focus during reactive updates
@@ -109,7 +139,71 @@ class AppDrawerOverlay(
         val ls = store.layout
         val th = store.theme
         val rt = store.runtime
-        return "${th.surfaceBg}|${th.canvasBg}|${th.accent}|${th.border}|${th.textPrimary}|${ls.appDrawerStyle.name}|${ls.dockPackages.joinToString(",")}|${rt.appCatalogVersion}|${rt.entropicDistroSignature}|${rt.touchEditMode}"
+        // Round-13 M-3: dockEnabled/dockPosition/geometry belong in the re-render
+        // signature — toggleDockPin force-re-enables the dock while the drawer is open
+        // (right-click → "Pin to Dock" with the dock hidden), and the sheet kept its
+        // stale zero bottomMargin over the freshly re-appeared band-3 strip until
+        // close/reopen. Insets are included so measured-rect updates (icon count
+        // changes while open) re-anchor too.
+        val dm = context.resources.displayMetrics
+        val ins = computeDockInsets(if (width > 0) width else dm.widthPixels)
+        return "${th.surfaceBg}|${th.canvasBg}|${th.accent}|${th.border}|${th.textPrimary}|" +
+            "${ls.appDrawerStyle.name}|${ls.dockPackages.joinToString(",")}|" +
+            "${ls.dockEnabled}|${ls.dockPosition.name}|${ins.first}|${ins.second}|${ins.third}|" +
+            "${rt.appCatalogVersion}|${rt.entropicDistroSignature}|${rt.touchEditMode}"
+    }
+
+    /**
+     * Round-13 M-1: physical insets the sheet must clear around the active dock.
+     * BOTTOM keeps the band-3 strip height (existing behavior); LEFT/RIGHT use the
+     * MEASURED floating-dock rect (Band-2-local, pushed by MainActivity) with a
+     * scale-config estimate as the pre-layout fallback.
+     */
+    private fun computeDockInsets(availW: Int): Triple<Int, Int, Int> {
+        val ls = store.layout
+        if (!ls.dockEnabled || ls.dockPosition == DockPosition.BOTTOM) return Triple(0, 0, 0)
+        // Vertical FloatingDockView column: padH = (dockPaddingDp * 0.85) ≥ 6dp each
+        // side (see FloatingDockView) around a dockIconDp icon — estimate adds the
+        // hairline stroke + one gap of headroom.
+        val est = context.dp(ls.scales.dockIconDp) +
+            2 * context.dp((ls.scales.dockPaddingDp * 0.85f).toInt().coerceAtLeast(6)) +
+            context.dp(4)
+        val rect = dockRectBand
+        return when (ls.dockPosition) {
+            DockPosition.LEFT -> Triple(
+                (rect?.takeIf { it.width() > 0 }?.right ?: est).coerceIn(0, availW / 2),
+                0,
+                0
+            )
+            DockPosition.RIGHT -> Triple(
+                0,
+                (rect?.takeIf { it.width() > 0 }?.let { availW - it.left } ?: est).coerceIn(0, availW / 2),
+                0
+            )
+            else -> Triple(0, 0, 0)
+        }
+    }
+
+    /** Measured dock rect (Band-2-local) from MainActivity; re-anchors an open sheet. */
+    fun syncDockRect(rect: Rect?) {
+        if (dockRectBand == rect) return
+        dockRectBand = rect
+        if (!isOpen) return
+        val sig = computePopupDataSig()
+        if (sig != lastPopupDataSig) {
+            lastPopupDataSig = sig
+            val styleChanged = popupCard.tag != currentChromeTag()
+            if (styleChanged) buildPopupChrome()
+            populateDynamicContent()
+        }
+    }
+
+    private fun currentChromeTag(): String {
+        val ls = store.layout
+        val th = store.theme
+        val dm = context.resources.displayMetrics
+        val ins = computeDockInsets(if (width > 0) width else dm.widthPixels)
+        return "${ls.appDrawerStyle.name}|${th.surfaceBg}|${th.accent}|${ins.first}|${ins.second}|${ins.third}"
     }
 
     fun close() {
@@ -126,7 +220,6 @@ class AppDrawerOverlay(
 
     fun syncWithState() {
         val ls = store.layout
-        val th = store.theme
 
         // Unified Band 3 dock strip owns the Apps trigger; never float a second corner button
         if (!ls.appDrawerEnabled) {
@@ -138,7 +231,10 @@ class AppDrawerOverlay(
             val popupSig = computePopupDataSig()
             if (popupSig != lastPopupDataSig) {
                 lastPopupDataSig = popupSig
-                val styleChanged = popupCard.tag != "${ls.appDrawerStyle.name}|${th.surfaceBg}|${th.accent}"
+                // Round-13 M-3: the chrome tag carries the dock geometry too, so a
+                // store-side dock change (re-enable/position/margin) rebuilds the
+                // chrome's anchor — not just its content.
+                val styleChanged = popupCard.tag != currentChromeTag()
                 if (styleChanged) {
                     buildPopupChrome()
                 }
@@ -169,7 +265,13 @@ class AppDrawerOverlay(
             isTvDisplay = isTv
         )
         val dockStripH = if (ls.dockEnabled && ls.dockPosition == DockPosition.BOTTOM) anchors.bottomDockHeightPx else 0
-        val targetW = anchors.twoThirdWidthPx
+        // Round-13 M-1: vertical docks are floating columns — inset the sheet around
+        // them instead of covering them. The sheet welds to the LEFT dock's inner edge
+        // (leftMargin) and shrinks clear of a RIGHT dock (width), mirroring how the
+        // bottom case welds above the band-3 strip.
+        val (dockInsetLeft, dockInsetRight, _) = computeDockInsets(availW)
+        val targetW = (anchors.twoThirdWidthPx - dockInsetLeft - dockInsetRight)
+            .coerceAtLeast(context.dp(240))
         val targetH = (availH - dockStripH).coerceAtLeast(context.dp(240))
 
         val lp = (popupCard.layoutParams as? LayoutParams)
@@ -182,12 +284,12 @@ class AppDrawerOverlay(
         // (drawn physically) stayed on the OUTER screen edge instead of the welded
         // inner edge.
         lp.gravity = Gravity.BOTTOM or Gravity.LEFT
-        lp.leftMargin = 0
-        lp.rightMargin = 0
+        lp.leftMargin = dockInsetLeft
+        lp.rightMargin = dockInsetRight
         lp.bottomMargin = dockStripH
         popupCard.layoutParams = lp
 
-        popupCard.tag = "${ls.appDrawerStyle.name}|${theme.surfaceBg}|${theme.accent}"
+        popupCard.tag = currentChromeTag()
         popupCard.removeAllViews()
         val pad = context.dp(14)
         popupCard.setPadding(pad, context.dp(10), pad, context.dp(8))
@@ -275,7 +377,7 @@ class AppDrawerOverlay(
         searchBox.addView(clearBtn)
         popupCard.addView(searchBox)
 
-        // 2b. Coexistence Linux strip slot (populated only in Start Menu mode; GONE otherwise)
+        // 2b. Coexistence Linux strip slot — populated in BOTH drawer modes (round-13 M-2)
         val linuxSlot = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             visibility = GONE
@@ -414,11 +516,11 @@ class AppDrawerOverlay(
             "${filtered.size} / ${allApps.size}"
         }
 
-        if (ls.appDrawerStyle == AppDrawerStyle.START_MENU) {
-            renderLinuxStrip(theme, rt)
-        } else {
-            activeLinuxSlot?.visibility = GONE
-        }
+        // Round-13 M-2: the live Linux strip renders in BOTH drawer modes — hiding it
+        // in the Ubuntu App Collection left that layout with no distro chips, no
+        // right-click session controls (Suspend/Stop/Console), and no strip pin
+        // actions. renderLinuxStrip already self-hides when EntropicLinux is absent.
+        renderLinuxStrip(theme, rt)
 
         val bodySlot = activeBodySlot ?: return
         bodySlot.removeAllViews()
