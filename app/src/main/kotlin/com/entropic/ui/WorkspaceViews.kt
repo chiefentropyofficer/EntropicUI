@@ -126,7 +126,15 @@ class TileCardView(
             setPadding(insetPx, insetPx, insetPx, insetPx)
         }
 
-        val boundApp = if (spec.packageName.isNotBlank()) AppCatalog.getApp(context, spec.packageName) else null
+        // Round-8 M-1: render-path binder. Same cold-start guard as the drawer's Recent
+        // paths — getApp() with no snapshot falls through to synchronous PackageManager
+        // work, and the first workspace render always runs inside the prewarm window
+        // (prewarm is async; renderDirtyLayers is not). Tiles keep their persisted
+        // spec.title and show the "?" glyph for one render, then the appCatalogVersion
+        // bump re-renders with the real icon/label.
+        val boundApp = if (spec.packageName.isNotBlank() && AppCatalog.hasSnapshot()) {
+            AppCatalog.getApp(context, spec.packageName)
+        } else null
         val hasBinding = spec.packageName.isNotBlank()
         val hasCustomVector = spec.iconKey.isNotBlank()
 
@@ -499,7 +507,10 @@ class FloatingDockView(
         }
 
         dockConfig.dockPackages.forEachIndexed { idx, pkg ->
-            val app = AppCatalog.getApp(context, pkg)
+            // Round-8 M-1: cold-start guard — see TileCardView's boundApp. Pins show the
+            // package-derived label + placeholder plate for one render, then heal on the
+            // catalog bump.
+            val app = if (AppCatalog.hasSnapshot()) AppCatalog.getApp(context, pkg) else null
             val appName = app?.label ?: pkg
 
             val itemContainer = FrameLayout(context).apply {

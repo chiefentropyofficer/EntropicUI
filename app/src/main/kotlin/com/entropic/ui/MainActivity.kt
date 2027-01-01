@@ -1383,7 +1383,9 @@ class MainActivity : Activity() {
             val trayIconPx = dp(if (isTv) 28 else 22)
             val traySlotPx = dp(if (isTv) 44 else 36)
             layoutState.dockPackages.forEachIndexed { idx, pkg ->
-                val app = AppCatalog.getApp(this, pkg)
+                // Round-8 M-1: cold-start guard — the bottom-dock render runs inside the
+                // catalog prewarm window on every launch; heal on the appCatalogVersion bump.
+                val app = if (AppCatalog.hasSnapshot()) AppCatalog.getApp(this, pkg) else null
                 val label = app?.label ?: pkg.substringAfterLast('.')
                 val isLiveDistro = app?.isRunning == true
                 val slot = FrameLayout(this).apply {

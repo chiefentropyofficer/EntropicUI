@@ -641,7 +641,12 @@ class AppDrawerOverlay(
 
         // Pinned (Dock) section
         val appByKey = allApps.associateBy { it.launchKey }
-        val pinnedApps = ls.dockPackages.mapNotNull { key -> appByKey[key] ?: AppCatalog.getApp(context, key) }
+        // Round-8 M-1: same cold-start guard as the Recent paths below — getApp() with
+        // no snapshot is synchronous PackageManager work on the main thread. The section
+        // stays hidden for one render and heals on the appCatalogVersion bump.
+        val pinnedApps = ls.dockPackages.mapNotNull { key ->
+            appByKey[key] ?: if (AppCatalog.hasSnapshot()) AppCatalog.getApp(context, key) else null
+        }
         if (pinnedApps.isNotEmpty()) {
             leftPane.addView(makeSectionHeader("Pinned", theme))
             pinnedApps.take(6).forEach { app ->
