@@ -468,8 +468,9 @@ class HardwareBridge(
         ioPool.execute {
             val snap = EntropicLinuxBridge.probeSnapshot(appCtx)
             if (snap.installed) {
-                // M-2: warm custom AND alias distro icons on THIS thread before the store
-                // bump below re-renders rail/drawer/dock on the main thread.
+                // M-2/L-3: schedule the custom+alias icon warm on the dedicated icon
+                // pool (never this shared ioPool — provider reads are unbounded); the
+                // store bump below re-renders on the main thread with cache-only binds.
                 EntropicLinuxBridge.prewarmDistroIcons(appCtx, snap.deployedDistros)
                 mainHandler.post { ensureLinuxProviderObserver() }
             }
@@ -499,8 +500,9 @@ class HardwareBridge(
             val snap = EntropicLinuxBridge.probeSnapshot(appCtx)
             val changed = snap.signature != prevSig
             if (snap.installed) {
-                // M-2: same prewarm on the 4s pulse path — steady state is one cheap
-                // LruCache probe per distro; only genuinely new URIs/components decode.
+                // M-2/L-3: same prewarm scheduling on the 4s pulse path — steady state
+                // is one cheap LruCache probe per distro on the icon pool; only
+                // genuinely new URIs/components decode.
                 EntropicLinuxBridge.prewarmDistroIcons(appCtx, snap.deployedDistros)
                 mainHandler.post { ensureLinuxProviderObserver() }
             }

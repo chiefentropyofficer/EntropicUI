@@ -375,13 +375,23 @@ object EntropicLinuxBridge {
     /**
      * Warms every deployed distro's display icon — custom provider bitmaps AND alias
      * launcher icons (round-8 M-2) — into their caches.
+     *
+     * Round-8 L-3: this MUST run on the dedicated [iconWarmPool], never on the caller's
+     * thread. HardwareBridge's ioPool is single-threaded and shared by every telemetry/
+     * catalog task (4s pulse probes, drop-folder scans, cast probes), and
+     * ContentResolver/PackageManager reads are unbounded — a hung EntropicLinux provider
+     * process must only ever stall icons, never the whole bridge. The main-thread binds
+     * are already cache-only with alias/monogram fallback, so losing the
+     * warm-before-store-bump ordering costs at most one placeholder render.
      */
     fun prewarmDistroIcons(context: Context, distros: List<EntropicDistroEntry>) {
         val appCtx = context.applicationContext
-        distros.forEach { d ->
-            if (d.customIconUri.isNotBlank()) decodeCustomIconIntoCache(appCtx, d.customIconUri)
-            val aliasClass = d.launchComponent.ifBlank { knownDistroIdToAlias[d.id].orEmpty() }
-            if (aliasClass.isNotBlank()) decodeAliasIconIntoCache(appCtx, d.launchPackage, aliasClass)
+        iconWarmPool.execute {
+            distros.forEach { d ->
+                if (d.customIconUri.isNotBlank()) decodeCustomIconIntoCache(appCtx, d.customIconUri)
+                val aliasClass = d.launchComponent.ifBlank { knownDistroIdToAlias[d.id].orEmpty() }
+                if (aliasClass.isNotBlank()) decodeAliasIconIntoCache(appCtx, d.launchPackage, aliasClass)
+            }
         }
     }
 
