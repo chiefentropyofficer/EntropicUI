@@ -531,7 +531,9 @@ class MainActivity : Activity() {
         val layoutState = store.layout
         val rt = store.runtime
 
-        // Flush edge-to-edge Band 1 & Band 3; TV overscan only applies when explicitly enabled
+        // Flush edge-to-edge Band 1 & Band 3. TV overscan is profile-driven: whenever
+        // the TV scale profile is active, applyShellInsets pads an extra 16dp on every
+        // edge (there is no user toggle for it — see applyShellInsets).
         applyShellInsets()
         val isTv = layoutState.activeProfile == ScaleProfileMode.TV
         val railH = dp(if (isTv) DatumTokens.RAIL_HEIGHT_TV_DP else DatumTokens.RAIL_HEIGHT_PHONE_DP)

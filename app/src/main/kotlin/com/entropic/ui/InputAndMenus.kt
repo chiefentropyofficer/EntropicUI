@@ -788,7 +788,9 @@ object DesktopPopovers {
         anchorRoot.getLocationOnScreen(rootLoc)
 
         val relLeft = loc[0] - rootLoc[0]
-        // 0dp gap below Band 1 bottom hairline
+        // Welded 1dp below the ANCHOR VIEW's bottom edge — tray popovers hang off
+        // their tray button, not Band 1's hairline (the 0dp-flush-below-the-spine
+        // contract belongs to the Dialog sheets; see anchorDialogBelowSpine).
         val relBottom = (loc[1] - rootLoc[1]) + anchorView.height + context.dp(1)
         val preferRightAligned = relLeft > anchorRoot.width / 2
 
