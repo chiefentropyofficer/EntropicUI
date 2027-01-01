@@ -1518,8 +1518,22 @@ object AudioSetupWizardModal {
         }
         root.addView(scrollView)
 
+        // Round-7 L-3: refreshPrivileges() runs isShizukuServiceAlive() — a synchronous
+        // binder round-trip to the Shizuku provider — and the wizard invoked it on every
+        // renderBody (open, Recheck, mode switch). A hung provider blocked the UI thread
+        // toward ANR. All probes now go through refreshPrivilegesAsync(); the cards
+        // render from current state and the privilegesListener below re-renders (and
+        // delivers the Verify toast) when the result lands in the store.
+        var pendingVerifyToast = false
+        var lastPrivSig = ""
+        fun computePrivSig(): String {
+            val rt = store.runtime
+            return "${rt.userAudioGranted}|${rt.shizukuRunning}|${rt.accessibilityActive}"
+        }
+
         fun renderBody() {
-            hardware.refreshPrivileges()
+            lastPrivSig = computePrivSig()
+            hardware.refreshPrivilegesAsync()
             scrollContent.removeAllViews()
             val mode = store.layout.audioMode
             val rt = store.runtime
@@ -1746,14 +1760,10 @@ object AudioSetupWizardModal {
                     statusGood = granted,
                     buttons = listOf(
                         "Verify Grant" to {
-                            hardware.refreshPrivileges()
-                            renderBody()
-                            val msg = if (store.runtime.userAudioGranted) {
-                                "Verified — TV / BT / PC routing unlocked"
-                            } else {
-                                "Grant not active yet — run Step 4 in Shizuku Shell"
-                            }
-                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                            // L-3: async probe — the privilegesListener re-renders the
+                            // cards and pops this toast when the result lands.
+                            pendingVerifyToast = true
+                            hardware.refreshPrivilegesAsync()
                         }
                     )
                 )
@@ -1766,6 +1776,31 @@ object AudioSetupWizardModal {
                 })
             }
         }
+
+        // L-3: re-render ONLY when the privilege-relevant bits actually change — runtime
+        // telemetry (volume ticks, minute clock bumps) fires this listener constantly
+        // while the wizard is open, and rebuilding the scroll on every tick would reset
+        // scroll position for nothing.
+        val privilegesListener: () -> Unit = {
+            if (dialog.isShowing) {
+                val sig = computePrivSig()
+                if (sig != lastPrivSig) {
+                    lastPrivSig = sig
+                    renderBody()
+                    if (pendingVerifyToast) {
+                        pendingVerifyToast = false
+                        val msg = if (store.runtime.userAudioGranted) {
+                            "Verified — TV / BT / PC routing unlocked"
+                        } else {
+                            "Grant not active yet — run Step 4 in Shizuku Shell"
+                        }
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
+        store.addListener(privilegesListener)
+        dialog.setOnDismissListener { store.removeListener(privilegesListener) }
 
         val footer = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
