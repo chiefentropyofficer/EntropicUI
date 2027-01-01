@@ -10,6 +10,7 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -2080,6 +2081,20 @@ class MainActivity : Activity() {
                 }
             }
             REQ_PICK_DROP_FOLDER -> {
+                // Round-16 F3: release the previous folder's persisted grant before
+                // taking the new one — grants were only ever TAKEN, so repeated folder
+                // changes bled persisted-grant slots (512 per app) and kept read access
+                // alive on abandoned folders. Re-picking the same folder skips the
+                // release (dropping the grant we are about to re-take would be churn).
+                val previous = store.layout.dropFolderUri
+                if (previous.isNotBlank() && previous != uri.toString()) {
+                    runCatching {
+                        contentResolver.releasePersistableUriPermission(
+                            Uri.parse(previous),
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        )
+                    }
+                }
                 runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
                 store.updateLayout { it.copy(dropFolderUri = uri.toString()) }
                 hardware.scanIncomingDropFolder()

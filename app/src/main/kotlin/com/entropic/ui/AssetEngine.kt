@@ -139,6 +139,17 @@ object AssetRepository {
         override fun sizeOf(key: String, value: Bitmap): Int = max(1, value.byteCount / 1024)
     }
 
+    // Round-16 F2: canonical decode-target width for a FULL backdrop bitmap — the
+    // width imports and Wallhaven downloads decode at and the width getCachedBitmap
+    // serves. Every backdrop entry is keyed "$fileName|$decodeWidth" (the r12 M-4
+    // width-partitioned cache); the import/download write sites used the BARE
+    // fileName, which no loadBackdropBitmap read could ever hit — the same bitmap
+    // landed under two keys and post-restart reads missed it.
+    private const val FULL_BACKDROP_WIDTH_PX = 1920
+
+    private fun backdropCacheKey(fileName: String, decodeWidthPx: Int): String =
+        "$fileName|$decodeWidthPx"
+
     private fun iconsDir(context: Context): File =
         File(context.filesDir, "icons").apply { if (!exists()) mkdirs() }
 
@@ -257,7 +268,11 @@ object AssetRepository {
 
     fun getCachedBitmap(fileName: String): Bitmap? {
         if (fileName.isBlank()) return null
-        return bitmapMemCache.get(fileName)
+        // Round-16 F2: reads the FULL-width entry — the one import/download now write
+        // and loadBackdropBitmap(FULL_BACKDROP_WIDTH_PX) re-creates after a restart.
+        // Width-specific consumers (the backdrop browser's previews) keep going through
+        // loadBackdropBitmap with their own decode width.
+        return bitmapMemCache.get(backdropCacheKey(fileName, FULL_BACKDROP_WIDTH_PX))
     }
 
     fun loadBackdropBitmap(
@@ -273,7 +288,7 @@ object AssetRepository {
         // r12 M-4: the decode width is part of the key — the backdrop browser's 480px
         // previews used to be stored under the bare fileName, so the hero renderer's
         // full-width load cache-hit the thumbnail and drew the wallpaper upscaled ~3x.
-        val cacheKey = "$fileName|$maxWidthPx"
+        val cacheKey = backdropCacheKey(fileName, maxWidthPx)
         bitmapMemCache.get(cacheKey)?.let {
             onLoaded(it)
             return
@@ -305,7 +320,7 @@ object AssetRepository {
                     BitmapFactory.decodeStream(it, null, boundsOpts)
                 }
                 val decodeOpts = BitmapFactory.Options().apply {
-                    inSampleSize = calculateSampleSize(boundsOpts.outWidth, boundsOpts.outHeight, 1920)
+                    inSampleSize = calculateSampleSize(boundsOpts.outWidth, boundsOpts.outHeight, FULL_BACKDROP_WIDTH_PX)
                 }
                 val rawBmp = appCtx.contentResolver.openInputStream(uri)?.use {
                     BitmapFactory.decodeStream(it, null, decodeOpts)
@@ -334,7 +349,10 @@ object AssetRepository {
                 var wroteOk = false
                 FileOutputStream(tmp).use { fos -> wroteOk = bmp.compress(Bitmap.CompressFormat.JPEG, 90, fos) }
                 if (wroteOk && tmp.renameTo(outFile)) {
-                    bitmapMemCache.put(fileName, bmp)
+                    // Round-16 F2: the full-width entry — the key loadBackdropBitmap
+                    // reads and getCachedBitmap serves (the bare fileName was written
+                    // here before, unreachable by either reader of the same bitmap).
+                    bitmapMemCache.put(backdropCacheKey(fileName, FULL_BACKDROP_WIDTH_PX), bmp)
                     fileName
                 } else {
                     // Rename failure gets ONE guarded fallback write (itself checked);
@@ -349,7 +367,7 @@ object AssetRepository {
                         }
                     }
                     if (fallbackOk) {
-                        bitmapMemCache.put(fileName, bmp)
+                        bitmapMemCache.put(backdropCacheKey(fileName, FULL_BACKDROP_WIDTH_PX), bmp)
                         fileName
                     } else {
                         outFile.delete()
@@ -510,7 +528,7 @@ object AssetRepository {
         }
         ioPool.execute {
             val saved = runCatching {
-                val bmp = httpGetBitmap(item.fullUrl, maxWidthPx = 1920) ?: return@runCatching null
+                val bmp = httpGetBitmap(item.fullUrl, maxWidthPx = FULL_BACKDROP_WIDTH_PX) ?: return@runCatching null
                 // Compress into a tmp file + rename so an interrupted download can never
                 // leave a truncated JPEG that the exists() fast path then reports as done.
                 // Round-14 M-5+L-1+L-2: the compress RESULT is checked (false = stream
@@ -521,7 +539,8 @@ object AssetRepository {
                 var wroteOk = false
                 FileOutputStream(tmp).use { fos -> wroteOk = bmp.compress(Bitmap.CompressFormat.JPEG, 90, fos) }
                 if (wroteOk && tmp.renameTo(destFile)) {
-                    bitmapMemCache.put(fileName, bmp)
+                    // Round-16 F2: the full-width entry (see importLocalImage's twin).
+                    bitmapMemCache.put(backdropCacheKey(fileName, FULL_BACKDROP_WIDTH_PX), bmp)
                     fileName
                 } else {
                     tmp.delete()
@@ -532,7 +551,7 @@ object AssetRepository {
                         }
                     }
                     if (fallbackOk) {
-                        bitmapMemCache.put(fileName, bmp)
+                        bitmapMemCache.put(backdropCacheKey(fileName, FULL_BACKDROP_WIDTH_PX), bmp)
                         fileName
                     } else {
                         destFile.delete()

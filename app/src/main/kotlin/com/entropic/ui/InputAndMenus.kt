@@ -1407,81 +1407,114 @@ object DesktopPopovers {
         store: EntropicStore,
         hardware: HardwareBridge
     ) {
-        // Refresh only what this popover shows. Full refreshAll() did a synchronous
-        // Shizuku provider binder round-trip (plus the whole telemetry sweep) on the
-        // UI thread every time the tray Bluetooth glyph was clicked.
+        // Round-16 F1: the refresh kicked here now enumerates the bonded set on
+        // HardwareBridge's ioPool — the tray click no longer holds the UI thread on
+        // the Bluetooth-stack binder round-trip (twice over, counting the deleted
+        // getPairedBluetoothDevices call). The popover renders from the store and
+        // re-renders its lists when the async result lands (the volume popover's
+        // r12 L-2 listener pattern, signature-gated so telemetry ticks rebuild
+        // nothing).
         hardware.refreshBluetooth()
         val theme = store.theme
-        val rt = store.runtime
         val box = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
 
-        box.addView(TextView(context).apply {
-            text = if (rt.bluetoothEnabled) "Bluetooth & Peripherals" else "Bluetooth Off"
+        val titleTv = TextView(context).apply {
             textSize = 15f
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             setTextColor(safeColor(theme.textPrimary))
-        })
-
-        val hidLine = buildString {
-            append(if (rt.hasMouse) "Mouse: Connected" else "Mouse: None")
-            append("  •  ")
-            append(if (rt.hasKeyboard) "Keyboard: Connected" else "Keyboard: None")
         }
-        box.addView(TextView(context).apply {
-            text = hidLine
+        box.addView(titleTv)
+
+        val hidTv = TextView(context).apply {
             textSize = 11.5f
             setTextColor(safeColor(theme.accent))
             setPadding(0, context.dp(4), 0, context.dp(10))
-        })
-
-        val paired = hardware.getPairedBluetoothDevices()
-        val activeList = rt.connectedBtDevices
-
-        if (activeList.isNotEmpty()) {
-            box.addView(TextView(context).apply {
-                text = "Active"
-                textSize = 10.5f
-                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                setTextColor(safeColor(theme.textMuted))
-                setPadding(0, 0, 0, context.dp(4))
-            })
-            activeList.take(5).forEach { name ->
-                box.addView(TextView(context).apply {
-                    text = "●  $name"
-                    textSize = 12.5f
-                    setTextColor(DatumTokens.PROVEN)
-                    setPadding(context.dp(4), context.dp(3), 0, context.dp(3))
-                })
-            }
         }
+        box.addView(hidTv)
 
-        val otherPaired = paired.filter { !it.connected }
-        if (otherPaired.isNotEmpty()) {
-            box.addView(TextView(context).apply {
-                text = "Paired"
-                textSize = 10.5f
-                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                setTextColor(safeColor(theme.textMuted))
-                setPadding(0, context.dp(8), 0, context.dp(4))
-            })
-            otherPaired.take(5).forEach { dev ->
-                box.addView(TextView(context).apply {
-                    text = "○  ${dev.name}"
+        val listContainer = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        box.addView(listContainer)
+
+        fun renderBtState() {
+            val rt = store.runtime
+            titleTv.text = if (rt.bluetoothEnabled) "Bluetooth & Peripherals" else "Bluetooth Off"
+            hidTv.text = buildString {
+                append(if (rt.hasMouse) "Mouse: Connected" else "Mouse: None")
+                append("  •  ")
+                append(if (rt.hasKeyboard) "Keyboard: Connected" else "Keyboard: None")
+            }
+            listContainer.removeAllViews()
+            val activeList = rt.connectedBtDevices
+            if (activeList.isNotEmpty()) {
+                listContainer.addView(TextView(context).apply {
+                    text = "Active"
+                    textSize = 10.5f
+                    typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                    setTextColor(safeColor(theme.textMuted))
+                    setPadding(0, 0, 0, context.dp(4))
+                })
+                activeList.take(5).forEach { name ->
+                    listContainer.addView(TextView(context).apply {
+                        text = "●  $name"
+                        textSize = 12.5f
+                        setTextColor(DatumTokens.PROVEN)
+                        setPadding(context.dp(4), context.dp(3), 0, context.dp(3))
+                    })
+                }
+            }
+
+            // Round-16 F1: the paired list comes from the store (bonded names
+            // enumerated off the UI thread); connected matching is case-insensitive,
+            // exactly as the deleted getPairedBluetoothDevices did it.
+            val otherPaired = rt.pairedBtDevices.filter { p ->
+                activeList.none { it.equals(p, ignoreCase = true) }
+            }.sortedBy { it.lowercase(Locale.getDefault()) }
+            if (otherPaired.isNotEmpty()) {
+                listContainer.addView(TextView(context).apply {
+                    text = "Paired"
+                    textSize = 10.5f
+                    typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                    setTextColor(safeColor(theme.textMuted))
+                    setPadding(0, context.dp(8), 0, context.dp(4))
+                })
+                otherPaired.take(5).forEach { name ->
+                    listContainer.addView(TextView(context).apply {
+                        text = "○  $name"
+                        textSize = 12f
+                        setTextColor(safeColor(theme.textMuted))
+                        setPadding(context.dp(4), context.dp(2), 0, context.dp(2))
+                    })
+                }
+            }
+
+            if (activeList.isEmpty() && otherPaired.isEmpty()) {
+                listContainer.addView(TextView(context).apply {
+                    text = "Open Bluetooth Settings to pair or connect devices."
                     textSize = 12f
                     setTextColor(safeColor(theme.textMuted))
-                    setPadding(context.dp(4), context.dp(2), 0, context.dp(2))
+                    setPadding(0, context.dp(2), 0, context.dp(6))
                 })
             }
         }
 
-        if (activeList.isEmpty() && otherPaired.isEmpty()) {
-            box.addView(TextView(context).apply {
-                text = "Open Bluetooth Settings to pair or connect devices."
-                textSize = 12f
-                setTextColor(safeColor(theme.textMuted))
-                setPadding(0, context.dp(2), 0, context.dp(6))
-            })
+        // r12 L-2 discipline: store listeners fire on every telemetry tick while the
+        // popover is open — gate the rebuild on the BT-relevant state actually changing.
+        var lastBtSig = ""
+        fun computeBtSig(): String {
+            val rt = store.runtime
+            return "${rt.bluetoothEnabled}|${rt.connectedBtDevices.joinToString(",")}" +
+                "|${rt.pairedBtDevices.joinToString(",")}|${rt.hasMouse}|${rt.hasKeyboard}"
         }
+        renderBtState()
+        lastBtSig = computeBtSig()
+        val btListener: () -> Unit = {
+            val sig = computeBtSig()
+            if (sig != lastBtSig) {
+                lastBtSig = sig
+                renderBtState()
+            }
+        }
+        store.addListener(btListener)
 
         box.addView(makeChipBtn(context, theme, "Pair / Manage Devices", accent = true) {
             dismiss()
@@ -1493,7 +1526,8 @@ object DesktopPopovers {
             ).apply { topMargin = context.dp(10) }
         })
 
-        showAnchored(context, anchorRoot, anchorView, theme, widthDp = 280, content = box)
+        val popup = showAnchored(context, anchorRoot, anchorView, theme, widthDp = 280, content = box)
+        popup.setOnDismissListener { store.removeListener(btListener) }
     }
 
     fun showClockPopover(

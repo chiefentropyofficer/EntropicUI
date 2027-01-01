@@ -2,6 +2,14 @@
 
 Session history moved out of `README.md`, which describes only what the system is today.
 
+## Unreleased — Audit Round 16
+
+| # | Severity | Issue | Resolution |
+|---|----------|-------|------------|
+| F1 | Low-Medium | `adapter.bondedDevices` ran a synchronous Bluetooth-stack binder round-trip on the UI thread on every tray click (twice over, counting the popover's own paired enumeration), plus every BT broadcast and audio-callback refresh | Bonded-set enumeration moved to HardwareBridge's ioPool; the bonded list lands in `RuntimeState.pairedBtDevices` (state re-checked at post time so a mid-task BT-off never publishes stale enabled data); the Bluetooth popover renders from the store and re-renders via a signature-gated listener (the volume popover's r12 L-2 pattern) — `getPairedBluetoothDevices()`/`BluetoothDeviceSummary` deleted |
+| F2 | Low | Bitmap cache keys were split-brained: import/download wrote the bare `fileName` while reads used `fileName\|width` — the same bitmap landed under two keys, and no `loadBackdropBitmap` read could ever hit the import's entry | One canonical `"$fileName\|$decodeWidth"` key: import/download write the full-width (1920) entry, `getCachedBitmap` serves that entry, and post-restart the canvas render's full-width entry serves tiles and the studio skeleton too (previously each decoded its own width) |
+| F3 | Low | Drop-folder SAF grants were taken on every folder pick and never released — persisted-grant slot bleed (512 per app) and read access kept alive on abandoned folders | The previous folder's grant is released (guarded; same-folder re-picks skip it) before the new one is taken |
+
 ## Unreleased — Audit Rounds 13–15
 
 Incremental audit-driven repair rounds over the Desktop Overhaul below, applied via

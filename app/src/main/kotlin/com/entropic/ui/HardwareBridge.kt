@@ -49,12 +49,6 @@ enum class PowerAction {
     SHUTDOWN
 }
 
-data class BluetoothDeviceSummary(
-    val name: String,
-    val address: String,
-    val connected: Boolean
-)
-
 /**
  * Privacy-locked optional AccessibilityService enabling single-click Sleep,
  * native Power Dialog fallback, and MagicOS Recents trigger without Shizuku.
@@ -773,64 +767,88 @@ class HardwareBridge(
     fun refreshBluetooth() {
         val adapter = bluetoothManager?.adapter
         val enabled = adapter?.isEnabled == true
-        val connectedNames = mutableListOf<String>()
 
-        if (enabled) {
-            // Pull active BT audio devices without requiring extra runtime grants
-            val audioDevices = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-            audioDevices.forEach { dev ->
-                val isBt = dev.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
-                    dev.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
-                    // Round-7 L-7: named constant under the API 31 guard (mirrors
-                    // classifyRoute's style) instead of the magic 26 literal — the
-                    // constant is a compile-time inlined int, so this is runtime-safe
-                    // on API 30 where the type can never be reported anyway.
-                    (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                        dev.type == AudioDeviceInfo.TYPE_BLE_HEADSET)
-                if (isBt) {
-                    val label = dev.productName?.toString()?.trim().orEmpty()
-                    if (label.isNotBlank() && !connectedNames.contains(label)) {
-                        connectedNames.add(label)
-                    }
+        if (!enabled) {
+            store.updateRuntime {
+                it.copy(
+                    bluetoothEnabled = false,
+                    connectedBtDevices = emptyList(),
+                    pairedBtDevices = emptyList()
+                )
+            }
+            return
+        }
+
+        // Pull active BT audio devices without requiring extra runtime grants. This
+        // half reads the audio manager's local device cache and stays on the caller's
+        // thread; only the display names are captured here.
+        val audioBtNames = mutableListOf<String>()
+        val audioDevices = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+        audioDevices.forEach { dev ->
+            val isBt = dev.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                dev.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                // Round-7 L-7: named constant under the API 31 guard (mirrors
+                // classifyRoute's style) instead of the magic 26 literal — the
+                // constant is a compile-time inlined int, so this is runtime-safe
+                // on API 30 where the type can never be reported anyway.
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                    dev.type == AudioDeviceInfo.TYPE_BLE_HEADSET)
+            if (isBt) {
+                val label = dev.productName?.toString()?.trim().orEmpty()
+                if (label.isNotBlank() && !audioBtNames.contains(label)) {
+                    audioBtNames.add(label)
                 }
             }
-            // Pull active Bluetooth HID peripherals (mouse/keyboard) matched against bonded BT devices
-            if (hasBluetoothConnectPermission()) {
-                val bondedNames = runCatching {
+        }
+
+        // Round-16 F1: the bonded-set enumeration is a synchronous Bluetooth-stack
+        // binder round-trip — it used to run on the caller's thread (the UI thread
+        // for every BT broadcast, audio-callback path, and tray click; twice per
+        // click counting getPairedBluetoothDevices). It now runs on this bridge's
+        // ioPool and lands through the store like every other telemetry consumer.
+        ioPool.execute {
+            val bondedPermitted = hasBluetoothConnectPermission()
+            val bondedDevices = if (bondedPermitted) {
+                runCatching {
                     @Suppress("MissingPermission")
-                    adapter?.bondedDevices.orEmpty().mapNotNull { it.name?.trim()?.lowercase() }.toSet()
+                    adapter?.bondedDevices.orEmpty()
                 }.getOrDefault(emptySet())
+            } else emptySet()
+            val bondedLowerNames = bondedDevices.mapNotNull { it.name?.trim()?.lowercase() }.toSet()
+            // The paired list the Bluetooth popover renders from the store — a
+            // nameless bonded device falls back to its address so the row stays
+            // visible (the deleted getPairedBluetoothDevices' display contract).
+            val pairedNames = bondedDevices.map { dev ->
+                dev.name?.trim()?.takeIf { it.isNotBlank() } ?: dev.address
+            }
+
+            val connectedNames = audioBtNames.toMutableList()
+            // Pull active Bluetooth HID peripherals (mouse/keyboard) matched against bonded BT devices
+            if (bondedPermitted) {
                 for (id in inputManager.inputDeviceIds) {
                     val dev = inputManager.getInputDevice(id) ?: continue
                     if (dev.isVirtual || !dev.isExternal) continue
                     val n = dev.name?.trim().orEmpty()
-                    if (n.isNotBlank() && bondedNames.contains(n.lowercase()) && !connectedNames.contains(n)) {
+                    if (n.isNotBlank() && bondedLowerNames.contains(n.lowercase()) && !connectedNames.contains(n)) {
                         connectedNames.add(n)
                     }
                 }
             }
+            // Re-check the adapter state at post time: if BT turned OFF between the
+            // caller's check and this task's completion, publishing the task's
+            // enabled=true snapshot would overwrite the OFF broadcast's disabled
+            // update with stale data (the ioPool task lands after it).
+            val stillEnabled = adapter?.isEnabled == true
+            mainHandler.post {
+                store.updateRuntime {
+                    it.copy(
+                        bluetoothEnabled = stillEnabled,
+                        connectedBtDevices = if (stillEnabled) connectedNames else emptyList(),
+                        pairedBtDevices = if (stillEnabled) pairedNames else emptyList()
+                    )
+                }
+            }
         }
-
-        store.updateRuntime {
-            it.copy(bluetoothEnabled = enabled, connectedBtDevices = connectedNames)
-        }
-    }
-
-    fun getPairedBluetoothDevices(): List<BluetoothDeviceSummary> {
-        val adapter = bluetoothManager?.adapter ?: return emptyList()
-        if (!adapter.isEnabled || !hasBluetoothConnectPermission()) return emptyList()
-        val connectedSet = store.runtime.connectedBtDevices.map { it.lowercase() }.toSet()
-        return runCatching {
-            @Suppress("MissingPermission")
-            adapter.bondedDevices.orEmpty().map { dev ->
-                val name = dev.name?.ifBlank { dev.address } ?: dev.address
-                BluetoothDeviceSummary(
-                    name = name,
-                    address = dev.address,
-                    connected = connectedSet.contains(name.lowercase())
-                )
-            }.sortedWith(compareByDescending<BluetoothDeviceSummary> { it.connected }.thenBy { it.name.lowercase() })
-        }.getOrDefault(emptyList())
     }
 
     private fun refreshBatterySticky() {

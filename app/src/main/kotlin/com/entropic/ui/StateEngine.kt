@@ -671,6 +671,11 @@ data class RuntimeState(
     val wifiLevel: Int = 0,
     val bluetoothEnabled: Boolean = false,
     val connectedBtDevices: List<String> = emptyList(),
+    // Round-16 F1: bonded (paired) Bluetooth device names — enumerated on HardwareBridge's
+    // ioPool (the Bluetooth-stack binder round-trip no longer runs on the UI thread per
+    // tray click) and rendered by the Bluetooth popover from the store, like every
+    // other telemetry consumer.
+    val pairedBtDevices: List<String> = emptyList(),
     val hasMouse: Boolean = false,
     val hasKeyboard: Boolean = false,
     val batteryPct: Int = 100,
