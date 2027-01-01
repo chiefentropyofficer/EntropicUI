@@ -234,8 +234,13 @@ class SearchCapsuleOverlay(
         capsuleContainer.visibility = GONE
 
         searchInput?.let { et ->
-            if (et.text.isNotEmpty()) et.setText("")
+            // r11 H-1: drop focus BEFORE clearing the text. setText("") fires the
+            // TextWatcher synchronously; while the field still held focus its guard
+            // (hasFocus() || isResultsVisible) was satisfied, re-entering runQuery("")
+            // and resurrecting the results panel this collapse had just hidden — on
+            // EVERY dismissal with a non-empty query.
             et.clearFocus()
+            if (et.text.isNotEmpty()) et.setText("")
             val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
             imm?.hideSoftInputFromWindow(et.windowToken, 0)
         }
