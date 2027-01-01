@@ -2,6 +2,12 @@
 
 Session history moved out of `README.md`, which describes only what the system is today.
 
+## Unreleased — R11 Cross-Repo Audit (EntropicCast R11-F1)
+
+| # | Severity | Issue | Resolution |
+|---|----------|-------|------------|
+| F-1 | Low | `probeSnapshot` still read the phantom telemetry columns `bitrate_kbps` / `fps` / `last_write_ms` — keys EntropicCast deliberately removed in its P-5 fix ("nothing ever produced them"); the guarded `getColumnIndex` reads silently returned 0 and the three `EntropicCastSnapshot` fields had zero consumers anywhere in the UI | The three reads, the three snapshot fields, and the now-unused `floatCol` helper are removed, mirroring the cast side's P-5 pruning |
+
 ## Unreleased — R10 Cross-Repo Sizing (EntropicCast audit item)
 
 | # | Severity | Issue | Resolution |

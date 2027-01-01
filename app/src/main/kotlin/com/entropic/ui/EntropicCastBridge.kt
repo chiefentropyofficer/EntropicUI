@@ -31,9 +31,9 @@ data class EntropicCastSnapshot(
     val targetName: String = "",
     val activePack: String = "",
     val sealed: Boolean = false,
-    val bitrateKbps: Int = 0,
-    val fps: Float = 0f,
-    val lastWriteMs: Float = 0f,
+    // R11-F1: bitrate_kbps / fps / last_write_ms removed — phantom telemetry keys
+    // the cast side pruned in its P-5 fix ("nothing ever produced them"); the
+    // guarded getColumnIndex reads silently returned 0 and nothing consumed them.
     val verifiedLive: Boolean = false,
     val activeSsid: String = "",
     val activeFingerprint: String = "",
@@ -199,9 +199,6 @@ object EntropicCastBridge {
         var targetName = ""
         var activePack = ""
         var sealed = false
-        var bitrateKbps = 0
-        var fps = 0f
-        var lastWriteMs = 0f
         var verifiedLive = false
         var activeSsid = ""
         var activeFp = ""
@@ -232,17 +229,10 @@ object EntropicCastBridge {
                         val idx = c.getColumnIndex(name)
                         return if (idx >= 0 && !c.isNull(idx)) c.getInt(idx) else 0
                     }
-                    fun floatCol(name: String): Float {
-                        val idx = c.getColumnIndex(name)
-                        return if (idx >= 0 && !c.isNull(idx)) c.getFloat(idx) else 0f
-                    }
                     phase = strCol("phase").ifBlank { PHASE_IDLE }
                     targetName = strCol("active_target")
                     activePack = strCol("active_pack")
                     sealed = intCol("sealed") != 0
-                    bitrateKbps = intCol("bitrate_kbps")
-                    fps = floatCol("fps")
-                    lastWriteMs = floatCol("last_write_ms")
                     verifiedLive = intCol("verified_live") != 0
                     activeSsid = strCol("active_ssid")
                     activeFp = strCol("active_fingerprint")
@@ -276,9 +266,6 @@ object EntropicCastBridge {
             targetName = targetName,
             activePack = activePack,
             sealed = sealed,
-            bitrateKbps = bitrateKbps,
-            fps = fps,
-            lastWriteMs = lastWriteMs,
             verifiedLive = verifiedLive,
             activeSsid = activeSsid,
             activeFingerprint = activeFp,
