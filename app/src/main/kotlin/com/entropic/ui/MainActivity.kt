@@ -650,8 +650,12 @@ class MainActivity : Activity() {
             if (cached != null) {
                 canvasWallpaperView.setImageBitmap(cached)
             } else {
-                AssetRepository.loadBackdropBitmap(this, theme.canvasImageFile, maxWidthPx = 1920) { bmp ->
-                    if (bmp != null && !isDestroyed) {
+                val wantedFile = theme.canvasImageFile
+                AssetRepository.loadBackdropBitmap(this, wantedFile, maxWidthPx = 1920) { bmp ->
+                    // Round-7 L-6: a rapid wallpaper change can race this decode — apply
+                    // the bitmap only if the theme still wants THIS file, else the next
+                    // render flashes the superseded wallpaper for a frame.
+                    if (bmp != null && !isDestroyed && store.theme.canvasImageFile == wantedFile) {
                         canvasWallpaperView.setImageBitmap(bmp)
                     }
                 }
@@ -934,7 +938,9 @@ class MainActivity : Activity() {
                     false
                 }
                 setOnFocusChangeListener { _, hasFocus ->
-                    background = if (hasFocus) focusBg else idleBg
+                    // Round-7 L-5: symmetric with makeRailTextSegment — losing focus must
+                    // not drop a still-hovered segment to the flat idle background.
+                    background = if (hasFocus) focusBg else if (isHovered) hoverBg else idleBg
                 }
                 addView(object : View(this@MainActivity) {
                     private val d = GlyphDrawable(TrayGlyph.SEARCH, fgColor, accentColor)
