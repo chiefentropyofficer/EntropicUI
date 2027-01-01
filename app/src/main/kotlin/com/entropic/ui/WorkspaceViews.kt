@@ -584,6 +584,13 @@ class FloatingDockView(
                         // 105/110ms hand-off overlap. Outline shadow colors are forced
                         // transparent (set at construction) so the DATUM zero-shadow
                         // language still holds.
+                        // Cancel the in-flight exit animator FIRST: its .translationZ(0f)
+                        // ValueAnimator knows nothing about the direct 2dp set below (the
+                        // enter chain animates scale/translation, not translationZ), so
+                        // re-hovering inside the 110ms exit window would otherwise let
+                        // the running animator keep writing 0f frames over the promoted
+                        // value while the pin is still hovered.
+                        v.animate().cancel()
                         v.translationZ = context.dpF(2f)
                         v.animate().scaleX(hoverFactor).scaleY(hoverFactor)
                             .translationX(tx).translationY(ty).setDuration(105L).start()
@@ -591,6 +598,10 @@ class FloatingDockView(
                         if (dockConfig.dockShowLabelsOnHover) onHoverAppLabel(appName)
                     }
                     MotionEvent.ACTION_HOVER_EXIT -> {
+                        // Step down to 1dp BEFORE starting the decay so the exiting pin
+                        // is strictly below the newly entered pin (2dp) from frame 0 —
+                        // decaying straight from 2dp would tie the two on frame 0.
+                        v.translationZ = context.dpF(1f)
                         v.animate().scaleX(1f).scaleY(1f)
                             .translationX(0f).translationY(0f)
                             // Demote at the END of the shrink so the still-magnified icon
