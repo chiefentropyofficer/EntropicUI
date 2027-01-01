@@ -380,7 +380,8 @@ class AppDrawerOverlay(
             )
             selectedCategory == CAT_RECENT -> {
                 val map = allApps.associateBy { it.launchKey }
-                recentOrder.mapNotNull { map[it] }.ifEmpty { allApps.take(12) }
+                recentOrder.mapNotNull { key -> map[key] ?: AppCatalog.getApp(context, key) }
+                    .ifEmpty { allApps.take(12) }
             }
             selectedCategory == CAT_ALL -> allApps
             else -> allApps.filter { it.category.name == selectedCategory }
@@ -642,8 +643,12 @@ class AppDrawerOverlay(
             }
         }
 
-        // Recent section
-        val recentApps = recentKeys.mapNotNull { appByKey[it] }.filter { rec ->
+        // Recent section — a recent key recorded under an alias component that has
+        // since been disabled in EntropicLinux resolves through the full key map
+        // (which registers both forms) instead of vanishing from Recents.
+        val recentApps = recentKeys.mapNotNull { key ->
+            appByKey[key] ?: if (AppCatalog.hasSnapshot()) AppCatalog.getApp(context, key) else null
+        }.filter { rec ->
             pinnedApps.none { it.launchKey == rec.launchKey }
         }.take(5)
         if (recentApps.isNotEmpty()) {

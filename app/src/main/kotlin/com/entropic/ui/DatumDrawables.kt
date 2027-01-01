@@ -2,9 +2,9 @@ package com.entropic.ui
 
 import android.content.Context
 import android.graphics.Color
+import android.graphics.RectF
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.LayerDrawable
 
 /**
  * Pure Android SDK drawable factory implementing ENTROPIC // DATUM primitives.
@@ -35,6 +35,12 @@ object DatumDrawables {
     /**
      * Produces a flat surface with selective 1dp directional hairline seams.
      * Used for welded rail buttons, dock strips, and seam-locked L1/L2 sheets.
+     *
+     * Implemented via a purpose-built drawable: the old LayerDrawable construction
+     * stacked a full-bounds OPAQUE rule layer under the fill, so any non-opaque fill
+     * (Color.TRANSPARENT rows, user-tuned dockAlpha) let the rule color bleed across
+     * the whole view — the same class of bug as the round-5 selectionRow tick. The
+     * rule is now painted as edge bands only.
      */
     fun hairlineBorder(
         context: Context,
@@ -50,35 +56,13 @@ object DatumDrawables {
         freeCornerBottomLeftDp: Float = 0f
     ): Drawable {
         val strokePx = context.dpF(DatumTokens.RULE_STROKE_DP).toInt().coerceAtLeast(1)
-        val ruleLayer = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            setColor(ruleColor)
-            cornerRadii = floatArrayOf(
-                context.dpF(clampRadiusDp(freeCornerTopLeftDp)), context.dpF(clampRadiusDp(freeCornerTopLeftDp)),
-                context.dpF(clampRadiusDp(freeCornerTopRightDp)), context.dpF(clampRadiusDp(freeCornerTopRightDp)),
-                context.dpF(clampRadiusDp(freeCornerBottomRightDp)), context.dpF(clampRadiusDp(freeCornerBottomRightDp)),
-                context.dpF(clampRadiusDp(freeCornerBottomLeftDp)), context.dpF(clampRadiusDp(freeCornerBottomLeftDp))
-            )
-        }
-        val fillLayer = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            setColor(bgColor)
-            cornerRadii = floatArrayOf(
-                context.dpF(clampRadiusDp(freeCornerTopLeftDp)), context.dpF(clampRadiusDp(freeCornerTopLeftDp)),
-                context.dpF(clampRadiusDp(freeCornerTopRightDp)), context.dpF(clampRadiusDp(freeCornerTopRightDp)),
-                context.dpF(clampRadiusDp(freeCornerBottomRightDp)), context.dpF(clampRadiusDp(freeCornerBottomRightDp)),
-                context.dpF(clampRadiusDp(freeCornerBottomLeftDp)), context.dpF(clampRadiusDp(freeCornerBottomLeftDp))
-            )
-        }
-        return LayerDrawable(arrayOf(ruleLayer, fillLayer)).apply {
-            setLayerInset(
-                1,
-                if (left) strokePx else 0,
-                if (top) strokePx else 0,
-                if (right) strokePx else 0,
-                if (bottom) strokePx else 0
-            )
-        }
+        val radii = floatArrayOf(
+            context.dpF(clampRadiusDp(freeCornerTopLeftDp)), context.dpF(clampRadiusDp(freeCornerTopLeftDp)),
+            context.dpF(clampRadiusDp(freeCornerTopRightDp)), context.dpF(clampRadiusDp(freeCornerTopRightDp)),
+            context.dpF(clampRadiusDp(freeCornerBottomRightDp)), context.dpF(clampRadiusDp(freeCornerBottomRightDp)),
+            context.dpF(clampRadiusDp(freeCornerBottomLeftDp)), context.dpF(clampRadiusDp(freeCornerBottomLeftDp))
+        )
+        return HairlineBorderDrawable(bgColor, ruleColor, top, bottom, left, right, strokePx, radii)
     }
 
     /**
@@ -143,6 +127,10 @@ object DatumDrawables {
  * Renders the DATUM selection-row contract: opaque [bgColor] ground, translucent
  * [signalWash] tint across the row, a solid [signalColor] 2dp left tick, and an
  * optional 1dp [bottomRuleColor] rule inside the bottom edge.
+ *
+ * [setAlpha] modulates every layer: setColor() on a Paint replaces its alpha byte, so
+ * the requested modulation is stored and re-applied proportionally to each color's
+ * own alpha on every draw.
  */
 private class SelectionRowDrawable(
     private val bgColor: Int,
@@ -156,29 +144,122 @@ private class SelectionRowDrawable(
     private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
         style = android.graphics.Paint.Style.FILL
     }
+    private var alphaMod = 255
+
+    private fun applyColor(color: Int) {
+        paint.color = color
+        if (alphaMod != 255) {
+            paint.alpha = (alphaMod * Color.alpha(color)) / 255
+        }
+    }
 
     override fun draw(canvas: android.graphics.Canvas) {
         val w = bounds.width().toFloat()
         val h = bounds.height().toFloat()
         if (w <= 0f || h <= 0f) return
-        paint.color = bgColor
+        applyColor(bgColor)
         canvas.drawRect(0f, 0f, w, h, paint)
         if (signalWash != Color.TRANSPARENT) {
-            paint.color = signalWash
+            applyColor(signalWash)
             canvas.drawRect(0f, 0f, w, h, paint)
         }
         if (tickPx > 0) {
-            paint.color = signalColor
+            applyColor(signalColor)
             canvas.drawRect(0f, 0f, tickPx.toFloat(), h, paint)
         }
         if (rulePx > 0) {
-            paint.color = bottomRuleColor
+            applyColor(bottomRuleColor)
             canvas.drawRect(0f, h - rulePx, w, h, paint)
         }
     }
 
     override fun setAlpha(alpha: Int) {
-        paint.alpha = alpha
+        alphaMod = alpha.coerceIn(0, 255)
+        invalidateSelf()
+    }
+
+    override fun setColorFilter(colorFilter: android.graphics.ColorFilter?) {
+        paint.colorFilter = colorFilter
+        invalidateSelf()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity(): Int = android.graphics.PixelFormat.TRANSLUCENT
+
+    override fun getIntrinsicWidth(): Int = -1
+    override fun getIntrinsicHeight(): Int = -1
+}
+
+/**
+ * Flat surface with selective hairline seams: paints [bgColor] (any alpha, including
+ * fully transparent) across the rounded bounds, then paints 1dp [ruleColor] bands
+ * along the requested edges by clipping the same rounded rect — the seam follows the
+ * corner arcs exactly and nothing shows through where it shouldn't.
+ */
+private class HairlineBorderDrawable(
+    private val bgColor: Int,
+    private val ruleColor: Int,
+    private val top: Boolean,
+    private val bottom: Boolean,
+    private val left: Boolean,
+    private val right: Boolean,
+    private val strokePx: Int,
+    private val radii: FloatArray
+) : Drawable() {
+
+    private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        style = android.graphics.Paint.Style.FILL
+    }
+    private var alphaMod = 255
+
+    private fun applyColor(color: Int) {
+        paint.color = color
+        if (alphaMod != 255) {
+            paint.alpha = (alphaMod * Color.alpha(color)) / 255
+        }
+    }
+
+    override fun draw(canvas: android.graphics.Canvas) {
+        val w = bounds.width().toFloat()
+        val h = bounds.height().toFloat()
+        if (w <= 0f || h <= 0f) return
+        if (bgColor != Color.TRANSPARENT) {
+            applyColor(bgColor)
+            canvas.drawRoundRect(0f, 0f, w, h, radii[0], radii[1], paint)
+        }
+        if (!top && !bottom && !left && !right) return
+        applyColor(ruleColor)
+        // Each seam band gets its own save/clip/restore: successive clipRect calls
+        // INTERSECT, so combining bands in one clip would cancel them out. Clipping
+        // the same rounded rect to a band makes the seam follow the corner arcs.
+        val band = RectF()
+        if (left) {
+            band.set(0f, 0f, strokePx.toFloat(), h)
+            drawSeam(canvas, band, w, h)
+        }
+        if (top) {
+            band.set(0f, 0f, w, strokePx.toFloat())
+            drawSeam(canvas, band, w, h)
+        }
+        if (right) {
+            band.set(w - strokePx, 0f, w, h)
+            drawSeam(canvas, band, w, h)
+        }
+        if (bottom) {
+            band.set(0f, h - strokePx, w, h)
+            drawSeam(canvas, band, w, h)
+        }
+    }
+
+    private fun drawSeam(canvas: android.graphics.Canvas, band: RectF, w: Float, h: Float) {
+        val saved = canvas.save()
+        canvas.clipRect(band)
+        canvas.drawRoundRect(0f, 0f, w, h, radii[0], radii[1], paint)
+        canvas.restoreToCount(saved)
+    }
+
+    override fun setAlpha(alpha: Int) {
+        alphaMod = alpha.coerceIn(0, 255)
         invalidateSelf()
     }
 

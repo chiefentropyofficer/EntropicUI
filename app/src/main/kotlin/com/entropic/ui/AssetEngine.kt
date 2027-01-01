@@ -159,8 +159,20 @@ object AssetRepository {
         return null
     }
 
+    // Keys whose downloaded SVG fails to parse: without negative caching, every bind
+    // retried the network round-trip forever (fetch → write → parse-fail → self-heal
+    // delete → refetch...). Bounded so a transient parse failure doesn't poison a key
+    // for the process lifetime.
+    private val unparseableIconKeys = java.util.Collections.newSetFromMap(
+        java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+    )
+
     fun loadIconSvg(context: Context, iconKey: String, onLoaded: (ParsedSvg?) -> Unit) {
         if (iconKey.isBlank()) {
+            onLoaded(null)
+            return
+        }
+        if (iconKey in unparseableIconKeys) {
             onLoaded(null)
             return
         }
@@ -188,8 +200,19 @@ object AssetRepository {
                     val url = "https://api.iconify.design/${parts[0]}/${parts[1]}.svg"
                     svgXml = httpGetString(url)
                     if (!svgXml.isNullOrBlank() && svgXml.contains("<svg")) {
-                        writeTextAtomically(file, svgXml)
                         parsed = MiniSvgParser.parse(svgXml)
+                        if (parsed != null) {
+                            // Persist only PARSEABLE downloads: writing first and parsing
+                            // later left unparseable files that the self-heal deletes, so
+                            // every bind refetched them.
+                            writeTextAtomically(file, svgXml)
+                        } else {
+                            unparseableIconKeys.add(iconKey)
+                            if (unparseableIconKeys.size > 64) {
+                                // Crude bound: drop the set and let live keys retry.
+                                unparseableIconKeys.clear()
+                            }
+                        }
                     }
                 }
             }

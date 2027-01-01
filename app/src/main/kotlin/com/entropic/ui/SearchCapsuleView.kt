@@ -227,13 +227,15 @@ class SearchCapsuleOverlay(
     private fun computeExpandedLeftForCurrentAxis(): Boolean {
         val cfg = store.layout.search
         if (!cfg.expandLeftOnRight || width <= 0) return false
+        // Mirror the ACTUAL placement model (positionCapsule), not a hypothetical
+        // dock-anchored float: on non-compact screens the pill is welded right-of-center
+        // (`width - capW - 120dp`), compact screens pin it to the left edge. The old
+        // heuristic asked the dock-anchor solver, whose results were always at/left-of
+        // horizontal center — so expandLeftOnRight never fired despite the pill
+        // rendering in the right half.
         val capW = computeTargetCapsuleWidthPx()
-        val safePx = context.dp(store.layout.scales.tvSafeMarginDp)
-        val (sx, _) = SearchGeometrySolver.computeDockLeftAnchor(
-            width, height, capW, computeTargetCapsuleHeightPx(),
-            safePx, topBarRect, dockRect, store.layout.dockEnabled,
-            store.layout.dockPosition, context.dp(10)
-        )
+        val isCompact = width < context.dp(DatumTokens.COMPACT_WIDTH_BREAKPOINT_DP)
+        val sx = if (isCompact) 0 else (width - capW - context.dp(120)).coerceIn(0, max(0, width - capW))
         return sx + capW * 0.5f >= width * 0.5f
     }
 

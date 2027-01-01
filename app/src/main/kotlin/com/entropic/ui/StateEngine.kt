@@ -789,7 +789,8 @@ class EntropicStore(private val context: Context) {
 
     fun allAvailableThemes(): List<ThemeState> = ThemePresets.all + customThemes
 
-    fun saveCustomTheme(candidate: ThemeState) {
+    /** Saves [candidate]; returns the NORMALIZED theme actually stored (name de-collided). */
+    fun saveCustomTheme(candidate: ThemeState): ThemeState {
         val baseName = candidate.name.trim().take(40).ifBlank { "Custom ${customThemes.size + 1}" }
         // Never allow a custom theme to shadow a built-in preset's name: Theme Studio's
         // Library classifies rows as custom by name, so a custom saved as "Datum
@@ -802,6 +803,7 @@ class EntropicStore(private val context: Context) {
         customThemes = next
         writeCustomThemesNow()
         notifyListeners()
+        return normalized
     }
 
     fun deleteCustomTheme(name: String) {
@@ -986,11 +988,21 @@ class EntropicStore(private val context: Context) {
         return false
     }
 
+    /**
+     * Pins/unpins [launchKey] from the dock. Distro keys are CANONICALIZED first: a
+     * distro can be referred to by its `entropic-distro:<id>` key or by an enumerated
+     * alias component key (`pkg/cls`), and different entry points historically stored
+     * different forms — pinning one form while the other is present produced two dock
+     * tiles for the same distro. Toggling now removes EVERY key form that resolves to
+     * the same distro before applying the requested state.
+     */
     fun toggleDockPin(launchKey: String): Boolean {
-        val currentlyPinned = layout.dockPackages.contains(launchKey)
+        val canon = EntropicLinuxBridge.canonicalDockKey(launchKey)
+        val canonicalized = layout.dockPackages.map { EntropicLinuxBridge.canonicalDockKey(it) }
+        val currentlyPinned = canonicalized.contains(canon)
         updateLayout(recordUndo = true) { st ->
-            val next = st.dockPackages.toMutableList()
-            if (currentlyPinned) next.remove(launchKey) else next.add(launchKey)
+            val next = st.dockPackages.filterIndexed { idx, _ -> canonicalized[idx] != canon }.toMutableList()
+            if (!currentlyPinned) next.add(canon)
             st.copy(dockPackages = next, dockEnabled = true)
         }
         return !currentlyPinned

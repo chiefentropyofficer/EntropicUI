@@ -283,7 +283,12 @@ object CastDropdownPopover {
                     mainHandler.post {
                         if (closed) return@post
                         currentSsid = snap.activeSsid.ifBlank { wifi.ssid }
-                        savedForSsid = wifi.savedCasts
+                        // checkWifi returns saves for the CURRENT network; when the cast
+                        // is running on a different SSID (network switched mid-cast),
+                        // only rows for the ACTIVE SSID are relevant to the dedup.
+                        savedForSsid = wifi.savedCasts.filter {
+                            it.ssid.isBlank() || it.ssid == currentSsid
+                        }
                         pendingLabel = snap.activeShortLabel.ifBlank { snap.targetName }
                         currentStep = if (
                             snap.isLive && snap.verifiedLive &&

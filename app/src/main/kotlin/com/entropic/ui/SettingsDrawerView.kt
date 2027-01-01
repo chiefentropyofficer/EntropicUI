@@ -184,13 +184,23 @@ class SettingsDrawerOverlay(
         val rt = store.runtime
         return buildString {
             append(th.name).append('|').append(th.canvasBg).append('|').append(th.surfaceBg).append('|')
-            append(th.accent).append('|').append(th.canvasImageFile).append('|')
+            append(th.accent).append('|').append(th.accentSecondary).append('|').append(th.canvasImageFile).append('|')
+            // Theme tokens this drawer's own sliders display: without them the sliders
+            // go stale when the same tokens change through Theme Studio or the JSON
+            // editor while the drawer is open.
+            append(th.heroCornerDp).append('|').append(th.quadrantCornerDp).append('|').append(th.dockCornerDp).append('|')
+            append(th.scrimStrength).append('|').append(th.surfaceAlpha).append('|').append(th.dockAlpha).append('|')
+            append(th.canvasDimAlpha).append('|')
             append(ls.grid.rows).append('x').append(ls.grid.cols).append('|')
             append(ls.trayEnabled).append('|').append(ls.trayItems.joinToString(",") { "${it.id.name}:${it.enabled}" }).append('|')
             append(ls.dockPosition.name).append('|')
             append(ls.dockEnabled).append('|').append(ls.searchEnabled).append('|')
             append(ls.appDrawerEnabled).append('|').append(ls.appDrawerStyle.name).append('|')
             append(ls.search.mode.name).append('|').append(ls.search.expandLeftOnRight).append('|')
+            append(ls.search.widthDp).append('|')
+            // Layout scale sliders + presets mutate these; hashCode covers the whole
+            // ScaleConfig compactly.
+            append(ls.scales.hashCode()).append('|')
             append(ls.audioMode.name).append('|')
             append(ls.activeProfile.name).append('|').append(ls.autoSwitchProfiles).append('|')
             append(ls.use24HourClock).append('|').append(ls.showDateInClock).append('|')
@@ -399,8 +409,18 @@ class SettingsDrawerOverlay(
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
                 searchQuery = s?.toString() ?: ""
                 clearBtn.visibility = if (searchQuery.isNotBlank()) VISIBLE else GONE
-                renderSections(store.theme, store.layout)
-                sectionsScroll.scrollTo(0, 0)
+                // Same drag guard as syncWithState: rebuilding mid-gesture detaches the
+                // in-drag slider, whose onGestureEnd then never fires — the drawer would
+                // stop tracking the store with a dimmed scrim until closed.
+                if (isSliderDragging) {
+                    pendingRebuildAfterDrag = true
+                    // searchQuery isn't part of the structural signature, so force the
+                    // post-gesture rebuild to run with the new filter.
+                    lastStructuralSignature = ""
+                } else {
+                    renderSections(store.theme, store.layout)
+                    sectionsScroll.scrollTo(0, 0)
+                }
             }
             override fun afterTextChanged(s: Editable?) {}
         })

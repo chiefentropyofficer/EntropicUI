@@ -300,7 +300,9 @@ object AppCatalog {
                 result.add(item)
                 keyMap[distro.launchKey] = item
                 if (distro.launchComponent.isNotBlank()) {
-                    keyMap["${EntropicLinuxBridge.PACKAGE_NAME}/${distro.launchComponent}"] = item
+                    // Register under the distro's OWN launch package (forward-compat
+                    // `launch_package` column), not a hardcoded EntropicUI-side guess.
+                    keyMap["${distro.launchPackage}/${distro.launchComponent}"] = item
                 }
             }
         }
@@ -1086,8 +1088,12 @@ object DesktopPopovers {
                 })
                 row.addView(infoCol)
 
-                val pinned = store.layout.dockPackages.contains(d.launchKey) ||
-                    (d.launchComponent.isNotBlank() && store.layout.dockPackages.contains("${EntropicLinuxBridge.PACKAGE_NAME}/${d.launchComponent}"))
+                // Canonical equivalence: dock pins are now stored as entropic-distro keys,
+                // but legacy state may still hold alias component keys for the same
+                // distro — both forms must count as "pinned" for display.
+                val pinned = store.layout.dockPackages.any {
+                    EntropicLinuxBridge.canonicalDockKey(it) == d.launchKey
+                }
                 row.addView(makeChipBtn(context, theme, if (pinned) "Pinned" else "Pin", accent = pinned) {
                     val added = store.toggleDockPin(d.launchKey)
                     Toast.makeText(
@@ -1924,6 +1930,20 @@ object DesktopDialogs {
         }
 
         render("")
+        // Self-recovery: a dialog opened during a catalog-miss window shows "Loading
+        // apps…" and the background reload's completion (appCatalogVersion bump) only
+        // reaches the activity's view tree — this Dialog has its own window. Re-render
+        // once when the catalog lands instead of waiting for the user to type.
+        if (!AppCatalog.hasSnapshot()) {
+            val holder = arrayOfNulls<() -> Unit>(1)
+            val catalogListener: () -> Unit = {
+                if (dialog.isShowing) render(searchBox.text?.toString().orEmpty())
+                holder[0]?.let { AppCatalog.removeOnCatalogLoadedListener(it) }
+            }
+            holder[0] = catalogListener
+            AppCatalog.addOnCatalogLoadedListener(catalogListener)
+            dialog.setOnDismissListener { AppCatalog.removeOnCatalogLoadedListener(catalogListener) }
+        }
         searchBox.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
@@ -2024,7 +2044,13 @@ object DesktopDialogs {
                     }
                 }
                 val displayLbl = if (app.badgeText.isNotBlank()) "${app.label} [${app.badgeText}]" else app.label
-                val isChecked = selected.contains(app.launchKey) ||
+                // Dock pins store the CANONICAL key per distro (entropic-distro:<id>)
+                // so alias-form and distro-form pins refer to the same slot; legacy
+                // state is matched via canonicalDockKey.
+                val rowKey = if (app.isEntropicDistro && app.distroId.isNotBlank()) {
+                    "${EntropicLinuxBridge.DISTRO_KEY_PREFIX}${app.distroId}"
+                } else app.launchKey
+                val isChecked = selected.any { EntropicLinuxBridge.canonicalDockKey(it) == rowKey } ||
                     (!app.isEntropicDistro && selected.contains(app.packageName))
                 val sw = EntropicSwitch(
                     context = context,
@@ -2033,9 +2059,12 @@ object DesktopDialogs {
                     initialChecked = isChecked
                 ) { checked ->
                     if (checked) {
-                        if (!selected.contains(app.launchKey)) selected.add(app.launchKey)
+                        if (selected.none { EntropicLinuxBridge.canonicalDockKey(it) == rowKey }) {
+                            selected.add(rowKey)
+                        }
                     } else {
-                        selected.remove(app.launchKey)
+                        // Remove every stored form that resolves to this row's key.
+                        selected.removeAll { EntropicLinuxBridge.canonicalDockKey(it) == rowKey }
                         if (!app.isEntropicDistro) selected.remove(app.packageName)
                     }
                 }.apply {
@@ -2048,6 +2077,20 @@ object DesktopDialogs {
         }
 
         render("")
+        // Self-recovery: a dialog opened during a catalog-miss window shows "Loading
+        // apps…" and the background reload's completion (appCatalogVersion bump) only
+        // reaches the activity's view tree — this Dialog has its own window. Re-render
+        // once when the catalog lands instead of waiting for the user to type.
+        if (!AppCatalog.hasSnapshot()) {
+            val holder = arrayOfNulls<() -> Unit>(1)
+            val catalogListener: () -> Unit = {
+                if (dialog.isShowing) render(searchBox.text?.toString().orEmpty())
+                holder[0]?.let { AppCatalog.removeOnCatalogLoadedListener(it) }
+            }
+            holder[0] = catalogListener
+            AppCatalog.addOnCatalogLoadedListener(catalogListener)
+            dialog.setOnDismissListener { AppCatalog.removeOnCatalogLoadedListener(catalogListener) }
+        }
         searchBox.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {

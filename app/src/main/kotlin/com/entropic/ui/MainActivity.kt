@@ -725,7 +725,9 @@ class MainActivity : Activity() {
                 false
             }
             setOnFocusChangeListener { _, hasFocus ->
-                background = if (hasFocus) focusBg else idleBg
+                // Symmetric with the hover listener's isFocused guard: losing focus must
+                // not drop a still-hovered segment to the flat idle background.
+                background = if (hasFocus) focusBg else if (isHovered) hoverBg else idleBg
             }
             setOnClickListener { onClick(this) }
 
@@ -1068,8 +1070,23 @@ class MainActivity : Activity() {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 isClickable = true
+                isFocusable = true
                 setPadding(dp(9), dp(6), dp(9), dp(6))
-                background = DatumTokens.flatRect(this@MainActivity, Color.TRANSPARENT, radiusDp = 0f)
+                val batIdle = DatumTokens.flatRect(this@MainActivity, Color.TRANSPARENT, radiusDp = 0f)
+                val batHover = DatumTokens.flatRect(
+                    this@MainActivity, DatumTokens.hoverPlateColor(theme), radiusDp = 0f
+                )
+                background = batIdle
+                setOnHoverListener { _, e ->
+                    when (e.actionMasked) {
+                        MotionEvent.ACTION_HOVER_ENTER -> background = batHover
+                        MotionEvent.ACTION_HOVER_EXIT -> background = if (isFocused) batHover else batIdle
+                    }
+                    false
+                }
+                setOnFocusChangeListener { _, hasFocus ->
+                    background = if (hasFocus || isHovered) batHover else batIdle
+                }
                 val batIconPx = dp(scales.trayIconDp)
                 val g = GlyphDrawable(
                     glyph = TrayGlyph.BATTERY, color = fgColor, accentColor = accentColor,
@@ -1117,9 +1134,12 @@ class MainActivity : Activity() {
                 setOnHoverListener { _, e ->
                     when (e.actionMasked) {
                         MotionEvent.ACTION_HOVER_ENTER -> background = hoverBg
-                        MotionEvent.ACTION_HOVER_EXIT -> background = idleBg
+                        MotionEvent.ACTION_HOVER_EXIT -> background = if (isFocused) hoverBg else idleBg
                     }
                     false
+                }
+                setOnFocusChangeListener { _, hasFocus ->
+                    background = if (hasFocus || isHovered) hoverBg else idleBg
                 }
                 setOnClickListener { anchor ->
                     DesktopPopovers.showClockPopover(this@MainActivity, rootFrame, anchor, store)
@@ -1542,11 +1562,16 @@ class MainActivity : Activity() {
             radiusDp = DatumTokens.RADIUS_WELL_DP
         )
         val safeMargin = dp(store.layout.scales.tvSafeMarginDp)
+        // Absolute (physical) gravity + physical margins: Gravity.START/END flip in RTL
+        // while the horizontal LinearLayout that hosts the dock also mirrors child
+        // order, so a "LEFT" dock physically sits on the right in RTL — the label must
+        // clear the dock's PHYSICAL side, and mixed logical gravity with physical
+        // setMargins landed it on top of the icons.
         val lp = (dockHoverLabel.layoutParams as FrameLayout.LayoutParams).apply {
             gravity = when (store.layout.dockPosition) {
                 DockPosition.BOTTOM -> Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-                DockPosition.LEFT -> Gravity.START or Gravity.BOTTOM
-                DockPosition.RIGHT -> Gravity.END or Gravity.BOTTOM
+                DockPosition.LEFT -> Gravity.LEFT or Gravity.BOTTOM
+                DockPosition.RIGHT -> Gravity.RIGHT or Gravity.BOTTOM
             }
             val dockH = activeDockView?.height ?: dp(64)
             val dockW = activeDockView?.width ?: dp(64)
@@ -1897,7 +1922,17 @@ class MainActivity : Activity() {
                         return@importLocalImage
                     }
                     when (target) {
-                        PendingImageTarget.CanvasWallpaper -> store.updateTheme { it.copy(canvasImageFile = storedFileName) }
+                        PendingImageTarget.CanvasWallpaper -> {
+                            // Route into an open Theme Studio's draft when present (the
+                            // studio's dismiss-revert would otherwise clobber a plain
+                            // store write and discard the user's in-progress edits).
+                            val sink = ThemeStudioModal.canvasImageSink
+                            if (sink != null) {
+                                sink(storedFileName)
+                            } else {
+                                store.updateTheme { it.copy(canvasImageFile = storedFileName) }
+                            }
+                        }
                         is PendingImageTarget.Tile -> updateTile(target.r, target.c, target.sr, target.sc) {
                             it.copy(backdropType = BackdropType.IMAGE_FILE, bgImageFile = storedFileName)
                         }

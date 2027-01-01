@@ -457,7 +457,13 @@ data class ParsedSvg(
     val viewBoxY: Float,
     val viewBoxW: Float,
     val viewBoxH: Float,
-    val shapes: List<SvgShape>
+    val shapes: List<SvgShape>,
+    /**
+     * Transform declared on the ROOT `<svg>` element. Per the SVG spec it applies
+     * OUTSIDE the viewport (viewBox fit) transform, so the parser must not bake it
+     * into shape geometry — MiniSvgDrawable applies it after the fit matrix.
+     */
+    val rootTransform: Matrix? = null
 )
 
 class MiniSvgDrawable(
@@ -484,6 +490,8 @@ class MiniSvgDrawable(
         matrix.reset()
         matrix.setScale(scale, scale)
         matrix.postTranslate(dx, dy)
+        // Root <svg> transform applies outside the viewport transform per spec.
+        svg.rootTransform?.let { matrix.postConcat(it) }
 
         canvas.save()
         if (mirrorHorizontal) {
@@ -553,6 +561,8 @@ object MiniSvgParser {
         // positions its glyph via transform="translate(..)" rendered misplaced/clipped.
         val matrixStack = ArrayDeque<Matrix>().apply { addLast(Matrix()) }
         val shapes = ArrayList<SvgShape>()
+        var sawRootSvg = false
+        var rootTransform: Matrix? = null
 
         for (match in tagRegex.findAll(svgXml)) {
             val isClosing = match.groupValues[1] == "/"
@@ -596,8 +606,17 @@ object MiniSvgParser {
                     )
                 )
                 if (!isSelfClosing) {
-                    pushTransform(matrixStack, attrs["transform"])
+                    if (!sawRootSvg) {
+                        // The ROOT svg's transform applies OUTSIDE the viewport transform
+                        // per spec — keep it aside for MiniSvgDrawable instead of baking
+                        // it into shape geometry. Nested <svg> elements behave like
+                        // groups and keep stacking normally.
+                        rootTransform = parseTransform(attrs["transform"])
+                    } else {
+                        pushTransform(matrixStack, attrs["transform"])
+                    }
                 }
+                sawRootSvg = true
                 continue
             }
 
@@ -685,7 +704,13 @@ object MiniSvgParser {
             val inherited = styleStack.last()
             val rawFill = attrs["fill"] ?: inherited.fill
             val rawStroke = attrs["stroke"] ?: inherited.stroke
-            val strokeW = attrs["stroke-width"]?.toFloatOrNull() ?: inherited.strokeW
+            val rawStrokeW = attrs["stroke-width"]?.toFloatOrNull() ?: inherited.strokeW
+            // Stroke width must follow the transform's scale: baking geometry without
+            // scaling the stroke leaves `scale(.5)` icons outlined at full thickness
+            // (bloated blobs). Approximate the (possibly non-uniform) transform with
+            // sqrt(|det|), the geometric-mean scale of the two axes.
+            val strokeScale = composedScale(composed)
+            val strokeW = rawStrokeW * strokeScale
 
             val isCurrentFill = rawFill == null || rawFill.equals("currentColor", ignoreCase = true)
             val isCurrentStroke = rawStroke != null && rawStroke.equals("currentColor", ignoreCase = true)
@@ -717,7 +742,7 @@ object MiniSvgParser {
             }
         }
 
-        if (shapes.isEmpty()) null else ParsedSvg(vbX, vbY, vbW, vbH, shapes)
+        if (shapes.isEmpty()) null else ParsedSvg(vbX, vbY, vbW, vbH, shapes, rootTransform)
     }.getOrNull()
 
     private fun extractAttrs(raw: String): Map<String, String> {
@@ -743,6 +768,15 @@ object MiniSvgParser {
      * made a no-transform <g> pop its PARENT's transform off the stack on close,
      * misplacing every sibling shape that followed it.
      */
+    /** Geometric-mean scale factor of [m] (1f for identity; sqrt(|det|) otherwise). */
+    private fun composedScale(m: Matrix): Float {
+        val v = FloatArray(9)
+        m.getValues(v)
+        val det = v[Matrix.MSCALE_X] * v[Matrix.MSCALE_Y] - v[Matrix.MSKEW_X] * v[Matrix.MSKEW_Y]
+        val s = kotlin.math.sqrt(kotlin.math.abs(det))
+        return if (s.isFinite() && s > 0f) s else 1f
+    }
+
     private fun pushTransform(stack: ArrayDeque<Matrix>, raw: String?) {
         val composed = Matrix(stack.last())
         parseTransform(raw)?.let { composed.preConcat(it) }
@@ -1429,13 +1463,16 @@ class GlyphButtonView(
             }
             false
         }
+        // Keyboard/DPAD parity: the top-rail text segments show a clear focus wash,
+        // so glyph tray buttons (volume, bluetooth, wifi, settings, power) must too.
+        setOnFocusChangeListener { _, hasFocus -> applyBg(); invalidate() }
     }
 
     private fun applyBg() {
         val accent = safeColor(theme.accent)
         val fill = when {
             highlighted -> withAlpha(accent, 36)
-            hovered -> DatumTokens.hoverPlateColor(theme)
+            hovered || isFocused -> DatumTokens.hoverPlateColor(theme)
             else -> Color.TRANSPARENT
         }
         val stroke = if (highlighted) accent else Color.TRANSPARENT

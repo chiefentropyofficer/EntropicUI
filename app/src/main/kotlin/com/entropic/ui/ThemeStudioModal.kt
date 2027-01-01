@@ -408,6 +408,15 @@ class SkeletonHomePreviewView(
 
 object ThemeStudioModal {
 
+    /**
+     * While a Theme Studio modal is open, imported canvas wallpapers land in its DRAFT
+     * (and refresh the live preview) instead of writing straight to store.theme —
+     * which the dismiss-revert would then clobber. Cleared on dismiss so a picker
+     * result arriving after the studio closed falls back to the plain theme write.
+     */
+    @Volatile
+    var canvasImageSink: ((fileName: String) -> Unit)? = null
+
     fun show(
         context: Context,
         store: EntropicStore,
@@ -491,6 +500,7 @@ object ThemeStudioModal {
         root.addView(header)
 
         dialog.setOnDismissListener {
+            canvasImageSink = null
             if (!appliedAndKept && store.theme != originalTheme) {
                 store.updateTheme(recordUndo = false) { originalTheme }
             }
@@ -570,6 +580,11 @@ object ThemeStudioModal {
             if (livePreviewDesktop) {
                 store.updateTheme(recordUndo = false) { draft }
             }
+        }
+
+        canvasImageSink = { fileName ->
+            draft = draft.copy(canvasImageFile = fileName)
+            refreshPreview()
         }
 
         lateinit var renderActiveTab: () -> Unit
@@ -962,7 +977,10 @@ object ThemeStudioModal {
                 titleText = "Home Screen Wallpaper",
                 allowTransparent = false,
                 onPickLocalFile = {
-                    dialog.dismiss()
+                    // Stay in the studio (same as the Wallhaven/gradient paths): the
+                    // imported file lands in the draft via canvasImageSink; dismissing
+                    // here triggered the dismiss-revert and silently discarded every
+                    // in-progress edit.
                     onPickLocalWallpaper()
                 }
             ) { selection ->
@@ -990,12 +1008,16 @@ object ThemeStudioModal {
                 hint = "Theme name"
             ) { name ->
                 val clean = name.ifBlank { "Custom Theme" }
-                draft = draft.copy(name = clean)
-                originalTheme = draft
-                store.saveCustomTheme(draft)
-                store.updateTheme { draft }
+                // Adopt the STORE-normalized theme (de-collided "(Custom)" suffix, 40-char
+                // truncation): keeping the pre-rename draft would diverge the active
+                // theme from its saved Library row and re-target the next Save As at the
+                // built-in preset's name.
+                val saved = store.saveCustomTheme(draft.copy(name = clean))
+                draft = saved
+                originalTheme = saved
+                store.updateTheme { saved }
                 refreshPreview()
-                Toast.makeText(context, "Saved \"$clean\"", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "Saved \"${saved.name}\"", Toast.LENGTH_SHORT).show()
                 if (activeTab == 2) renderActiveTab()
             }
         }

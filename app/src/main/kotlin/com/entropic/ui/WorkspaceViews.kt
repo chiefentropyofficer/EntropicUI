@@ -579,10 +579,12 @@ class FloatingDockView(
                         // siblings at draw time WITHOUT touching layout. bringToFront()
                         // on this LinearLayout-parented pin reorders mChildren and
                         // requestLayout()s — the hovered icon would physically jump to
-                        // the far end of the dock. Outline shadow colors are forced
+                        // the far end of the dock. 2dp on enter vs the exiting pin's
+                        // decaying 1dp keeps the entering pin strictly above during the
+                        // 105/110ms hand-off overlap. Outline shadow colors are forced
                         // transparent (set at construction) so the DATUM zero-shadow
                         // language still holds.
-                        v.translationZ = context.dpF(1f)
+                        v.translationZ = context.dpF(2f)
                         v.animate().scaleX(hoverFactor).scaleY(hoverFactor)
                             .translationX(tx).translationY(ty).setDuration(105L).start()
                         tickView.animate().alpha(1f).setDuration(105L).start()

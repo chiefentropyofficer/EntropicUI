@@ -129,13 +129,26 @@ class HardwareBridge(
     private var pulseTickCount = 0
 
     // Written on the main thread (dismissCurrentDrop), read on ioPool (scan task) —
-    // @Volatile so the scan never acts on a stale dismissal, and the mtime companion
-    // lets a same-named NEWER APK re-show after a dismissal instead of being
-    // suppressed for the process lifetime.
+    // @Volatile so the scan never acts on a stale dismissal. Suppression matches the
+    // dismissed DOCUMENT (name + tree URI) with an mtime guard: a new drop mints a
+    // different document ID (re-shows regardless of mtime granularity/clock skew), an
+    // in-place replacement of the same document gets a newer mtime (re-shows), and
+    // only the unchanged dismissed document itself stays suppressed.
     @Volatile private var dismissedDropName: String = ""
+    @Volatile private var dismissedDropUri: String = ""
     @Volatile private var dismissedDropAtMs: Long = 0L
     private var linuxObserverRegistered = false
     private var castObserverRegistered = false
+
+    // Held so stop() only clears the static hook when THIS bridge still owns it — an
+    // unconditional null would wipe a replacement bridge's freshly installed callback
+    // if teardown ordering ever interleaves (defensive; standard recreation is
+    // destroy-then-create).
+    private val accessibilityCallback: (Boolean) -> Unit = { active ->
+        mainHandler.post {
+            store.updateRuntime { it.copy(accessibilityActive = active) }
+        }
+    }
 
     private val catalogRefreshRunnable = Runnable { refreshCatalogAndLinuxAsync() }
 
@@ -335,11 +348,7 @@ class HardwareBridge(
         if (started) return
         started = true
 
-        EntropicAccessibilityService.onConnectionChanged = { active ->
-            mainHandler.post {
-                store.updateRuntime { it.copy(accessibilityActive = active) }
-            }
-        }
+        EntropicAccessibilityService.onConnectionChanged = accessibilityCallback
 
         displayManager.registerDisplayListener(displayListener, mainHandler)
         inputManager.registerInputDeviceListener(inputListener, mainHandler)
@@ -415,7 +424,9 @@ class HardwareBridge(
         mainHandler.removeCallbacks(foregroundPulseRunnable)
         mainHandler.removeCallbacks(catalogRefreshRunnable)
         AppCatalog.removeOnCatalogLoadedListener(catalogLoadedListener)
-        EntropicAccessibilityService.onConnectionChanged = null
+        if (EntropicAccessibilityService.onConnectionChanged === accessibilityCallback) {
+            EntropicAccessibilityService.onConnectionChanged = null
+        }
         runCatching { displayManager.unregisterDisplayListener(displayListener) }
         runCatching { inputManager.unregisterInputDeviceListener(inputListener) }
         runCatching { connectivityManager.unregisterNetworkCallback(networkCallback) }
@@ -525,7 +536,12 @@ class HardwareBridge(
 
     fun refreshCastBridgeAsync() {
         ioPool.execute {
-            val prevSig = EntropicCastBridge.latestSnapshot.signature
+            // Compare against the store's APPLIED signature, not latestSnapshot: the
+            // cast dropdown's own 900ms poll rewrites latestSnapshot without ever writing
+            // store.runtime, so a refresh task reading it after a poll sees "no change"
+            // and the rail pill / 1-tap Stop miss live transitions (the exact twin of
+            // the round-5 Linux-side fix).
+            val prevSig = store.runtime.castSignature
             val snap = EntropicCastBridge.probeSnapshot(appCtx)
             val changed = snap.signature != prevSig
             if (snap.installed) {
@@ -907,12 +923,13 @@ class HardwareBridge(
         // ("…Wireless Earbuds", "BT Headphones"), which the old TV-first ordering swallowed
         // — classifying a connected BT route as TV made selectAudioSink(BT) fail and the
         // TV fail-safe forcibly reroute audio away from the user's headphones. Wired/USB
-        // tokens are checked first for the same reason against the BT "headset" keyword.
+        // tokens are checked first for the same reason against the BT "headset" keyword,
+        // and "headphone" must beat the PC tier's "phone" substring the same way.
         val label = (route.name?.toString().orEmpty() + " " + route.id).lowercase()
         return when {
             label.contains("usb") || label.contains("wired") -> AudioSink.PC
             label.contains("bluetooth") || label.contains("a2dp") || label.contains("headset") ||
-                label.contains("buds") || label.contains("earbud") -> AudioSink.BT
+                label.contains("headphone") || label.contains("buds") || label.contains("earbud") -> AudioSink.BT
             label.contains("miracast") || label.contains("cast") || label.contains("tv") ||
                 label.contains("hdmi") || label.contains("submix") || label.contains("wireless display") -> AudioSink.TV
             label.contains("speaker") || label.contains("phone") || label.contains("device") ||
@@ -1216,11 +1233,13 @@ class HardwareBridge(
 
             mainHandler.post {
                 // Suppression is decided on the main thread against the live dismissed
-                // state so a dismissal racing this scan can't resurrect the chip, and a
-                // same-named file with a NEWER mtime than the dismissal (a re-dropped or
-                // updated APK) re-shows instead of being suppressed forever.
+                // state so a dismissal racing this scan can't resurrect the chip: the
+                // same DOCUMENT (name + URI) with an mtime not newer than the dismissal
+                // stays hidden; anything else (a re-dropped file, a replaced-in-place
+                // document) re-shows.
                 val suppressed = found.first.isNotBlank() &&
                     found.first == dismissedDropName &&
+                    found.second == dismissedDropUri &&
                     found.third <= dismissedDropAtMs
                 val name = if (suppressed) "" else found.first
                 val fileUri = if (suppressed) "" else found.second
@@ -1233,6 +1252,7 @@ class HardwareBridge(
 
     fun dismissCurrentDrop() {
         dismissedDropName = store.runtime.latestDropApkName
+        dismissedDropUri = store.runtime.latestDropApkUri
         dismissedDropAtMs = System.currentTimeMillis()
         store.updateRuntime { it.copy(latestDropApkName = "", latestDropApkUri = "") }
     }

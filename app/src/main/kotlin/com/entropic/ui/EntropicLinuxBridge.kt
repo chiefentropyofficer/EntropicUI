@@ -231,10 +231,16 @@ object EntropicLinuxBridge {
                 while (c.moveToNext()) {
                     val id = c.optStr(idxId)
                     if (id.isBlank()) continue
+                    // launch_package first: a RELATIVE launch_component (".GentooAlias")
+                    // belongs to the row's own launch package, not always to
+                    // com.entropic.linux — expanding against the wrong package breaks
+                    // alias matching, icons, and the launch fallback for forward-compat
+                    // providers that declare one.
+                    val launchPkg = c.optStr(idxPkg).ifBlank { PACKAGE_NAME }
                     val rawComp = c.optStr(idxComp)
                     val fullComp = when {
                         rawComp.isBlank() -> knownDistroIdToAlias[id].orEmpty()
-                        rawComp.startsWith(".") -> "$PACKAGE_NAME$rawComp"
+                        rawComp.startsWith(".") -> "$launchPkg$rawComp"
                         else -> rawComp
                     }
                     val phase = c.optStr(idxPhase)
@@ -251,7 +257,7 @@ object EntropicLinuxBridge {
                             isDeployed = c.optBool(idxDeployed),
                             runtimeEngine = c.optStr(idxEngine),
                             gpuBackend = c.optStr(idxGpu),
-                            launchPackage = c.optStr(idxPkg).ifBlank { PACKAGE_NAME },
+                            launchPackage = launchPkg,
                             launchComponent = fullComp,
                             summary = c.optStr(idxSummary),
                             isRunning = running,
@@ -281,6 +287,36 @@ object EntropicLinuxBridge {
 
     fun findDistro(distroId: String): EntropicDistroEntry? =
         latestSnapshot.distros.firstOrNull { it.id == distroId }
+
+    /**
+     * Canonical dock-pin key for any launch key that refers to a distro:
+     * `entropic-distro:<id>` in every case — distro launch keys already are that form,
+     * and enumerated `<activity-alias>` component keys (`pkg/cls`) resolve through
+     * the provider snapshot. Non-distro keys return unchanged. Without this, the same
+     * distro could be pinned under BOTH forms by different entry points (dock picker
+     * stores the alias key, the Systems popover stores the distro key) and render
+     * twice in the dock.
+     */
+    fun canonicalDockKey(key: String): String {
+        if (isDistroLaunchKey(key)) return key
+        if (!key.contains("/")) return key
+        val cn = ComponentName.unflattenFromString(key) ?: return key
+        if (cn.packageName != PACKAGE_NAME) {
+            // Forward-compat providers may host aliases in another package; the
+            // snapshot match is in-memory (no binder) and covers those.
+            latestSnapshot.distros.firstOrNull { d ->
+                d.launchPackage == cn.packageName &&
+                    d.launchComponent.isNotBlank() &&
+                    (d.launchComponent == cn.className || cn.className.endsWith(d.launchComponent))
+            }?.let { return DISTRO_KEY_PREFIX + it.id }
+            return key
+        }
+        val distroId = latestSnapshot.distros.firstOrNull { d ->
+            d.launchComponent.isNotBlank() &&
+                (d.launchComponent == cn.className || cn.className.endsWith(d.launchComponent))
+        }?.id ?: knownAliasToDistroId[cn.className] ?: return key
+        return DISTRO_KEY_PREFIX + distroId
+    }
 
     fun loadDistroIcon(context: Context, distro: EntropicDistroEntry): Drawable {
         // 1. Custom icon URI served by EntropicLinux v1.0.0 provider (if configured)
