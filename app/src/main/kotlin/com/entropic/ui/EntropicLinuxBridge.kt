@@ -351,6 +351,22 @@ object EntropicLinuxBridge {
     }
 
     /**
+     * Human-readable fallback label for a raw dock key when the catalog cannot resolve
+     * it (round-9 L-1 — primarily the cold-start prewarm window): plain package names
+     * shorten to their last segment, distro keys (`entropic-distro:<id>`) strip the
+     * prefix and prettify the id, and everything else (legacy alias component keys
+     * included) keeps the old last-dot-segment behavior.
+     */
+    fun fallbackDockLabel(key: String): String = when {
+        isDistroLaunchKey(key) ->
+            extractDistroId(key).replace('_', ' ')
+                .replaceFirstChar { it.uppercaseChar() }
+                .ifBlank { key }
+        key.contains('.') -> key.substringAfterLast('.')
+        else -> key
+    }
+
+    /**
      * Decodes [uriStr] into [customIconCache] unless already cached. Returns the
      * (cached or freshly decoded) bitmap, or null when the provider read/decode fails.
      * Round-7 M-2: extracted so EVERY decode site is explicitly background — main-thread

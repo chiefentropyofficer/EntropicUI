@@ -1392,7 +1392,9 @@ class MainActivity : Activity() {
                 // Round-8 M-1: cold-start guard — the bottom-dock render runs inside the
                 // catalog prewarm window on every launch; heal on the appCatalogVersion bump.
                 val app = if (AppCatalog.hasSnapshot()) AppCatalog.getApp(this, pkg) else null
-                val label = app?.label ?: pkg.substringAfterLast('.')
+                // Round-9 L-1: distro keys contain no dot, so the old substringAfterLast('.')
+                // rendered the full raw `entropic-distro:<id>` for one cold-start render.
+                val label = app?.label ?: EntropicLinuxBridge.fallbackDockLabel(pkg)
                 val isLiveDistro = app?.isRunning == true
                 val slot = FrameLayout(this).apply {
                     isClickable = true

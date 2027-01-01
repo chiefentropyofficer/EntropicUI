@@ -353,9 +353,14 @@ class TileCardView(
         // Round-8 L-6: the tile is focusable (keyboard/DPAD reachable) but announced
         // nothing to TalkBack. Prefer the persisted title, then the live app label,
         // then an explicit slot description.
+        // Round-9 L-1: during the cold-start prewarm window boundApp is null even for
+        // BOUND tiles — announce a neutral loading label instead of wrongly calling
+        // them "Unbound". Once the catalog is warm, a null boundApp on a keyed slot
+        // really is unresolvable and keeps the explicit wording.
         contentDescription = when {
             spec.title.isNotBlank() -> spec.title
             boundApp != null -> boundApp.label
+            spec.packageName.isNotBlank() && !AppCatalog.hasSnapshot() -> "Loading application"
             spec.packageName.isNotBlank() -> "Unbound application slot"
             else -> "Empty workspace slot"
         }
@@ -520,7 +525,9 @@ class FloatingDockView(
             // package-derived label + placeholder plate for one render, then heal on the
             // catalog bump.
             val app = if (AppCatalog.hasSnapshot()) AppCatalog.getApp(context, pkg) else null
-            val appName = app?.label ?: pkg
+            // Round-9 L-1: prettified distro-key fallback (feeds the hover label and
+            // contentDescription too) instead of the raw `entropic-distro:<id>`.
+            val appName = app?.label ?: EntropicLinuxBridge.fallbackDockLabel(pkg)
 
             val itemContainer = FrameLayout(context).apply {
                 clipChildren = false
