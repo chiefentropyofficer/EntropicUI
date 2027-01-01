@@ -149,17 +149,14 @@ object AssetRepository {
         iconKey.replace(":", "__").replace("/", "_") + ".svg"
 
     fun getCachedSvg(context: Context, iconKey: String): ParsedSvg? {
+        // r11 L-6: memory-cache-only on purpose. This used to read the icon file and
+        // run the full tag/attr regex parse on the CALLER's thread (main, for tile
+        // binds) after every eviction from the count-bounded memory cache — cold-start
+        // jank for a grid of icons, tens of ms per bind for large ones. Misses now go
+        // through loadIconSvg's ioPool path (file read + parse + post back); every
+        // synchronous caller already had that async fallback wired.
         if (iconKey.isBlank()) return null
-        svgMemCache.get(iconKey)?.let { return it }
-        val file = File(iconsDir(context), iconFileName(iconKey))
-        if (file.exists()) {
-            val parsed = MiniSvgParser.parse(runCatching { file.readText() }.getOrDefault(""))
-            if (parsed != null) {
-                svgMemCache.put(iconKey, parsed)
-                return parsed
-            }
-        }
-        return null
+        return svgMemCache.get(iconKey)
     }
 
     // Keys whose downloaded SVG fails to parse: without negative caching, every bind
@@ -216,6 +213,17 @@ object AssetRepository {
                                 unparseableIconKeys.clear()
                             }
                         }
+                    } else {
+                        // r11 L-5: a failed fetch (offline, DNS, 404) or a 200 body with
+                        // no <svg (captive-portal intercept, proxy error page) is
+                        // negative-cached too — without this, every later bind of the
+                        // key repeated the full network round trip (9s connect / 12s
+                        // read timeouts) on ioPool for the process lifetime. The 64-entry
+                        // bound self-heals transient failures once churn clears the set.
+                        unparseableIconKeys.add(iconKey)
+                        if (unparseableIconKeys.size > 64) {
+                            unparseableIconKeys.clear()
+                        }
                     }
                 }
             }
@@ -262,7 +270,11 @@ object AssetRepository {
             onLoaded(null)
             return
         }
-        bitmapMemCache.get(fileName)?.let {
+        // r12 M-4: the decode width is part of the key — the backdrop browser's 480px
+        // previews used to be stored under the bare fileName, so the hero renderer's
+        // full-width load cache-hit the thumbnail and drew the wallpaper upscaled ~3x.
+        val cacheKey = "$fileName|$maxWidthPx"
+        bitmapMemCache.get(cacheKey)?.let {
             onLoaded(it)
             return
         }
@@ -270,7 +282,7 @@ object AssetRepository {
         ioPool.execute {
             val file = File(backdropsDir(appCtx), fileName)
             val bmp = if (file.exists()) decodeSampledFile(file, maxWidthPx) else null
-            if (bmp != null) bitmapMemCache.put(fileName, bmp)
+            if (bmp != null) bitmapMemCache.put(cacheKey, bmp)
             mainHandler.post { onLoaded(bmp) }
         }
     }
