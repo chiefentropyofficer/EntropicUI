@@ -90,14 +90,36 @@ object CastDropdownPopover {
             Thread(r, "entropic-cast-ui").apply { isDaemon = true }
         }
 
+    /**
+     * Round-19 M-6: the poison swap, factored out of bgExecute so the live
+     * poll's hang watchdog (round-19 M-7) can trigger it too. shutdownNow()
+     * DRAINS the executor's queue — its return list is every task still
+     * waiting behind the hung read. Round-18 L-5 discarded that list, so a
+     * queued USER action (a Save Cast tapped while the live poll's read hung
+     * at t0) vanished with no toast and no dismiss — its whole result post
+     * lived inside the dropped task. The drained wrappers are re-dispatched
+     * on the fresh executor, in order; a drained task is by definition
+     * unstarted, so its wrapper body (budget + stamp publish, task, guarded
+     * finally) runs exactly once — just later, on a healthy thread. The
+     * marker is zeroed here because the abandoned read no longer owns it;
+     * its own finally is round-19 M-5's compare-and-clear, so it can never
+     * zero a live task's stamp either way. Main-thread only (every dispatch
+     * site and the hang watchdog are main-thread).
+     */
+    private fun swapPoisonedExecutor() {
+        val drained = runCatching { bgExecutor.shutdownNow() }.getOrDefault(emptyList<Runnable>())
+        bgExecutor = newPopoverExecutor()
+        bgTaskStartMs = 0L
+        drained.forEach { bgExecutor.execute(it) }
+    }
+
     private fun bgExecute(task: () -> Unit) = bgExecute(POISON_MS, task)
 
     private fun bgExecute(poisonMs: Long, task: () -> Unit) {
         val runningSinceMs = bgTaskStartMs
         val runningPoisonMs = bgTaskPoisonMs
         if (runningSinceMs != 0L && SystemClock.elapsedRealtime() - runningSinceMs > runningPoisonMs) {
-            runCatching { bgExecutor.shutdownNow() }
-            bgExecutor = newPopoverExecutor()
+            swapPoisonedExecutor()
         }
         bgExecutor.execute {
             // Publish the budget BEFORE the start stamp so the poison check never
