@@ -681,6 +681,10 @@ object IconifyBrowserModal {
 
         val cellMap = HashMap<String, Pair<SvgCanvasView, Pair<String, ParsedSvg>?>>()
         val cachedXmlMap = HashMap<String, Pair<String, ParsedSvg>>()
+        // Round-7 L-8: a card tapped before its batch chunk landed dismisses the dialog
+        // immediately — remember the pick so the chunk callback still persists the SVG
+        // (the consumer would otherwise re-download from Iconify what we had in hand).
+        var pendingIconPick: String? = null
 
         fun runSearch(query: String) {
             val gen = searchGen.incrementAndGet()
@@ -688,6 +692,7 @@ object IconifyBrowserModal {
             gridContainer.removeAllViews()
             cellMap.clear()
             cachedXmlMap.clear()
+            pendingIconPick = null
 
             AssetRepository.searchIconify(query, limit = 36) { result ->
                 if (gen != searchGen.get() || !dialog.isShowing) return@searchIconify
@@ -744,6 +749,8 @@ object IconifyBrowserModal {
                                     val ready = cachedXmlMap[key]
                                     if (ready != null) {
                                         AssetRepository.saveIconSvgToCache(context, key, ready.first, ready.second)
+                                    } else {
+                                        pendingIconPick = key
                                     }
                                     dialog.dismiss()
                                     onSelected(key)
@@ -775,6 +782,16 @@ object IconifyBrowserModal {
                     }
 
                     AssetRepository.fetchIconifyBatch(icons) { chunk ->
+                        // L-8: honor a pending early-card-click even though the dialog is
+                        // already dismissing — the isShowing guard below would otherwise
+                        // drop the user's pick and force the consumer to re-download the
+                        // SVG it had in hand.
+                        pendingIconPick?.let { pick ->
+                            chunk[pick]?.let { pair ->
+                                AssetRepository.saveIconSvgToCache(context, pick, pair.first, pair.second)
+                            }
+                            if (pick in chunk) pendingIconPick = null
+                        }
                         if (gen != searchGen.get() || !dialog.isShowing) return@fetchIconifyBatch
                         chunk.forEach { (k, pair) ->
                             cachedXmlMap[k] = pair
