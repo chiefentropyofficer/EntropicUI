@@ -466,8 +466,10 @@ class SearchCapsuleOverlay(
                     executeSelectedResult(); true
                 } else false
             }
-            et.attachDesktopContextMenu { x, y -> showCapsuleContextMenu(x, y) }
-
+            // r11 L-12: no desktop context menu on the EditText itself — consuming the
+            // touch long-press here killed the platform paste/select menu, leaving
+            // touch-only users no way to paste into the search field. The capsule
+            // container keeps the menu.
             searchInput = et
             clearButton = clr
             capsuleContainer.setOnClickListener {
@@ -518,6 +520,12 @@ class SearchCapsuleOverlay(
 
         val actions = listOf(
             ContextAction("Choose Icon (Iconify)") { onRequestIconPicker() },
+            // r11 L-8: the toggle those computed vals were built for — without this
+            // entry, capsule mode was unreachable in-app (settable only via JSON import)
+            // and nextMode/nextModeLabel were dead code.
+            ContextAction(nextModeLabel) {
+                store.updateLayout { st -> st.copy(search = st.search.copy(mode = nextMode)) }
+            },
             ContextAction("Search Settings", dividerAbove = true) { onOpenSettingsSection("search") },
             // Capsule is welded flush below Band 1 by design; only its geometry is user-tunable.
             ContextAction("Reset Size") {
