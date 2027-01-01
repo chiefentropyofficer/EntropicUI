@@ -471,7 +471,16 @@ object EntropicLinuxBridge {
             return
         }
         val targetClasses = if (safe2d) {
-            listOf(CONTROL_TRAMPOLINE_CLASS, TRAMPOLINE_CLASS)
+            // Round-10 L-3: UI_ACTION_SAFE_2D is a control action — sendDistroAction's
+            // doctrine sends it exclusively through the control trampoline, and this
+            // list used to disagree by also retrying the LAUNCH trampoline on failure.
+            // A legacy EntropicLinux (predating DistroControlTrampolineActivity) ignores
+            // the unrecognized UI_ACTION extra and treats the start as a plain launch:
+            // the user's explicit "Launch in Safe 2D" silently became a full session —
+            // the one outcome the mode exists to prevent on GPUs that cannot survive it.
+            // Control trampoline only; failure falls through to the alias/Console tail
+            // below, exactly the degradation sendDistroAction prescribes.
+            listOf(CONTROL_TRAMPOLINE_CLASS)
         } else {
             listOf(TRAMPOLINE_CLASS)
         }
