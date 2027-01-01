@@ -204,6 +204,13 @@ class MainActivity : Activity() {
         searchOverlay.handleEscape()
         if (appDrawerOverlay.isOpen) appDrawerOverlay.close()
         if (settingsOverlay.isDrawerOpen) settingsOverlay.close()
+        // Round-10 L-1: HOME means "give me the desktop" — the dismissals above closed
+        // every in-window overlay but left the modal dialogs (pickers, audio wizard,
+        // Theme Studio, JSON editors, confirms) covering it, inconsistent with the
+        // back/escape stack and with this intent's own meaning. Dismissing here runs
+        // the dismiss listeners too — pickers detach their global catalog listeners
+        // and the studio reverts cleanly — the same teardown the destroy path enjoys.
+        ModalDialogRegistry.dismissAll()
     }
 
     override fun onDestroy() {
