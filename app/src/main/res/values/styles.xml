@@ -41,7 +41,7 @@
         <item name="android:colorAccent">@color/datum_signal</item>
         <item name="android:textColorPrimary">@color/datum_ink</item>
         <item name="android:textColorSecondary">@color/datum_ink_secondary</item>
-        <item name="android:windowSoftInputMode">adjustNothing</item>
+        <item name="android:windowSoftInputMode">stateHidden|adjustNothing</item>
     </style>
 
 </resources>
