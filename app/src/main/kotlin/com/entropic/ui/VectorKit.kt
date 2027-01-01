@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorFilter
+import android.graphics.DashPathEffect
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
@@ -449,6 +450,8 @@ class GlyphDrawable(
     override fun setColorFilter(colorFilter: ColorFilter?) {
         strokePaint.colorFilter = colorFilter
         fillPaint.colorFilter = colorFilter
+        // r11 L-7: parity with setAlpha's round-7 L-2 fix — invalidate on filter change.
+        invalidateSelf()
     }
 
     @Deprecated("Deprecated in Java")
@@ -464,7 +467,9 @@ data class SvgShape(
     val fillColor: Int?,
     val strokeColor: Int?,
     val strokeWidth: Float,
-    val usesCurrentColor: Boolean
+    val usesCurrentColor: Boolean,
+    /** r12 L-7: dash pattern in user units, pre-scaled by the transform's stroke scale. */
+    val dashArray: List<Float>? = null
 )
 
 data class ParsedSvg(
@@ -546,6 +551,14 @@ class MiniSvgDrawable(
                 drawPaint.style = Paint.Style.STROKE
                 applyPaintColor(effectiveStroke)
                 drawPaint.strokeWidth = max(1f, shape.strokeWidth * scale)
+                // r12 L-7: the dash pattern (transform-scaled at parse, fit-scaled here)
+                // — dasharray icons used to stroke as solid lines. drawPaint is shared
+                // across every shape, so solid strokes reset the effect each shape.
+                drawPaint.pathEffect = shape.dashArray
+                    ?.map { it * scale }
+                    ?.filter { it > 0f }
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.let { floats -> DashPathEffect(floats.toFloatArray(), 0f) }
                 canvas.drawPath(transformedPath, drawPaint)
             }
         }
@@ -559,6 +572,10 @@ class MiniSvgDrawable(
 
     override fun setColorFilter(colorFilter: ColorFilter?) {
         drawPaint.colorFilter = colorFilter
+        // r11 L-7: parity with setAlpha's round-7 L-2 fix — without invalidateSelf a
+        // filter applied to a live drawable repaints only at the next unrelated
+        // invalidation.
+        invalidateSelf()
     }
 
     @Deprecated("Deprecated in Java")
@@ -572,8 +589,16 @@ object MiniSvgParser {
     private data class GroupStyle(
         val fill: String?,
         val stroke: String?,
-        val strokeW: Float
+        val strokeW: Float,
+        val dash: List<Float>? = null
     )
+
+    /** r12 L-7: stroke-dasharray values — "none"/unparseable/non-positive → null (inherit). */
+    private fun parseDashArray(raw: String?): List<Float>? {
+        if (raw.isNullOrBlank() || raw.equals("none", ignoreCase = true)) return null
+        val vals = raw.split(Regex("[\\s,]+")).mapNotNull { it.toFloatOrNull() }
+        return if (vals.isNotEmpty() && vals.all { it > 0f }) vals else null
+    }
 
     fun parse(svgXml: String): ParsedSvg? = runCatching {
         var vbX = 0f
@@ -598,7 +623,9 @@ object MiniSvgParser {
             val isSelfClosing = match.groupValues[4] == "/"
 
             if (isClosing) {
-                if (tag == "g" && styleStack.size > 1) {
+                // r11 L-4: </svg> pops the style stack like </g> — the nested-svg branch
+                // pushes a group-style entry that previously never popped.
+                if ((tag == "g" || tag == "svg") && styleStack.size > 1) {
                     styleStack.removeLast()
                 }
                 if ((tag == "g" || tag == "svg") && matrixStack.size > 1) {
@@ -610,30 +637,41 @@ object MiniSvgParser {
             val attrs = extractAttrs(rawAttrs)
 
             if (tag == "svg") {
-                val vb = attrs["viewBox"] ?: attrs["viewbox"]
-                if (!vb.isNullOrBlank()) {
-                    val parts = vb.trim().split(Regex("""[\s,]+""")).mapNotNull { it.toFloatOrNull() }
-                    if (parts.size == 4 && parts[2] > 0f && parts[3] > 0f) {
-                        vbX = parts[0]
-                        vbY = parts[1]
-                        vbW = parts[2]
-                        vbH = parts[3]
+                // r11 L-4: only the ROOT svg establishes the viewport (a nested svg's
+                // viewBox used to overwrite the root's, corrupting every later fit),
+                // and only the root RESETS the style stack — a nested <svg> pushes a
+                // group-style entry derived from the ENCLOSING group (styleStack.last,
+                // not .first, which wiped every enclosing <g> style so later shapes
+                // lost their inherited fill/stroke). Its closing tag pops both stacks
+                // like a group's; self-closing svgs push nothing.
+                val nested = sawRootSvg
+                if (!nested) {
+                    val vb = attrs["viewBox"] ?: attrs["viewbox"]
+                    if (!vb.isNullOrBlank()) {
+                        val parts = vb.trim().split(Regex("""[\s,]+""")).mapNotNull { it.toFloatOrNull() }
+                        if (parts.size == 4 && parts[2] > 0f && parts[3] > 0f) {
+                            vbX = parts[0]
+                            vbY = parts[1]
+                            vbW = parts[2]
+                            vbH = parts[3]
+                        }
+                    } else {
+                        attrs["width"]?.replace("px", "")?.toFloatOrNull()?.let { if (it > 0f) vbW = it }
+                        attrs["height"]?.replace("px", "")?.toFloatOrNull()?.let { if (it > 0f) vbH = it }
                     }
-                } else {
-                    attrs["width"]?.replace("px", "")?.toFloatOrNull()?.let { if (it > 0f) vbW = it }
-                    attrs["height"]?.replace("px", "")?.toFloatOrNull()?.let { if (it > 0f) vbH = it }
                 }
-                val base = styleStack.first()
-                styleStack.clear()
-                styleStack.addLast(
-                    GroupStyle(
-                        fill = attrs["fill"] ?: base.fill,
-                        stroke = attrs["stroke"] ?: base.stroke,
-                        strokeW = attrs["stroke-width"]?.toFloatOrNull() ?: base.strokeW
-                    )
-                )
                 if (!isSelfClosing) {
-                    if (!sawRootSvg) {
+                    val base = if (nested) styleStack.last() else styleStack.first()
+                    if (!nested) styleStack.clear()
+                    styleStack.addLast(
+                        GroupStyle(
+                            fill = attrs["fill"] ?: base.fill,
+                            stroke = attrs["stroke"] ?: base.stroke,
+                            strokeW = attrs["stroke-width"]?.toFloatOrNull() ?: base.strokeW,
+                            dash = parseDashArray(attrs["stroke-dasharray"]) ?: base.dash
+                        )
+                    )
+                    if (!nested) {
                         // The ROOT svg's transform applies OUTSIDE the viewport transform
                         // per spec — keep it aside for MiniSvgDrawable instead of baking
                         // it into shape geometry. Nested <svg> elements behave like
@@ -654,7 +692,8 @@ object MiniSvgParser {
                         GroupStyle(
                             fill = attrs["fill"] ?: parent.fill,
                             stroke = attrs["stroke"] ?: parent.stroke,
-                            strokeW = attrs["stroke-width"]?.toFloatOrNull() ?: parent.strokeW
+                            strokeW = attrs["stroke-width"]?.toFloatOrNull() ?: parent.strokeW,
+                            dash = parseDashArray(attrs["stroke-dasharray"]) ?: parent.dash
                         )
                     )
                     pushTransform(matrixStack, attrs["transform"])
@@ -732,12 +771,15 @@ object MiniSvgParser {
             val rawFill = attrs["fill"] ?: inherited.fill
             val rawStroke = attrs["stroke"] ?: inherited.stroke
             val rawStrokeW = attrs["stroke-width"]?.toFloatOrNull() ?: inherited.strokeW
+            val rawDash = parseDashArray(attrs["stroke-dasharray"]) ?: inherited.dash
             // Stroke width must follow the transform's scale: baking geometry without
             // scaling the stroke leaves `scale(.5)` icons outlined at full thickness
             // (bloated blobs). Approximate the (possibly non-uniform) transform with
             // sqrt(|det|), the geometric-mean scale of the two axes.
             val strokeScale = composedScale(composed)
             val strokeW = rawStrokeW * strokeScale
+            // r12 L-7: dash lengths follow the same transform scaling as strokeW.
+            val dash = rawDash?.map { it * strokeScale }
 
             val isCurrentFill = rawFill == null || rawFill.equals("currentColor", ignoreCase = true)
             val isCurrentStroke = rawStroke != null && rawStroke.equals("currentColor", ignoreCase = true)
@@ -763,7 +805,8 @@ object MiniSvgParser {
                         fillColor = fillInt,
                         strokeColor = strokeInt,
                         strokeWidth = strokeW,
-                        usesCurrentColor = isCurrentFill || isCurrentStroke
+                        usesCurrentColor = isCurrentFill || isCurrentStroke,
+                        dashArray = dash
                     )
                 )
             }
