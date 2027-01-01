@@ -644,6 +644,9 @@ class SearchCapsuleOverlay(
         selectedIndex = 0
         isResultsVisible = true
         positionAndRenderResults()
+        // r11 M-4: only a NEW query snaps to the top; selection stepping scrolls its
+        // row into view instead of resetting the scroll.
+        resultsScroll.post { resultsScroll.scrollTo(0, 0) }
     }
 
     private fun fuzzyScore(query: String, primary: String, secondary: String): Int {
@@ -699,12 +702,16 @@ class SearchCapsuleOverlay(
         renderResultRows()
     }
 
+    // r11 M-4: the rendered row views, so keyboard selection can scroll its row into view.
+    private var resultRowViews: List<View> = emptyList()
+
     private fun renderResultRows() {
         val theme = store.theme
         val accent = safeColor(theme.accent)
         resultsList.removeAllViews()
 
         if (currentResults.isEmpty()) {
+            resultRowViews = emptyList()
             resultsList.addView(TextView(context).apply {
                 text = "No matching apps, settings, or actions"
                 textSize = 12.5f
@@ -720,6 +727,7 @@ class SearchCapsuleOverlay(
         val signalWash = DatumTokens.signalWashColor(theme)
         val hoverFill = DatumTokens.hoverPlateColor(theme)
         val inkCol = DatumTokens.inkColor(theme)
+        val rows = ArrayList<View>()
 
         (0..currentResults.lastIndex).forEach { rankIdx ->
             val item = currentResults[rankIdx]
@@ -838,18 +846,27 @@ class SearchCapsuleOverlay(
                 setPadding(context.dp(6), 0, 0, 0)
             })
 
+            rows.add(row)
             resultsList.addView(row, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
             ))
         }
-
-        resultsScroll.post { resultsScroll.scrollTo(0, 0) }
+        resultRowViews = rows
     }
 
     private fun stepSelection(up: Boolean) {
         if (currentResults.isEmpty()) return
         selectedIndex = (selectedIndex + if (up) -1 else 1).coerceIn(0, currentResults.lastIndex)
         renderResultRows()
+        // r11 M-4: keep the selected row on screen — the card holds up to 24 rows of
+        // ~46dp in at most 380dp, so selection can step past the viewport and ENTER
+        // would launch an app the user never saw highlighted.
+        resultsScroll.post {
+            resultRowViews.getOrNull(selectedIndex)?.let { row ->
+                val target = (row.top + row.height / 2 - resultsScroll.height / 2).coerceAtLeast(0)
+                resultsScroll.smoothScrollTo(0, target)
+            }
+        }
     }
 
     private fun executeSelectedResult() {
