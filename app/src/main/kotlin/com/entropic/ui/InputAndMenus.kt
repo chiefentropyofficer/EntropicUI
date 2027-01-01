@@ -1043,8 +1043,23 @@ object DesktopPopovers {
                 else DatumTokens.STOP
             )
             routeLabel.text = if (canRouteNow) "Output route" else "OUTPUT ROUTE (LOCKED)"
+            // r12 L-2: the accent highlight follows the LIVE active sink — a system
+            // reroute while the popover is open (BT headset powers on) used to leave the
+            // highlight on the old chip until reopen, since only alpha was live-updated.
+            // The chip styling mirrors makeChipBtn's idle appearance for both states.
+            val chipTheme = store.theme
+            val chipAccentCol = safeColor(chipTheme.accent)
+            val chipIdleFill = DatumTokens.wellColor(chipTheme)
+            val chipIdleStroke = safeColor(chipTheme.border)
             sinkButtons.forEach { (btn, sink) ->
-                btn.alpha = if (canRouteNow || liveRt.activeAudioSink == sink) 1f else 0.55f
+                val activeSink = liveRt.activeAudioSink == sink
+                btn.alpha = if (canRouteNow || activeSink) 1f else 0.55f
+                btn.background = GradientDrawable().apply {
+                    setColor(if (activeSink) withAlpha(chipAccentCol, 42) else chipIdleFill)
+                    cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
+                    setStroke(context.dp(1), if (activeSink) chipAccentCol else chipIdleStroke)
+                }
+                btn.setTextColor(if (activeSink) chipAccentCol else safeColor(chipTheme.textPrimary))
             }
         }
         renderRouteState()
@@ -1451,12 +1466,13 @@ object DesktopPopovers {
         val dateFmt = "EEEE, d MMMM yyyy"
 
         val box = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        box.addView(TextView(context).apply {
+        val timeTv = TextView(context).apply {
             text = SimpleDateFormat(timeFmt, Locale.getDefault()).format(now)
             textSize = 28f
             typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
             setTextColor(safeColor(theme.textPrimary))
-        })
+        }
+        box.addView(timeTv)
         box.addView(TextView(context).apply {
             text = SimpleDateFormat(dateFmt, Locale.getDefault()).format(now)
             textSize = 13f
@@ -1466,6 +1482,13 @@ object DesktopPopovers {
 
         box.addView(EntropicSwitch(context, theme, "24-Hour Clock", store.layout.use24HourClock) { checked ->
             store.updateLayout { it.copy(use24HourClock = checked) }
+            // r12 L-1: the popover's own face follows the toggle it just flipped — the
+            // top-bar clock updates via the store; this static box didn't, so a 24-hour
+            // toggle left "1:47 PM" on screen until reopen.
+            timeTv.text = SimpleDateFormat(
+                if (checked) "HH:mm" else "h:mm a",
+                Locale.getDefault()
+            ).format(Date())
         })
         box.addView(EntropicSwitch(context, theme, "Show Date in Tray", store.layout.showDateInClock) { checked ->
             store.updateLayout { it.copy(showDateInClock = checked) }
