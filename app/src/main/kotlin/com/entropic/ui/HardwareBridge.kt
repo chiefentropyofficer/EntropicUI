@@ -702,7 +702,12 @@ class HardwareBridge(
             audioDevices.forEach { dev ->
                 val isBt = dev.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
                     dev.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
-                    dev.type == 26 // TYPE_BLE_HEADSET (API 31+)
+                    // Round-7 L-7: named constant under the API 31 guard (mirrors
+                    // classifyRoute's style) instead of the magic 26 literal — the
+                    // constant is a compile-time inlined int, so this is runtime-safe
+                    // on API 30 where the type can never be reported anyway.
+                    (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                        dev.type == AudioDeviceInfo.TYPE_BLE_HEADSET)
                 if (isBt) {
                     val label = dev.productName?.toString()?.trim().orEmpty()
                     if (label.isNotBlank() && !connectedNames.contains(label)) {
@@ -899,7 +904,9 @@ class HardwareBridge(
             it.type == AudioDeviceInfo.TYPE_REMOTE_SUBMIX || it.type == AudioDeviceInfo.TYPE_HDMI
         }
         val hasBt = outputs.any {
-            it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || it.type == 26
+            it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                    it.type == AudioDeviceInfo.TYPE_BLE_HEADSET) // L-7: was magic 26
         }
         return when {
             store.runtime.isProjecting && hasSubmix -> AudioSink.TV
