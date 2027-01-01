@@ -247,10 +247,15 @@ object EntropicLinuxBridge {
         // strip, canonicalDockKey degrading to the compiled alias map). readOk is set
         // only when the query returned a usable cursor; the failed path returns a
         // marked snapshot WITHOUT touching latestSnapshot.
+        // Round-15 R1: readOk is set only AFTER every row has been consumed. A
+        // DeadObjectException out of moveToNext()/column reads (CursorWindow refill
+        // is a binder round-trip; 22 distro rows span windows) previously escaped
+        // with readOk=true, publishing a TRUNCATED list as a good snapshot — the
+        // exact failure L-7 was written to prevent. A successful empty read (zero
+        // rows) still sets it: that is a legitimate "no distros deployed".
         var readOk = false
         runCatching {
             context.contentResolver.query(PROVIDER_DISTROS_URI, null, null, null, null)?.use { c ->
-                readOk = true
                 val idxId = c.getColumnIndex("distro_id")
                 val idxName = c.getColumnIndex("display_name")
                 val idxTier = c.getColumnIndex("tier")
@@ -318,6 +323,9 @@ object EntropicLinuxBridge {
                         )
                     )
                 }
+                // Round-15 R1: the whole row set was consumed without throwing —
+                // only now is this a GOOD read.
+                readOk = true
             }
         }
 

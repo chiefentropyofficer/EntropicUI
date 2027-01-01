@@ -20,6 +20,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.widget.EditText
@@ -580,14 +581,27 @@ class MainActivity : Activity() {
         }
 
         settingsOverlay.syncWithState()
-        rootFrame.post {
-            // Round-14 L-12: syncGeometryOverlays first pushes the freshly-measured dock
-            // rect into the drawer — then the drawer's data-signature re-render runs with
-            // the NEW geometry instead of anchoring one stale-rect frame (store-driven
-            // geometry changes: dock re-enable, position switch, JSON import).
-            syncGeometryOverlays()
-            appDrawerOverlay.syncWithState()
-        }
+        // Round-15 R5 (replacing round-14 L-12's bare post): a plain handler post queued
+        // during renderDirtyLayers executes BEFORE the traversal that measures the
+        // just-rebuilt FloatingDockView, so viewRectInBandInt saw width-0 →
+        // syncDockRect(null) → the +4dp estimate insets → sig trip → full chrome
+        // rebuild; the next runtime-only store tick then pushed the measured rect and
+        // rebuilt a SECOND time — an est→measured flip-flop with the weld margin
+        // visibly jumping ~4dp and back. A one-shot pre-draw listener is
+        // layout-ordered: it runs after measure+layout of THIS frame and before the
+        // draw, so the rebuilt dock is already measured and the drawer anchors once,
+        // with the real rect, in the same frame (L-12's claim, now actually true for
+        // vertical docks too, not just rect-independent BOTTOM ones).
+        rootFrame.viewTreeObserver.addOnPreDrawListener(
+            object : ViewTreeObserver.OnPreDrawListener {
+                override fun onPreDraw(): Boolean {
+                    rootFrame.viewTreeObserver.removeOnPreDrawListener(this)
+                    syncGeometryOverlays()
+                    appDrawerOverlay.syncWithState()
+                    return true
+                }
+            }
+        )
     }
 
     private fun buildTopBarSignature(th: ThemeState, ls: LayoutState, rt: RuntimeState): String = buildString {
@@ -1044,7 +1058,10 @@ class MainActivity : Activity() {
                     glyph = TrayGlyph.VOLUME, color = fgColor, accentColor = accentColor,
                     level = volLevel, muted = rt.isMuted,
                     audioBadge = hardware.currentAudioBadge(),
-                    badgeCutoutColor = safeColor(theme.surfaceBg)
+                    badgeCutoutColor = safeColor(theme.surfaceBg),
+                    // Round-15 P3: theme-aware status colors for the audio badges.
+                    statusOkColor = DatumTokens.provenColor(theme),
+                    statusStopColor = DatumTokens.stopColor(theme)
                 )
                 volumeGlyphRef = g
                 GlyphButtonView(
@@ -1136,7 +1153,11 @@ class MainActivity : Activity() {
                 val batIconPx = dp(scales.trayIconDp)
                 val g = GlyphDrawable(
                     glyph = TrayGlyph.BATTERY, color = fgColor, accentColor = accentColor,
-                    level = rt.batteryPct, charging = rt.isCharging
+                    level = rt.batteryPct, charging = rt.isCharging,
+                    // Round-15 P3: theme-aware charging/low-charge fill (the
+                    // DatumTokens.PROVEN/STOP constants are dark-palette).
+                    statusOkColor = DatumTokens.provenColor(theme),
+                    statusStopColor = DatumTokens.stopColor(theme)
                 )
                 batteryGlyphRef = g
                 val batIcon = object : View(this@MainActivity) {

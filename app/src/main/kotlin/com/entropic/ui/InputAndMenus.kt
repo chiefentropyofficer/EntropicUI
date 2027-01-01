@@ -1685,7 +1685,9 @@ object AudioSetupWizardModal {
         header.addView(GlyphButtonView(
             context, theme,
             GlyphDrawable(TrayGlyph.CLOSE, safeColor(theme.textPrimary), safeColor(theme.accent)),
-            iconSizeDp = 16, padDp = 6
+            iconSizeDp = 16, padDp = 6,
+            // Round-15 P2: label the icon-only close button for TalkBack.
+            label = "Close"
         ).apply {
             setOnClickListener {
                 dialog.dismiss()
@@ -2601,7 +2603,9 @@ object DesktopDialogs {
         header.addView(GlyphButtonView(
             context, theme,
             GlyphDrawable(TrayGlyph.CLOSE, safeColor(theme.textPrimary), safeColor(theme.accent)),
-            iconSizeDp = 15, padDp = 6
+            iconSizeDp = 15, padDp = 6,
+            // Round-15 P2: label the icon-only close button for TalkBack.
+            label = "Close"
         ).apply { setOnClickListener { onClose() } })
         addView(header)
     }

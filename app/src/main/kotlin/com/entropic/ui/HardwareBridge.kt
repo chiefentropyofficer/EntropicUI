@@ -490,7 +490,20 @@ class HardwareBridge(
             // read, so the catalog side is correct. Only the store's Linux fields keep
             // their last-good values instead of the failed snapshot's empty ones.
             AppCatalog.loadLaunchableApps(appCtx, forceReload = true)
-            if (snap.readFailed) return@execute
+            if (snap.readFailed) {
+                // Round-15 R2: the forced reload above already replaced the catalog
+                // snapshot (and cleared the negative cache) — an app install/remove
+                // that triggered this task must still bump appCatalogVersion so the
+                // drawer, search capsule, and workspace signatures re-render. The
+                // cold-start prewarm bumps via its listener even on a failed probe;
+                // this direct path used to skip it, making "Sync Distros" appear to
+                // do nothing while the drawer was open. Only the Linux fields keep
+                // their last-good values (unchanged below).
+                mainHandler.post {
+                    store.updateRuntime { it.copy(appCatalogVersion = it.appCatalogVersion + 1) }
+                }
+                return@execute
+            }
             mainHandler.post {
                 store.updateRuntime {
                     it.copy(

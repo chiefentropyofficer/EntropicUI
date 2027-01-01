@@ -83,6 +83,17 @@ object CastDropdownPopover {
         var currentSsid = ""
         var devices: List<CastDiscoveredDevice> = emptyList()
         var savedForSsid: List<CastSavedProfile> = emptyList()
+        // Round-15 R3: false until savedForSsid has been adopted from an ANSWERED
+        // provider call (checkWifi/scan). Every ASK_SAVE transition — both the
+        // reopen entry and the live poll's CASTING→ASK_SAVE step — must be gated
+        // on it: an unknown save-state must never re-prompt Save for an already-saved
+        // cast (a second Save writes a duplicate profile row) nor discard valid saves
+        // alongside a provider-answered soft error (VPN active with saved_casts_json).
+        var saveStateKnown = false
+        // Round-15 R3: bounded retries for a failed checkWifi CALL (dead/restarting
+        // provider) while a live session needs its save-state resolved. Reset on
+        // every answered call.
+        var checkWifiRetries = 0
         var winner: CastWinnerLink? = null
         var pendingLabel = ""
         var typedLabel: Pair<String, String>? = null
@@ -185,7 +196,12 @@ object CastDropdownPopover {
                                 return@post
                             }
                             if (snap.isLive && snap.verifiedLive && currentStep == Step.CASTING) {
-                                val alreadySaved = isAlreadySaved(snap.activeFingerprint, snap.activeAdapterKey)
+                                // Round-15 R3: never flip CASTING→ASK_SAVE on an UNKNOWN
+                                // save-state (checkWifi call failed at entry and retries
+                                // exhausted): isAlreadySaved on a stale/empty list would
+                                // re-prompt Save for an already-saved cast.
+                                val alreadySaved = !saveStateKnown ||
+                                    isAlreadySaved(snap.activeFingerprint, snap.activeAdapterKey)
                                 if (!alreadySaved) {
                                     currentStep = Step.ASK_SAVE
                                     // Round-14 H-1 (fixing round-13 L-4, which removed the old
@@ -282,6 +298,11 @@ object CastDropdownPopover {
                     if (res.ssid.isNotBlank()) currentSsid = res.ssid
                     devices = res.devices
                     savedForSsid = res.savedCasts
+                    // Round-15 R3: an ANSWERED scan (devices came back, or no error at
+                    // all — the failed-call fallback has both empty devices and an
+                    // error, and lands on ERROR below where no ASK_SAVE can be reached)
+                    // makes its savedCasts authoritative for the save-state.
+                    if (devices.isNotEmpty() || res.error == null) saveStateKnown = true
                     // Round-13 L-3: an error surfaced ONLY when the device list was empty
                     // was silently dropped when devices came back with it — a partial
                     // scan failure auto-advanced into solving with zero indication.
@@ -329,20 +350,42 @@ object CastDropdownPopover {
                     val wifi = EntropicCastBridge.checkWifi(context)
                     mainHandler.post {
                         if (closed) return@post
+                        // Round-15 R3: round-14 L-8 preserved the PREVIOUS list on a
+                        // failed call — which is empty on FIRST entry, so a transient
+                        // checkWifi failure re-prompted Save for a session the user had
+                        // already saved (a second Save writes a duplicate profile row).
+                        // A failed CALL means the save-state is UNKNOWN: retry the check
+                        // instead of proceeding. A provider-ANSWERED soft error
+                        // (callFailed=false, e.g. VPN active alongside a valid
+                        // saved_casts_json) proceeds below and its saves ARE adopted —
+                        // the old error==null gate wrongly discarded them.
+                        if (wifi.callFailed && checkWifiRetries < 3) {
+                            checkWifiRetries++
+                            mainHandler.postDelayed({ if (!closed) runWifiCheck() }, 1200L)
+                            return@post
+                        }
+                        if (wifi.callFailed) {
+                            // Retries exhausted (provider down for good): degrade to the
+                            // live-session view WITHOUT the save prompt — saveStateKnown
+                            // stays false, so the poll below never flips an unknown
+                            // save-state into ASK_SAVE either. Not prompting is the safe
+                            // side: a missed prompt self-heals on the next good checkWifi;
+                            // a duplicate profile row does not.
+                            pendingLabel = snap.activeShortLabel.ifBlank { snap.targetName }
+                            currentStep = Step.CASTING
+                            render()
+                            startLivePoll()
+                            return@post
+                        }
+                        checkWifiRetries = 0
                         currentSsid = snap.activeSsid.ifBlank { wifi.ssid }
                         // checkWifi returns saves for the CURRENT network; when the cast
                         // is running on a different SSID (network switched mid-cast),
                         // only rows for the ACTIVE SSID are relevant to the dedup.
-                        // Round-14 L-8: a transient checkWifi failure returns the
-                        // BRIDGE_UNAVAILABLE fallback with EMPTY savedCasts — overwriting
-                        // with it would re-prompt Save for a session the user already
-                        // saved (a second Save writes a duplicate profile row). Keep the
-                        // previous list when the provider call itself failed.
-                        if (wifi.error == null) {
-                            savedForSsid = wifi.savedCasts.filter {
-                                it.ssid.isBlank() || it.ssid == currentSsid
-                            }
+                        savedForSsid = wifi.savedCasts.filter {
+                            it.ssid.isBlank() || it.ssid == currentSsid
                         }
+                        saveStateKnown = true
                         pendingLabel = snap.activeShortLabel.ifBlank { snap.targetName }
                         currentStep = if (
                             snap.isLive && snap.verifiedLive &&
@@ -359,8 +402,21 @@ object CastDropdownPopover {
                 val wifi = EntropicCastBridge.checkWifi(context)
                 mainHandler.post {
                     if (closed) return@post
+                    // Round-15 P8: the round-14 guard made BRIDGE_UNAVAILABLE sets
+                    // connected=false, so a dead/restarting provider rendered as
+                    // "Wi-Fi disconnected" with an Open Wi-Fi button — a misleading
+                    // diagnosis and a dead button for a provider problem. Surface the
+                    // real fault instead: the bridge's error carries the honest
+                    // "EntropicCast did not respond" card with an Open EntropicCast fix.
+                    if (wifi.callFailed) {
+                        currentError = wifi.error
+                        currentStep = Step.ERROR
+                        render()
+                        return@post
+                    }
                     currentSsid = wifi.ssid
                     savedForSsid = wifi.savedCasts
+                    saveStateKnown = true
                     if (!wifi.connected) {
                         currentStep = Step.WIFI_REQUIRED
                         render()

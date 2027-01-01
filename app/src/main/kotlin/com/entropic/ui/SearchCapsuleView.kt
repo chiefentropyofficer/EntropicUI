@@ -15,6 +15,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
@@ -95,6 +96,12 @@ class SearchCapsuleOverlay(
 
     private var searchInput: EditText? = null
     private var clearButton: View? = null
+
+    // Round-15 R8: suppresses the search field's focus-change listener while the
+    // L-6 restore re-focuses it programmatically — the listener's runQuery snaps
+    // selectedIndex=0 + scroll-to-top, which is only correct for a NEW query, not
+    // for a mid-typing rebuild that merely restored focus (r11 M-4 contract).
+    private var suppressFocusRunQuery = false
 
     init {
         isClickable = false
@@ -322,7 +329,14 @@ class SearchCapsuleOverlay(
         // Round-14 L-6 twin: capture focus before the rebuild detaches the EditText —
         // a sig change while the capsule is open (Theme Studio live preview changing
         // tokens mid-typing) otherwise drops focus and the IME mid-query.
+        // Round-15 R7: hasFocus() alone is the wrong proxy for "the IME is
+        // deliberately up" — a BACK dismissal hides the keyboard while RETAINING
+        // focus, so the rebuild re-summoned the IME against the user's explicit
+        // dismissal. The focus itself is always restored; the keyboard only when it
+        // was genuinely visible (minSdk 30: rootWindowInsets/type API always present).
         val restoreFocus = searchInput?.hasFocus() == true
+        val imeWasUp = restoreFocus &&
+            searchInput?.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true
 
         capsuleContainer.removeAllViews()
         searchInput = null
@@ -447,6 +461,9 @@ class SearchCapsuleOverlay(
             et.setOnFocusChangeListener { _, hasFocus ->
                 if (hasFocus) {
                     dismissScrim.visibility = VISIBLE
+                    // Round-15 R8: skip runQuery for the programmatic L-6 restore focus
+                    // (see rebuildCapsuleView) — only a genuine user focus runs the query.
+                    if (suppressFocusRunQuery) return@setOnFocusChangeListener
                     runQuery(et.text?.toString().orEmpty())
                 }
             }
@@ -508,8 +525,15 @@ class SearchCapsuleOverlay(
         // returns only when the user deliberately summoned it — the r11 discipline).
         if (restoreFocus) {
             searchInput?.let { et ->
+                // Round-15 R8: suppress the focus listener's runQuery around the
+                // programmatic re-focus — it fired with the restored query text and
+                // reset selectedIndex=0 + scroll-to-top on a mid-typing rebuild that
+                // is NOT a new query (DPAD-selected row and scroll position lost on a
+                // touchEditMode sig flip).
+                suppressFocusRunQuery = true
                 et.requestFocus()
-                if (!store.runtime.hasKeyboard) {
+                suppressFocusRunQuery = false
+                if (!store.runtime.hasKeyboard && imeWasUp) {
                     val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
                     imm?.showSoftInput(et, 0)
                 }
