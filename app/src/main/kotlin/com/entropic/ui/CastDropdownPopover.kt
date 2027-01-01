@@ -103,11 +103,26 @@ object CastDropdownPopover {
             // Publish the budget BEFORE the start stamp so the poison check never
             // reads the previous task's line for a running one.
             bgTaskPoisonMs = poisonMs
-            bgTaskStartMs = SystemClock.elapsedRealtime()
+            val startMs = SystemClock.elapsedRealtime()
+            bgTaskStartMs = startMs
             try {
                 task()
             } finally {
-                bgTaskStartMs = 0L
+                // Round-19 M-5: compare-and-clear — only the task that still owns
+                // the PUBLISHED stamp may zero it. The old unconditional clear was
+                // self-defeating after one swap: the abandoned task kept running on
+                // the poisoned executor with its finally intact, so when its binder
+                // call eventually returned it zeroed the marker under a live task
+                // on the fresh executor — every later bgExecute then read "idle"
+                // and the poison detection was blind for the rest of the process
+                // (the exact process-lifetime wedge round-18 L-5 was written to
+                // eliminate, reintroduced through its own back door). Value
+                // ownership is unambiguous: a stamp is published once, by the
+                // current executor's single thread, and that thread runs a task's
+                // finally before the next task's publish — while a post-swap task's
+                // stamp is always ≥ one poison budget newer than the abandoned
+                // task's, so the values can never collide.
+                if (bgTaskStartMs == startMs) bgTaskStartMs = 0L
             }
         }
     }
