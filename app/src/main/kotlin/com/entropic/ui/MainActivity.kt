@@ -743,6 +743,13 @@ class MainActivity : Activity() {
             if (cached != null) {
                 canvasWallpaperView.setImageBitmap(cached)
             } else {
+                // Round-19 L-1: clear the stale bitmap on a cache miss — the
+                // ImageView used to keep showing file A while file B decoded
+                // (~50-300ms for a 1920px source), then snapped. The interim
+                // frame now shows the canvas ground color; the round-7 L-6 guard
+                // inside the callback still prevents superseded bitmaps from
+                // landing.
+                canvasWallpaperView.setImageDrawable(null)
                 val wantedFile = theme.canvasImageFile
                 AssetRepository.loadBackdropBitmap(this, wantedFile, maxWidthPx = 1920) { bmp ->
                     // Round-7 L-6: a rapid wallpaper change can race this decode — apply
