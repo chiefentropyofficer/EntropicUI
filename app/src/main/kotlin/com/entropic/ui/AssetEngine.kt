@@ -324,23 +324,38 @@ object AssetRepository {
 
                 val fileName = "local_${System.currentTimeMillis()}.jpg"
                 val outFile = File(backdropsDir(appCtx), fileName)
-                // Round-13 M-10: tmp + rename, mirroring downloadWallhavenBackdrop —
-                // writing the final name directly meant a process death mid-compress
-                // (a multi-MB 1920px JPEG) stranded a truncated local_*.jpg that
-                // listSavedBackdrops listed forever, loadBackdropBitmap failed to
-                // decode, and clearAllCaches could never remove (wh_*-only sweep).
+                // Round-13 M-10 / Round-14 M-5+L-1+L-2: tmp + rename AND the compress
+                // RESULT is checked — compress returns false (never throws) when the
+                // native encoder's stream write fails (classic: storage filling during a
+                // multi-MB 1920px compress), and an unchecked false renamed a truncated
+                // file into place as success: listed forever by listSavedBackdrops
+                // (length>0, not .tmp), undecodable, un-removable by the wh_-only sweep.
                 val tmp = File(outFile.parentFile, "${outFile.name}.tmp")
-                FileOutputStream(tmp).use { fos ->
-                    bmp.compress(Bitmap.CompressFormat.JPEG, 90, fos)
-                }
-                if (!tmp.renameTo(outFile)) {
-                    runCatching {
-                        FileOutputStream(outFile).use { fos -> bmp.compress(Bitmap.CompressFormat.JPEG, 90, fos) }
-                    }
+                var wroteOk = false
+                FileOutputStream(tmp).use { fos -> wroteOk = bmp.compress(Bitmap.CompressFormat.JPEG, 90, fos) }
+                if (wroteOk && tmp.renameTo(outFile)) {
+                    bitmapMemCache.put(fileName, bmp)
+                    fileName
+                } else {
+                    // Rename failure gets ONE guarded fallback write (itself checked);
+                    // a compress failure or a double failure reports null instead of
+                    // stranding a truncated file as a success the session masks via
+                    // bitmapMemCache until restart.
                     tmp.delete()
+                    var fallbackOk = false
+                    runCatching {
+                        FileOutputStream(outFile).use { fos ->
+                            fallbackOk = bmp.compress(Bitmap.CompressFormat.JPEG, 90, fos)
+                        }
+                    }
+                    if (fallbackOk) {
+                        bitmapMemCache.put(fileName, bmp)
+                        fileName
+                    } else {
+                        outFile.delete()
+                        null
+                    }
                 }
-                bitmapMemCache.put(fileName, bmp)
-                fileName
             }.getOrNull()
             mainHandler.post { onDone(storedName) }
         }
@@ -498,18 +513,32 @@ object AssetRepository {
                 val bmp = httpGetBitmap(item.fullUrl, maxWidthPx = 1920) ?: return@runCatching null
                 // Compress into a tmp file + rename so an interrupted download can never
                 // leave a truncated JPEG that the exists() fast path then reports as done.
+                // Round-14 M-5+L-1+L-2: the compress RESULT is checked (false = stream
+                // write failed, e.g. storage filling) and the rename-failure fallback write
+                // is itself checked — a double failure reports null instead of stranding
+                // a truncated wh_*.jpg the fast path would forever treat as done.
                 val tmp = File(destFile.parentFile, "${destFile.name}.tmp")
-                FileOutputStream(tmp).use { fos ->
-                    bmp.compress(Bitmap.CompressFormat.JPEG, 90, fos)
-                }
-                if (!tmp.renameTo(destFile)) {
-                    runCatching {
-                        FileOutputStream(destFile).use { fos -> bmp.compress(Bitmap.CompressFormat.JPEG, 90, fos) }
-                    }
+                var wroteOk = false
+                FileOutputStream(tmp).use { fos -> wroteOk = bmp.compress(Bitmap.CompressFormat.JPEG, 90, fos) }
+                if (wroteOk && tmp.renameTo(destFile)) {
+                    bitmapMemCache.put(fileName, bmp)
+                    fileName
+                } else {
                     tmp.delete()
+                    var fallbackOk = false
+                    runCatching {
+                        FileOutputStream(destFile).use { fos ->
+                            fallbackOk = bmp.compress(Bitmap.CompressFormat.JPEG, 90, fos)
+                        }
+                    }
+                    if (fallbackOk) {
+                        bitmapMemCache.put(fileName, bmp)
+                        fileName
+                    } else {
+                        destFile.delete()
+                        null
+                    }
                 }
-                bitmapMemCache.put(fileName, bmp)
-                fileName
             }.getOrNull()
             mainHandler.post { onDone(saved) }
         }
@@ -528,12 +557,18 @@ object AssetRepository {
         svgMemCache.evictAll()
         bitmapMemCache.evictAll()
         iconsDir(context).listFiles()?.forEach { runCatching { it.delete() } }
-        // Round-13 M-10/L-2: alongside the Wallhaven backdrops, sweep interrupted-write
-        // artifacts (*.tmp) from both download paths — they are never valid images and
-        // were previously un-removable through any UI surface. Local user imports
-        // (local_*) are personal files and stay untouched by the cache clear.
+        // Round-13 M-10/L-2 + Round-14 L-3: alongside the Wallhaven backdrops, sweep
+        // interrupted-write artifacts (*.tmp) from both download paths — but only tmp
+        // files older than 5 minutes, so the sweep can never unlink the tmp of a
+        // download that is STILL being written (its renameTo would then fail and the
+        // fallback arm would resurrect the wh_ file the user just asked to clear).
+        // Local user imports (local_*) are personal files and stay untouched.
+        val now = System.currentTimeMillis()
         backdropsDir(context).listFiles()
-            ?.filter { it.name.startsWith("wh_") || it.name.endsWith(".tmp") }
+            ?.filter {
+                it.name.startsWith("wh_") ||
+                    (it.name.endsWith(".tmp") && now - it.lastModified() > 5 * 60_000L)
+            }
             ?.forEach { runCatching { it.delete() } }
     }
 
@@ -1433,12 +1468,17 @@ object VectorMaskHelper {
         } else null
 
         // Fast path: native Android 13+ monochrome vector layer
-        if (android.os.Build.VERSION.SDK_INT >= 33 && adaptive?.monochrome != null) {
-            val mono = adaptive.monochrome!!.constantState?.newDrawable()?.mutate() ?: adaptive.monochrome!!
-            mono.setBounds(0, 0, sizePx, sizePx)
-            mono.setTint(tintColor)
-            mono.draw(canvas)
-            return srcBitmap
+        // Round-14 L-4: only on a PRIVATE copy — with no constantState there is no
+        // private copy, and the old `?: adaptive.monochrome!!` arm tinted the SHARED
+        // layer (the exact corruption round-13 L-14 removed from the fallback arm
+        // below). Degrade to the foreground path instead of mutating shared state.
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            adaptive?.monochrome?.constantState?.newDrawable()?.mutate()?.let { mono ->
+                mono.setBounds(0, 0, sizePx, sizePx)
+                mono.setTint(tintColor)
+                mono.draw(canvas)
+                return srcBitmap
+            }
         }
 
         // Draw foreground layer alone when available to avoid solid rounded-square backgrounds

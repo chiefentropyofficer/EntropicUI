@@ -188,15 +188,15 @@ object CastDropdownPopover {
                                 val alreadySaved = isAlreadySaved(snap.activeFingerprint, snap.activeAdapterKey)
                                 if (!alreadySaved) {
                                     currentStep = Step.ASK_SAVE
-                                    // Round-13 L-4: keep polling from ASK_SAVE — the old
-                                    // stopPolling() here permanently froze the dropdown on
-                                    // "Connected • <label>" when the display dropped the stream
-                                    // while the save prompt was up: no ERROR transition (the
-                                    // blocked branch never ran again) and Save Cast could
-                                    // write a profile row for a dead session. The blocked
-                                    // branch above and the IDLE restart below both fire now.
+                                    // Round-14 H-1 (fixing round-13 L-4, which removed the old
+                                    // stopPolling() but kept the early return — so the poll STILL
+                                    // died at the save prompt and the guards below were dead code).
+                                    // Render the prompt but FALL THROUGH to the reschedule tail:
+                                    // the blocked branch above and the IDLE restart below must
+                                    // keep firing from ASK_SAVE, or a stream dying behind the
+                                    // prompt leaves "Connected • label" frozen with no ERROR
+                                    // transition and lets Save Cast write a dead session's row.
                                     render()
-                                    return@post
                                 }
                             }
                             if (snap.phase == EntropicCastBridge.PHASE_IDLE &&
@@ -333,8 +333,15 @@ object CastDropdownPopover {
                         // checkWifi returns saves for the CURRENT network; when the cast
                         // is running on a different SSID (network switched mid-cast),
                         // only rows for the ACTIVE SSID are relevant to the dedup.
-                        savedForSsid = wifi.savedCasts.filter {
-                            it.ssid.isBlank() || it.ssid == currentSsid
+                        // Round-14 L-8: a transient checkWifi failure returns the
+                        // BRIDGE_UNAVAILABLE fallback with EMPTY savedCasts — overwriting
+                        // with it would re-prompt Save for a session the user already
+                        // saved (a second Save writes a duplicate profile row). Keep the
+                        // previous list when the provider call itself failed.
+                        if (wifi.error == null) {
+                            savedForSsid = wifi.savedCasts.filter {
+                                it.ssid.isBlank() || it.ssid == currentSsid
+                            }
                         }
                         pendingLabel = snap.activeShortLabel.ifBlank { snap.targetName }
                         currentStep = if (
@@ -342,7 +349,10 @@ object CastDropdownPopover {
                             !isAlreadySaved(snap.activeFingerprint, snap.activeAdapterKey)
                         ) Step.ASK_SAVE else Step.CASTING
                         render()
-                        if (currentStep == Step.CASTING) startLivePoll()
+                        // Round-14 H-1 twin: a reopen that lands directly on an unsaved
+                        // live session (ASK_SAVE) starts the poll too — the old CASTING-only
+                        // gate left that entry path with no poll at all.
+                        if (currentStep == Step.CASTING || currentStep == Step.ASK_SAVE) startLivePoll()
                     }
                     return@execute
                 }

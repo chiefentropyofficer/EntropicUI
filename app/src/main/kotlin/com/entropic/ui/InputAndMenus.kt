@@ -376,7 +376,12 @@ object AppCatalog {
                         @Suppress("DEPRECATION")
                         pm.getActivityInfo(cn, 0)
                     }
-                }.getOrNull()
+                }.getOrElse { err ->
+                    // Round-14 L-11 twin: a definitively dead component marks itself so
+                    // repeated renders of the same dead alias stop re-querying.
+                    if (err is PackageManager.NameNotFoundException) knownMissingKeys.add(key)
+                    null
+                }
                 if (ai != null) {
                     val distro = if (resolvedDistroId.isNotBlank()) EntropicLinuxBridge.findDistro(resolvedDistroId) else null
                     return InstalledApp(
@@ -423,7 +428,13 @@ object AppCatalog {
             // Round-13 M-4: NameNotFoundException is definitive (package gone) —
             // mark it so per-keystroke renders stop re-querying the binder. Transient
             // failures (dead binder objects etc.) stay uncached and simply retry.
-            if (err is PackageManager.NameNotFoundException) knownMissingKeys.add(key)
+            // Round-14 L-11: mark BOTH key forms (the queried key and its bare-package
+            // form) so each form stops costing its own binder round-trip before learning
+            // the same absence.
+            if (err is PackageManager.NameNotFoundException) {
+                knownMissingKeys.add(key)
+                knownMissingKeys.add(key.substringBefore("/"))
+            }
             null
         }
     }
@@ -1702,7 +1713,11 @@ object AudioSetupWizardModal {
         var lastPrivSig = ""
         fun computePrivSig(): String {
             val rt = store.runtime
-            return "${rt.userAudioGranted}|${rt.shizukuRunning}|${rt.accessibilityActive}"
+            // Round-14 M-3: shizukuInstalled belongs here — the round-13 M-8 field is
+            // rendered by Step 1 but was never in this gate, so a probe that changed
+            // ONLY that bit (first-launch wizard, probe in flight, Shizuku installed
+            // but not running) never re-rendered: Step 1 stuck on "Not Detected".
+            return "${rt.userAudioGranted}|${rt.shizukuRunning}|${rt.shizukuInstalled}|${rt.accessibilityActive}"
         }
 
         fun renderBody() {
@@ -2484,6 +2499,16 @@ object DesktopDialogs {
 
         dialog.setContentView(root)
         DatumAnchors.anchorDialogBelowSpine(dialog, context, widthMode = 1)
+        // Round-14 M-4: this full-height sheet is the one round-12 H-1 exception whose
+        // rationale does not hold — the editor is a full-height EditText with the
+        // Paste/Apply footer at the window's bottom edge, so adjustNothing lets the IME
+        // cover the footer mid-edit. Pan this window like the wrap-height text modals;
+        // the OTHER full-height sheets (audio wizard, studio) keep adjustNothing because
+        // their inputs sit above the keyboard.
+        dialog.window?.setSoftInputMode(
+            android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN or
+                android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN
+        )
         dialog.show()
     }
 
