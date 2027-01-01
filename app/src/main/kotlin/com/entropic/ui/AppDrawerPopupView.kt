@@ -147,40 +147,55 @@ class AppDrawerOverlay(
         // changes while open) re-anchor too.
         val dm = context.resources.displayMetrics
         val ins = computeDockInsets(if (width > 0) width else dm.widthPixels)
+        // Round-14 M-1/L-5: the third inset (band-3 strip height) and the active profile
+        // are members — a BOTTOM dock re-enabled mid-open and a Phone↔TV auto-switch
+        // both re-anchor the open sheet instead of keeping stale chrome.
         return "${th.surfaceBg}|${th.canvasBg}|${th.accent}|${th.border}|${th.textPrimary}|" +
             "${ls.appDrawerStyle.name}|${ls.dockPackages.joinToString(",")}|" +
-            "${ls.dockEnabled}|${ls.dockPosition.name}|${ins.first}|${ins.second}|${ins.third}|" +
+            "${ls.dockEnabled}|${ls.dockPosition.name}|${ls.activeProfile.name}|" +
+            "${ins.first}|${ins.second}|${ins.third}|" +
             "${rt.appCatalogVersion}|${rt.entropicDistroSignature}|${rt.touchEditMode}"
     }
 
     /**
-     * Round-13 M-1: physical insets the sheet must clear around the active dock.
-     * BOTTOM keeps the band-3 strip height (existing behavior); LEFT/RIGHT use the
-     * MEASURED floating-dock rect (Band-2-local, pushed by MainActivity) with a
-     * scale-config estimate as the pre-layout fallback.
+     * Round-13 M-1 / Round-14 M-1+M-2+L-5: physical insets the sheet must clear around
+     * the active dock — (left, right, bottom).
+     * - BOTTOM returns the profile-aware band-3 strip height, so the chrome tag changes
+     *   when the dock is re-enabled mid-open (round-13 M-3's own headline case, which the
+     *   insets-only tag missed) AND on a Phone↔TV auto-switch while open (L-5).
+     * - LEFT/RIGHT derive the PHYSICAL side from the measured rect itself — the logical
+     *   dockPosition mirrors under RTL (bodyContainer mirrors child order; see
+     *   MainActivity's dock-hover-label comment), so mapping LEFT→left-inset covered the
+     *   dock instead of clearing it in RTL locales. Pre-layout fallback mirrors the
+     *   logical side per layoutDirection.
      */
     private fun computeDockInsets(availW: Int): Triple<Int, Int, Int> {
         val ls = store.layout
-        if (!ls.dockEnabled || ls.dockPosition == DockPosition.BOTTOM) return Triple(0, 0, 0)
+        if (!ls.dockEnabled) return Triple(0, 0, 0)
+        if (ls.dockPosition == DockPosition.BOTTOM) {
+            val dockH = context.dp(
+                if (ls.activeProfile == ScaleProfileMode.TV) DatumTokens.DOCK_HEIGHT_TV_DP
+                else DatumTokens.DOCK_HEIGHT_PHONE_DP
+            )
+            return Triple(0, 0, dockH)
+        }
         // Vertical FloatingDockView column: padH = (dockPaddingDp * 0.85) ≥ 6dp each
         // side (see FloatingDockView) around a dockIconDp icon — estimate adds the
         // hairline stroke + one gap of headroom.
         val est = context.dp(ls.scales.dockIconDp) +
             2 * context.dp((ls.scales.dockPaddingDp * 0.85f).toInt().coerceAtLeast(6)) +
             context.dp(4)
-        val rect = dockRectBand
-        return when (ls.dockPosition) {
-            DockPosition.LEFT -> Triple(
-                (rect?.takeIf { it.width() > 0 }?.right ?: est).coerceIn(0, availW / 2),
-                0,
-                0
-            )
-            DockPosition.RIGHT -> Triple(
-                0,
-                (rect?.takeIf { it.width() > 0 }?.let { availW - it.left } ?: est).coerceIn(0, availW / 2),
-                0
-            )
-            else -> Triple(0, 0, 0)
+        val rect = dockRectBand?.takeIf { it.width() > 0 }
+        val physicallyLeft = if (rect != null) {
+            rect.left < availW / 2
+        } else {
+            val rtl = context.resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
+            if (rtl) ls.dockPosition == DockPosition.RIGHT else ls.dockPosition == DockPosition.LEFT
+        }
+        return if (physicallyLeft) {
+            Triple((rect?.right ?: est).coerceIn(0, availW / 2), 0, 0)
+        } else {
+            Triple(0, (rect?.let { availW - it.left } ?: est).coerceIn(0, availW / 2), 0)
         }
     }
 
@@ -203,7 +218,10 @@ class AppDrawerOverlay(
         val th = store.theme
         val dm = context.resources.displayMetrics
         val ins = computeDockInsets(if (width > 0) width else dm.widthPixels)
-        return "${ls.appDrawerStyle.name}|${th.surfaceBg}|${th.accent}|${ins.first}|${ins.second}|${ins.third}"
+        // Round-14 M-1/L-5: the bottom inset + profile are tag members so a dock
+        // re-enabled mid-open or a TV auto-switch rebuilds the chrome's anchor.
+        return "${ls.appDrawerStyle.name}|${th.surfaceBg}|${th.accent}|" +
+            "${ls.activeProfile.name}|${ins.first}|${ins.second}|${ins.third}"
     }
 
     fun close() {
@@ -252,6 +270,10 @@ class AppDrawerOverlay(
         val ls = store.layout
         val fg = DatumTokens.inkColor(theme)
         val muted = DatumTokens.inkSecondaryColor(theme)
+        // Round-14 L-6: a chrome rebuild while open (dock-geometry change mid-search)
+        // detaches the focused search EditText — capture the focus so it can be restored
+        // after the rebuild instead of dropping the typing session.
+        val restoreSearchFocus = isOpen && activeSearchInput?.hasFocus() == true
 
         val dm = context.resources.displayMetrics
         val availW = if (width > 0) width else dm.widthPixels
@@ -264,15 +286,13 @@ class AppDrawerOverlay(
             viewportHeightPx = availH,
             isTvDisplay = isTv
         )
-        val dockStripH = if (ls.dockEnabled && ls.dockPosition == DockPosition.BOTTOM) anchors.bottomDockHeightPx else 0
-        // Round-13 M-1: vertical docks are floating columns — inset the sheet around
-        // them instead of covering them. The sheet welds to the LEFT dock's inner edge
-        // (leftMargin) and shrinks clear of a RIGHT dock (width), mirroring how the
-        // bottom case welds above the band-3 strip.
-        val (dockInsetLeft, dockInsetRight, _) = computeDockInsets(availW)
+        // Round-13 M-1 / Round-14 M-1: all dock geometry — vertical insets AND the
+        // bottom strip height — flows through computeDockInsets so the chrome tag above
+        // tracks every dock-geometry change (enabled/position/profile) in one place.
+        val (dockInsetLeft, dockInsetRight, dockInsetBottom) = computeDockInsets(availW)
         val targetW = (anchors.twoThirdWidthPx - dockInsetLeft - dockInsetRight)
             .coerceAtLeast(context.dp(240))
-        val targetH = (availH - dockStripH).coerceAtLeast(context.dp(240))
+        val targetH = (availH - dockInsetBottom).coerceAtLeast(context.dp(240))
 
         val lp = (popupCard.layoutParams as? LayoutParams)
             ?: LayoutParams(targetW, targetH, Gravity.BOTTOM or Gravity.LEFT)
@@ -286,7 +306,7 @@ class AppDrawerOverlay(
         lp.gravity = Gravity.BOTTOM or Gravity.LEFT
         lp.leftMargin = dockInsetLeft
         lp.rightMargin = dockInsetRight
-        lp.bottomMargin = dockStripH
+        lp.bottomMargin = dockInsetBottom
         popupCard.layoutParams = lp
 
         popupCard.tag = currentChromeTag()
@@ -376,6 +396,16 @@ class AppDrawerOverlay(
         searchBox.addView(searchInput)
         searchBox.addView(clearBtn)
         popupCard.addView(searchBox)
+        // Round-14 L-6: restore the typing session across the rebuild — the IME stays
+        // up only when the user deliberately summoned it (software keyboard, no hardware
+        // keyboard attached), matching the r11/r12 IME discipline.
+        if (restoreSearchFocus) {
+            searchInput.requestFocus()
+            if (!store.runtime.hasKeyboard) {
+                val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                imm?.showSoftInput(searchInput, 0)
+            }
+        }
 
         // 2b. Coexistence Linux strip slot — populated in BOTH drawer modes (round-13 M-2)
         val linuxSlot = LinearLayout(context).apply {

@@ -75,6 +75,12 @@ data class EntropicDistroEntry(
 
 data class EntropicLinuxSnapshot(
     val installed: Boolean = false,
+    // Round-14 L-7: the cast bridge's readFailed contract (round-13 L-5) applied to
+    // the Linux twin — true when the provider is installed but the distros READ failed
+    // (query threw / null cursor). Callers keep their last-good state; latestSnapshot
+    // keeps the last GOOD read. A successful query with zero rows is a legitimate
+    // "no distros deployed" and is NOT a read failure.
+    val readFailed: Boolean = false,
     val versionName: String = "",
     val distros: List<EntropicDistroEntry> = emptyList()
 ) {
@@ -236,8 +242,15 @@ object EntropicLinuxBridge {
         }
 
         val entries = ArrayList<EntropicDistroEntry>()
+        // Round-14 L-7: a failed read must not publish a partial/empty snapshot to
+        // latestSnapshot and the store (rail dropping to bare "Systems", empty drawer
+        // strip, canonicalDockKey degrading to the compiled alias map). readOk is set
+        // only when the query returned a usable cursor; the failed path returns a
+        // marked snapshot WITHOUT touching latestSnapshot.
+        var readOk = false
         runCatching {
             context.contentResolver.query(PROVIDER_DISTROS_URI, null, null, null, null)?.use { c ->
+                readOk = true
                 val idxId = c.getColumnIndex("distro_id")
                 val idxName = c.getColumnIndex("display_name")
                 val idxTier = c.getColumnIndex("tier")
@@ -306,6 +319,12 @@ object EntropicLinuxBridge {
                     )
                 }
             }
+        }
+
+        if (!readOk) {
+            // Provider installed but its rows could not be read (throw / null cursor).
+            // Marker only — latestSnapshot keeps the last GOOD read.
+            return EntropicLinuxSnapshot(installed = true, versionName = version, readFailed = true)
         }
 
         val snap = EntropicLinuxSnapshot(

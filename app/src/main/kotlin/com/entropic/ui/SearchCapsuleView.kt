@@ -319,6 +319,10 @@ class SearchCapsuleOverlay(
         val theme = store.theme
         val cfg = store.layout.search
         val accent = safeColor(theme.accent)
+        // Round-14 L-6 twin: capture focus before the rebuild detaches the EditText —
+        // a sig change while the capsule is open (Theme Studio live preview changing
+        // tokens mid-typing) otherwise drops focus and the IME mid-query.
+        val restoreFocus = searchInput?.hasFocus() == true
 
         capsuleContainer.removeAllViews()
         searchInput = null
@@ -499,6 +503,18 @@ class SearchCapsuleOverlay(
         }
 
         capsuleContainer.attachDesktopContextMenu { x, y -> showCapsuleContextMenu(x, y) }
+
+        // Round-14 L-6 twin: restore the typing session across the rebuild (the IME
+        // returns only when the user deliberately summoned it — the r11 discipline).
+        if (restoreFocus) {
+            searchInput?.let { et ->
+                et.requestFocus()
+                if (!store.runtime.hasKeyboard) {
+                    val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                    imm?.showSoftInput(et, 0)
+                }
+            }
+        }
     }
 
     private fun positionCapsule() {

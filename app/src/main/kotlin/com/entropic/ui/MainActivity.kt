@@ -579,9 +579,15 @@ class MainActivity : Activity() {
             renderWorkspaceAndDock(theme, layoutState, rt)
         }
 
-        appDrawerOverlay.syncWithState()
         settingsOverlay.syncWithState()
-        rootFrame.post { syncGeometryOverlays() }
+        rootFrame.post {
+            // Round-14 L-12: syncGeometryOverlays first pushes the freshly-measured dock
+            // rect into the drawer — then the drawer's data-signature re-render runs with
+            // the NEW geometry instead of anchoring one stale-rect frame (store-driven
+            // geometry changes: dock re-enable, position switch, JSON import).
+            syncGeometryOverlays()
+            appDrawerOverlay.syncWithState()
+        }
     }
 
     private fun buildTopBarSignature(th: ThemeState, ls: LayoutState, rt: RuntimeState): String = buildString {

@@ -114,7 +114,13 @@ class HardwareBridge(
 ) {
     private val appCtx = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val ioPool = Executors.newSingleThreadExecutor()
+    // Round-14 L-9: daemon worker — this bridge is per-activity (recreated on config
+    // recreations; locale is not covered by the manifest's configChanges) and stop()
+    // unregisters listeners but never shuts the pool down, so a default non-daemon
+    // thread would pin each dead bridge inside the long-lived launcher process.
+    private val ioPool = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "entropic-hw-io").apply { isDaemon = true }
+    }
 
     private val displayManager = appCtx.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
     private val inputManager = appCtx.getSystemService(Context.INPUT_SERVICE) as InputManager
@@ -469,14 +475,22 @@ class HardwareBridge(
     fun refreshCatalogAndLinuxAsync() {
         ioPool.execute {
             val snap = EntropicLinuxBridge.probeSnapshot(appCtx)
-            if (snap.installed) {
+            if (snap.installed && !snap.readFailed) {
                 // M-2/L-3: schedule the custom+alias icon warm on the dedicated icon
                 // pool (never this shared ioPool — provider reads are unbounded); the
                 // store bump below re-renders on the main thread with cache-only binds.
                 EntropicLinuxBridge.prewarmDistroIcons(appCtx, snap.deployedDistros)
+            }
+            if (snap.installed) {
                 mainHandler.post { ensureLinuxProviderObserver() }
             }
+            // Round-14 L-7: app installs/removals must still land even when the Linux
+            // provider read failed — loadLaunchableApps merges distros from
+            // latestSnapshot, which a failed probe deliberately left at the last GOOD
+            // read, so the catalog side is correct. Only the store's Linux fields keep
+            // their last-good values instead of the failed snapshot's empty ones.
             AppCatalog.loadLaunchableApps(appCtx, forceReload = true)
+            if (snap.readFailed) return@execute
             mainHandler.post {
                 store.updateRuntime {
                     it.copy(
@@ -494,12 +508,20 @@ class HardwareBridge(
 
     fun refreshLinuxBridgeAsync(forceCatalogRefresh: Boolean = false) {
         ioPool.execute {
+            // Round-14 L-7: a failed provider read is UNKNOWN state, not "no distros" —
+            // keep last-good store state and last-good latestSnapshot; the observer
+            // (ensured when installed) and the next 4s pulse retry. Never flip the
+            // rail to bare "Systems" or empty the strip on a transient provider hiccup.
+            val snap = EntropicLinuxBridge.probeSnapshot(appCtx)
+            if (snap.readFailed) {
+                if (snap.installed) mainHandler.post { ensureLinuxProviderObserver() }
+                return@execute
+            }
             // Compare against the store's APPLIED signature, not latestSnapshot: the
             // catalog prewarm pool can rewrite latestSnapshot between this task's read
             // and its own probe, making a real change look "unchanged" and skipping the
             // store update until the next pulse self-heals it.
             val prevSig = store.runtime.entropicDistroSignature
-            val snap = EntropicLinuxBridge.probeSnapshot(appCtx)
             val changed = snap.signature != prevSig
             if (snap.installed) {
                 // M-2/L-3: same prewarm scheduling on the 4s pulse path — steady state
@@ -835,8 +857,11 @@ class HardwareBridge(
         }
     }
 
-    fun isShizukuServiceAlive(): Boolean {
-        val pkg = findInstalledShizukuPackage() ?: return false
+    fun isShizukuServiceAlive(shizukuPackage: String? = null): Boolean {
+        // Round-14 L-10: callers that already resolved the package pass it in — the old
+        // always-resolve made every privilege probe resolve Shizuku twice (up to 4 binder
+        // round-trips where 2 suffice).
+        val pkg = shizukuPackage ?: findInstalledShizukuPackage() ?: return false
         return runCatching {
             val uri = Uri.parse("content://$pkg.shizuku")
             val reply = appCtx.contentResolver.call(uri, "getBinder", null, null) ?: return@runCatching false
@@ -883,8 +908,9 @@ class HardwareBridge(
     fun refreshPrivilegesAsync() {
         ioPool.execute {
             val granted = hasMediaRoutingGrant()
-            val shizukuInstalled = findInstalledShizukuPackage() != null
-            val shizukuAlive = isShizukuServiceAlive()
+            val shizukuPkg = findInstalledShizukuPackage()
+            val shizukuInstalled = shizukuPkg != null
+            val shizukuAlive = isShizukuServiceAlive(shizukuPkg)
             val a11yAlive = EntropicAccessibilityService.isConnected()
             mainHandler.post {
                 store.updateRuntime {
@@ -1029,8 +1055,9 @@ class HardwareBridge(
         }
         ioPool.execute {
             val granted = hasMediaRoutingGrant()
-            val shizukuInstalled = findInstalledShizukuPackage() != null
-            val shizukuAlive = isShizukuServiceAlive()
+            val shizukuPkg = findInstalledShizukuPackage()
+            val shizukuInstalled = shizukuPkg != null
+            val shizukuAlive = isShizukuServiceAlive(shizukuPkg)
             val a11yAlive = EntropicAccessibilityService.isConnected()
             mainHandler.post {
                 store.updateRuntime {
