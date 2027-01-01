@@ -583,8 +583,13 @@ class AppDrawerOverlay(
                 // snapshot, getApp falls through to synchronous PackageManager work on
                 // the main thread. Skip the miss-path lookup in that window — the next
                 // catalog bump re-renders this body with the fresh snapshot.
+                // Round-18 M-4: canonical-dedup here too — both key forms of one
+                // distro resolve to the same InstalledApp and rendered twice.
+                val seenRecentCanons = HashSet<String>()
                 recentOrder.mapNotNull { key ->
                     map[key] ?: if (AppCatalog.hasSnapshot()) AppCatalog.getApp(context, key) else null
+                }.filter { rec ->
+                    seenRecentCanons.add(EntropicLinuxBridge.canonicalDockKey(rec.launchKey))
                 }.ifEmpty { allApps.take(12) }
             }
             selectedCategory == CAT_ALL -> allApps
@@ -863,15 +868,23 @@ class AppDrawerOverlay(
         // Recent section — a recent key recorded under an alias component that has
         // since been disabled in EntropicLinux resolves through the full key map
         // (which registers both forms) instead of vanishing from Recents.
+        // Round-18 M-4: the recents LIST itself must be canonical-deduped too —
+        // recordRecent dedupes by exact string, and different surfaces record
+        // different key forms of one distro (the alias component from a
+        // drawer/search launch; the canonical entropic-distro:<id> from a
+        // workspace-tile launch), so both resolved to the same InstalledApp and
+        // rendered twice. Dedupe first, then drop pinned entries.
+        val seenRecentCanons = HashSet<String>()
         val recentApps = recentKeys.mapNotNull { key ->
             appByKey[key] ?: if (AppCatalog.hasSnapshot()) AppCatalog.getApp(context, key) else null
         }.filter { rec ->
-            // Round-17 M-6: a distro's pinned row resolves from the canonicalized
-            // dock key while its recent row records the launched ALIAS component —
-            // the raw-key compare never matched, so the same distro rendered in both
-            // panes with identical label and icon. Compare canonical keys instead,
-            // exactly like showAppContextMenu below.
-            seenPinnedCanons.none { it == EntropicLinuxBridge.canonicalDockKey(rec.launchKey) }
+            val canon = EntropicLinuxBridge.canonicalDockKey(rec.launchKey)
+            seenRecentCanons.add(canon) &&
+                // Round-17 M-6: a distro's pinned row resolves from the canonicalized
+                // dock key while its recent row records the launched ALIAS component —
+                // the raw-key compare never matched, so the same distro rendered in
+                // both panes. Compare canonical keys, like showAppContextMenu below.
+                seenPinnedCanons.none { it == canon }
         }.take(5)
         if (recentApps.isNotEmpty()) {
             leftPane.addView(makeSectionHeader("Recent", theme))

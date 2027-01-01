@@ -480,7 +480,11 @@ data class SvgShape(
     val dashArray: List<Float>? = null,
     /** Round-17 L-8: accumulated opacity/fill-opacity/stroke-opacity (ancestors × own). */
     val fillAlpha: Float = 1f,
-    val strokeAlpha: Float = 1f
+    val strokeAlpha: Float = 1f,
+    /** Round-18 M-6: fill was a gradient reference (fill="url(#…)") — no flat color
+     *  exists, but the shape still renders: tinted contexts paint the tint (the
+     *  currentColor contract) and untinted contexts a flat neutral silhouette. */
+    val fillIsUrl: Boolean = false
 )
 
 data class ParsedSvg(
@@ -496,6 +500,10 @@ data class ParsedSvg(
      */
     val rootTransform: Matrix? = null
 )
+
+/** Round-18 M-6: untinted gradient-reference fills degrade to this flat neutral
+ *  silhouette (tinted contexts paint the tint — the currentColor contract). */
+private const val GRADIENT_FILL_DEGRADE = 0xFF808080.toInt()
 
 class MiniSvgDrawable(
     private val svg: ParsedSvg,
@@ -545,14 +553,17 @@ class MiniSvgDrawable(
         matrix.reset()
         matrix.setScale(scale, scale)
         matrix.postTranslate(dx, dy)
-        // Root <svg> transform applies outside the viewport transform per spec —
-        // SVG2: "The transform should be applied as if the ‘svg’ had a parent
-        // element with that transform set." Round-17 L-11: postConcat composed it
-        // INSIDE the fit (M = fit · T), which is identical for pure scale transforms
-        // but mistranslates translate-bearing root transforms on any icon whose fit
-        // scale ≠ 1. preConcat yields M = T · fit — the outside order every
-        // conformant renderer uses.
-        svg.rootTransform?.let { matrix.preConcat(it) }
+        // Root <svg> transform applies outside the viewport fit per spec — SVG2:
+        // "The transform should be applied as if the 'svg' had a parent element
+        // with that transform set," i.e. to the PLACED icon. Round-18 H-1: round-17
+        // flipped this to preConcat believing it produced the outside order — but
+        // per AOSP Matrix.java, preConcat is M' = M × other (other applied BEFORE
+        // the existing transform, i.e. inside) while postConcat is M' = other × M
+        // (other applied AFTER, i.e. outside). postConcat was already the
+        // spec-correct order all along; after the round-17 change a
+        // translate-bearing root transform with fit scale ≠ 1 mistranslated by
+        // the fit factor (10px became 20px at scale 2).
+        svg.rootTransform?.let { matrix.postConcat(it) }
 
         canvas.save()
         if (mirrorHorizontal) {
@@ -562,6 +573,12 @@ class MiniSvgDrawable(
         for (shape in svg.shapes) {
             shape.path.transform(matrix, transformedPath)
             val effectiveFill = when {
+                // Round-18 M-6: a gradient-reference fill renders like currentColor —
+                // the tint in mono-color contexts (restores the single-path tint the
+                // round-17 degrade blanked), and a flat neutral silhouette otherwise
+                // (an all-gradient icon must show SOMETHING, not parse to null and
+                // get negative-cached as unparseable).
+                shape.fillIsUrl -> if (tintColor != null) tintColor else GRADIENT_FILL_DEGRADE
                 shape.fillColor == null -> null
                 tintColor != null && shape.usesCurrentColor -> tintColor
                 tintColor != null && svg.shapes.size == 1 -> tintColor
@@ -629,7 +646,14 @@ object MiniSvgParser {
     // Round-17 L-9: the tag scanner matches <path>/<g>/… anywhere in the document —
     // including inside <!-- … --> comments, so a commented-out shape used to
     // render as live geometry on top of the real one. Strip comments before scanning.
+    // Round-18 L-7: (a) strip CDATA blocks FIRST — their text content is never
+    // markup to this scanner (style/script bodies), but a "<!--" inside one used
+    // to eat real tags document-wide up to the next "-->"; (b) after removing
+    // closed comments, an UNCLOSED "<!--" still means (per XML) that the rest of
+    // the document is comment text — its shapes must not render either.
     private val commentRegex = Regex("<!--[\\s\\S]*?-->")
+    private val cdataRegex = Regex("<!\\[CDATA\\[[\\s\\S]*?\\]\\]>")
+    private val unclosedCommentRegex = Regex("<!--[\\s\\S]*$")
     private val tagRegex = Regex(
         """<(/?)(svg|g|path|circle|rect|ellipse|polygon|polyline|line|defs|clipPath|mask|symbol|marker|linearGradient|radialGradient|pattern|filter|style|title|desc|metadata)\b([^>]*?)(/?)>"""
     )
@@ -650,15 +674,15 @@ object MiniSvgParser {
         val stroke: String?,
         val strokeW: Float,
         val dash: List<Float>? = null,
-        // Round-17 L-8: presentation opacity channels inherit like fill/stroke.
-        // The eff* fields carry the PRE-MULTIPLIED product of the ancestor chain so
-        // each shape reads its effective alpha without re-walking the stack.
-        val opacity: Float? = null,
-        val fillOpacity: Float? = null,
-        val strokeOpacity: Float? = null,
-        val effOpacity: Float = 1f,
-        val effFillOpacity: Float = 1f,
-        val effStrokeOpacity: Float = 1f
+        // Round-18 M-5 (correcting round-17 L-8's model): `opacity` is NOT an
+        // inherited property — it composites its GROUP, so only its product is
+        // carried down (effOpacity). fill-opacity/stroke-opacity ARE inherited
+        // properties whose computed value REPLACES — an unset child keeps the
+        // parent's computed value exactly once (no re-multiplication), and a
+        // child's own value overrides it.
+        val fillOpacity: Float = 1f,
+        val strokeOpacity: Float = 1f,
+        val effOpacity: Float = 1f
     )
 
     /**
@@ -667,22 +691,30 @@ object MiniSvgParser {
      * line — so only an all-zero or negative list is rejected. An ODD count is
      * doubled per SVG 1.1 §11.4 ("the list of values is repeated to yield an
      * even number of values"); DashPathEffect rejects odd interval arrays.
+     * Round-18 L-6: non-finite entries (NaN/Infinity — toFloatOrNull accepts
+     * them) are rejected too; the old `all { it > 0f }` guard did, the round-17
+     * rewrite let them through to DashPathEffect (Skia requires a finite total).
      */
     private fun parseDashArray(raw: String?): List<Float>? {
         if (raw.isNullOrBlank() || raw.equals("none", ignoreCase = true)) return null
         val vals = raw.split(Regex("[\\s,]+")).mapNotNull { it.toFloatOrNull() }
-        if (vals.isEmpty() || vals.any { it < 0f } || vals.none { it > 0f }) return null
+        if (vals.isEmpty() ||
+            vals.any { !it.isFinite() || it < 0f } ||
+            vals.none { it > 0f }
+        ) return null
         return if (vals.size % 2 == 1) vals + vals else vals
     }
 
-    /** Round-17 L-8: pushes an inherited group style (svg-nested/g) with the
-     *  opacity channels accumulated down the ancestor chain. */
+    /** Round-18 M-5: pushes an inherited group style (svg-nested/g). fill-opacity/
+     *  stroke-opacity inherit WITH REPLACE (own value ?: parent's computed value);
+     *  group opacity never inherits its raw value — only effOpacity's product
+     *  carries it down (group opacity composites the group). */
     private fun pushGroupStyle(
         styleStack: ArrayDeque<GroupStyle>,
         attrs: Map<String, String>,
         parent: GroupStyle
     ) {
-        val op = attrs["opacity"]?.toFloatOrNull() ?: parent.opacity
+        val op = attrs["opacity"]?.toFloatOrNull()
         val fo = attrs["fill-opacity"]?.toFloatOrNull() ?: parent.fillOpacity
         val so = attrs["stroke-opacity"]?.toFloatOrNull() ?: parent.strokeOpacity
         styleStack.addLast(
@@ -691,19 +723,17 @@ object MiniSvgParser {
                 stroke = attrs["stroke"] ?: parent.stroke,
                 strokeW = attrs["stroke-width"]?.toFloatOrNull() ?: parent.strokeW,
                 dash = parseDashArray(attrs["stroke-dasharray"]) ?: parent.dash,
-                opacity = op,
                 fillOpacity = fo,
                 strokeOpacity = so,
-                effOpacity = parent.effOpacity * (op ?: 1f),
-                effFillOpacity = parent.effFillOpacity * (fo ?: 1f),
-                effStrokeOpacity = parent.effStrokeOpacity * (so ?: 1f)
+                effOpacity = parent.effOpacity * (op ?: 1f)
             )
         )
     }
 
     fun parse(svgXml: String): ParsedSvg? = runCatching {
-        // Round-17 L-9: comment-stripped copy — see commentRegex.
-        val src = commentRegex.replace(svgXml, "")
+        // Round-17 L-9 + Round-18 L-7: CDATA first, then closed comments, then an
+        // unclosed comment's tail — see the regex definitions above.
+        val src = unclosedCommentRegex.replace(commentRegex.replace(cdataRegex.replace(svgXml, ""), ""), "")
         var vbX = 0f
         var vbY = 0f
         var vbW = 24f
@@ -878,18 +908,18 @@ object MiniSvgParser {
             val rawStroke = attrs["stroke"] ?: inherited.stroke
             val rawStrokeW = attrs["stroke-width"]?.toFloatOrNull() ?: inherited.strokeW
             val rawDash = parseDashArray(attrs["stroke-dasharray"]) ?: inherited.dash
-            // Round-17 L-8: per-shape opacity channels (attrs or CSS style —
-            // extractAttrs folds style declarations into the map) multiplied into
-            // the inherited chain. Approximation: group opacity composites per
-            // shape rather than flattening the group first, so overlapping shapes
-            // in a translucent group show their overlap.
+            // Round-18 M-5: per-shape opacity (attrs or CSS style — extractAttrs
+            // folds style declarations into the map): the shape's own opacity
+            // applies to the whole shape; fill/stroke-opacity REPLACE the
+            // inherited computed value. effOpacity carries the product of all
+            // ancestor group opacities. Approximation (unchanged): group opacity
+            // composites per shape rather than flattening the group first, so
+            // overlapping shapes in a translucent group show their overlap.
             val shapeOpacity = attrs["opacity"]?.toFloatOrNull() ?: 1f
-            val shapeFillOpacity = attrs["fill-opacity"]?.toFloatOrNull() ?: 1f
-            val shapeStrokeOpacity = attrs["stroke-opacity"]?.toFloatOrNull() ?: 1f
-            val fillAlpha = (inherited.effOpacity * inherited.effFillOpacity *
-                shapeOpacity * shapeFillOpacity).coerceIn(0f, 1f)
-            val strokeAlpha = (inherited.effOpacity * inherited.effStrokeOpacity *
-                shapeOpacity * shapeStrokeOpacity).coerceIn(0f, 1f)
+            val shapeFillOpacity = attrs["fill-opacity"]?.toFloatOrNull() ?: inherited.fillOpacity
+            val shapeStrokeOpacity = attrs["stroke-opacity"]?.toFloatOrNull() ?: inherited.strokeOpacity
+            val fillAlpha = (inherited.effOpacity * shapeOpacity * shapeFillOpacity).coerceIn(0f, 1f)
+            val strokeAlpha = (inherited.effOpacity * shapeOpacity * shapeStrokeOpacity).coerceIn(0f, 1f)
             // Stroke width must follow the transform's scale: baking geometry without
             // scaling the stroke leaves `scale(.5)` icons outlined at full thickness
             // (bloated blobs). Approximate the (possibly non-uniform) transform with
@@ -908,12 +938,14 @@ object MiniSvgParser {
 
             val isCurrentFill = rawFill == null || rawFill.equals("currentColor", ignoreCase = true)
             val isCurrentStroke = rawStroke != null && rawStroke.equals("currentColor", ignoreCase = true)
-            // Round-17 M-8: a gradient reference (fill="url(#g)"; the gradient defs
-            // themselves are skipped as containers) used to fall into
-            // parseSvgColor → null → Color.BLACK, painting every gradient shape as a
-            // black blob. Degrade honestly instead: no invented flat fill, the shape
-            // stays stroke-visible and tintable (usesCurrentColor below) so
-            // mono-color contexts still paint it.
+            // Round-17 M-8 + Round-18 M-6: a gradient reference (fill="url(#g)"; the
+            // gradient defs themselves are skipped as containers) must not fall into
+            // parseSvgColor → null → Color.BLACK (every gradient shape a black blob)
+            // NOR be silently dropped (round-17's degrade lost url-fill-only shapes
+            // entirely — blanking whole all-gradient icons and regressing the
+            // single-path tint case). The shape now carries fillIsUrl and renders
+            // like currentColor: tinted contexts paint the tint, untinted contexts
+            // a flat neutral silhouette.
             val isUrlFill = rawFill != null && rawFill.startsWith("url(", ignoreCase = true)
             val isUrlStroke = rawStroke != null && rawStroke.startsWith("url(", ignoreCase = true)
 
@@ -932,7 +964,9 @@ object MiniSvgParser {
                 else -> parseSvgColor(rawStroke)
             }
 
-            if (fillInt != null || strokeInt != null) {
+            // Round-18 M-6: a url()-filled shape is always added (fillIsUrl) — the
+            // old gate dropped fill-only gradient shapes entirely.
+            if (fillInt != null || strokeInt != null || isUrlFill) {
                 shapes.add(
                     SvgShape(
                         path = path,
@@ -942,7 +976,8 @@ object MiniSvgParser {
                         usesCurrentColor = isCurrentFill || isCurrentStroke || isUrlFill || isUrlStroke,
                         dashArray = dash,
                         fillAlpha = fillAlpha,
-                        strokeAlpha = strokeAlpha
+                        strokeAlpha = strokeAlpha,
+                        fillIsUrl = isUrlFill
                     )
                 )
             }

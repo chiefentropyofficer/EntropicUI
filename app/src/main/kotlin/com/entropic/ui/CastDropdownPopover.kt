@@ -8,6 +8,7 @@ import android.graphics.Typeface
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.text.InputType
 import android.text.TextUtils
@@ -18,6 +19,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
 /**
@@ -45,9 +47,41 @@ object CastDropdownPopover {
         ERROR
     }
 
-    private val bgExecutor = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "entropic-cast-ui").apply { isDaemon = true }
+    // Round-18 L-5: the popover's provider reads are binder calls with NO timeout.
+    // A hung-but-alive EntropicCast process used to wedge this single-thread
+    // executor for the entire process lifetime — every later cast action (Retry,
+    // device tap, Cast, Save) queued behind it forever. bgExecute keeps
+    // single-thread ordering in the healthy case but abandons a POISONED
+    // executor (a task still running after POISON_MS) and swaps in a fresh one;
+    // the wedged daemon thread stays blocked on its binder read and is simply
+    // left behind.
+    private var bgExecutor: ExecutorService = newPopoverExecutor()
+    @Volatile private var bgTaskStartMs = 0L
+
+    /** A bg task still running after this is a hung provider read — poison the executor. */
+    private const val POISON_MS = 12_000L
+
+    private fun newPopoverExecutor(): ExecutorService =
+        Executors.newSingleThreadExecutor { r ->
+            Thread(r, "entropic-cast-ui").apply { isDaemon = true }
+        }
+
+    private fun bgExecute(task: () -> Unit) {
+        val runningSinceMs = bgTaskStartMs
+        if (runningSinceMs != 0L && SystemClock.elapsedRealtime() - runningSinceMs > POISON_MS) {
+            runCatching { bgExecutor.shutdownNow() }
+            bgExecutor = newPopoverExecutor()
+        }
+        bgExecutor.execute {
+            bgTaskStartMs = SystemClock.elapsedRealtime()
+            try {
+                task()
+            } finally {
+                bgTaskStartMs = 0L
+            }
+        }
     }
+
     private val mainHandler = Handler(Looper.getMainLooper())
 
     fun show(
@@ -101,6 +135,9 @@ object CastDropdownPopover {
         // state query succeeds and the check_wifi CALL fails. Reset on every good
         // read, mirroring checkWifiRetries.
         var readFailRetries = 0
+        // Round-18 M-2: the live poll's own read-failure counter (sibling of
+        // readFailRetries above) — reset on every good poll read.
+        var pollReadFails = 0
         var winner: CastWinnerLink? = null
         var pendingLabel = ""
         var typedLabel: Pair<String, String>? = null
@@ -172,10 +209,13 @@ object CastDropdownPopover {
 
         fun startLivePoll() {
             stopPolling()
+            // Round-18 M-2: a fresh live session starts a fresh read-failure budget —
+            // an escalated poll must not insta-escalate the next one's first hiccup.
+            pollReadFails = 0
             val tick = object : Runnable {
                 override fun run() {
                     if (closed) return
-                    bgExecutor.execute {
+                    bgExecute {
                         val snap = EntropicCastBridge.probeSnapshot(context)
                         mainHandler.post {
                             if (closed) return@post
@@ -183,10 +223,32 @@ object CastDropdownPopover {
                             // UNKNOWN, not IDLE. Keep the current step (no blocked/idle
                             // transitions, no scan restart on a possibly-live session)
                             // and retry on the next tick.
+                            // Round-18 M-2: but only three times — round-17 M-7 bounded
+                            // runWifiCheck's entry loop and missed this sibling path: a
+                            // provider that dies mid-session left the poll retrying
+                            // silently forever, keeping "Live • label" (or a Save prompt
+                            // for a dead session) frozen with a binder attempt every
+                            // 900ms. Escalate to the same honest bridge-unavailable
+                            // card after the third failed read.
                             if (snap.readFailed) {
+                                pollReadFails++
+                                if (pollReadFails >= 3) {
+                                    currentError = CastUiError(
+                                        code = "BRIDGE_UNAVAILABLE",
+                                        title = "EntropicCast Unavailable",
+                                        explanation = "EntropicCast did not respond. Open the app or retry in a moment.",
+                                        fixAction = EntropicCastBridge.FIX_OPEN_APP,
+                                        fixLabel = "Open EntropicCast"
+                                    )
+                                    currentStep = Step.ERROR
+                                    stopPolling()
+                                    render()
+                                    return@post
+                                }
                                 mainHandler.postDelayed(this, 900L)
                                 return@post
                             }
+                            pollReadFails = 0
                             if (snap.isBlocked) {
                                 currentError = CastUiError(
                                     code = snap.errorCode.ifBlank { "CAST_ERROR" },
@@ -271,7 +333,7 @@ object CastDropdownPopover {
             currentStep = Step.SOLVING
             currentError = null
             render()
-            bgExecutor.execute {
+            bgExecute {
                 val res = EntropicCastBridge.probeAndSolve(context, hostIp, airPlayPort)
                 mainHandler.post {
                     if (closed) return@post
@@ -304,7 +366,7 @@ object CastDropdownPopover {
             currentStep = Step.SCANNING
             currentError = null
             render()
-            bgExecutor.execute {
+            bgExecute {
                 val res = EntropicCastBridge.scanDevices(context)
                 mainHandler.post {
                     if (closed) return@post
@@ -340,7 +402,7 @@ object CastDropdownPopover {
             currentStep = Step.CHECKING_WIFI
             currentError = null
             render()
-            bgExecutor.execute {
+            bgExecute {
                 val snap = EntropicCastBridge.probeSnapshot(context)
                 // Round-13 L-5: transient read failure — state unknown. Neither claim a
                 // live session nor restart the scan (the synthetic IDLE used to do both);
@@ -369,7 +431,7 @@ object CastDropdownPopover {
                             mainHandler.postDelayed({ if (!closed) runWifiCheck() }, 1200L)
                         }
                     }
-                    return@execute
+                    return@bgExecute
                 }
                 readFailRetries = 0
                 // PAUSED counts as active too: the rail renders "Cast · X (Paused)" with a
@@ -431,7 +493,7 @@ object CastDropdownPopover {
                         // gate left that entry path with no poll at all.
                         if (currentStep == Step.CASTING || currentStep == Step.ASK_SAVE) startLivePoll()
                     }
-                    return@execute
+                    return@bgExecute
                 }
                 val wifi = EntropicCastBridge.checkWifi(context)
                 mainHandler.post {
@@ -488,7 +550,12 @@ object CastDropdownPopover {
         header.addView(titleCol)
         header.addView(makeActionBtn("Full App", primary = false) {
             DesktopPopovers.dismiss()
-            EntropicCastBridge.openPicker(context)
+            // Round-18 L-4: honor openPicker()'s boolean — the exact silent-no-op the
+            // round-17 M-7 fix eliminated at the FIX_OPEN_APP site, left unfixed
+            // here: a picker that cannot open now falls back to Android Cast settings.
+            if (!EntropicCastBridge.openPicker(context)) {
+                hardware.openCastSettings()
+            }
         })
         root.addView(header)
 
@@ -741,7 +808,7 @@ object CastDropdownPopover {
                             pendingLabel = chosen
                             currentStep = Step.CASTING
                             render()
-                            bgExecutor.execute {
+                            bgExecute {
                                 val res = EntropicCastBridge.startCast(context, chosen)
                                 mainHandler.post {
                                     if (closed) return@post
@@ -877,7 +944,7 @@ object CastDropdownPopover {
                         val key = w?.adapterKey?.ifBlank { null } ?: snap.activeAdapterKey
                         val host = w?.targetHost?.ifBlank { null } ?: snap.activeHostIp
                         val label = pendingLabel.ifBlank { snap.activeShortLabel.ifBlank { snap.targetName } }
-                        bgExecutor.execute {
+                        bgExecute {
                             val ok = EntropicCastBridge.saveCast(context, ssid, fp, key, label, host)
                             mainHandler.post {
                                 Toast.makeText(

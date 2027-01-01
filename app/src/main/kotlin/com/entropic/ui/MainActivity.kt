@@ -513,7 +513,14 @@ class MainActivity : Activity() {
                 // rotations in place). renderDirtyLayers is a no-op for unchanged
                 // signatures, and the w/h guard above keeps the rebuild's own
                 // layout pass from re-triggering this listener.
-                renderDirtyLayers()
+                // Round-18 L-1: POST it — a mid-traversal render made its one-shot
+                // pre-draw sync run at the SAME traversal's pre-draw, before the
+                // rebuilt dock was measured (views added mid-layout measure on the
+                // NEXT traversal), so an open drawer welded on estimate insets and
+                // jumped when the next tick delivered the measured rect — the
+                // round-15 R5 flip-flop class. Posted, the render (and its pre-draw
+                // listener) runs in the following frame, after measurement.
+                rootFrame.post { renderDirtyLayers() }
             }
         }
 

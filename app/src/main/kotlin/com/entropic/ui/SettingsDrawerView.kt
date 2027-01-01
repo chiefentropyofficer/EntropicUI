@@ -179,6 +179,13 @@ class SettingsDrawerOverlay(
         pendingRebuildAfterDrag = false
         store.clearHighlight()
         visibility = GONE
+        // Round-18 M-3: the app drawer (round-15 R4) and the search capsule both
+        // clear their editor's focus on close — hiding the PARENT card does not
+        // clear a child's focus, so this third input surface left an invisible
+        // EditText holding window focus inside the GONE shell, permanently
+        // tripping MainActivity's typing-focus guard ("/" and SPACE/ALL_APPS
+        // dead, hardware keys swallowed) until another editor took focus.
+        activeSearchInput?.clearFocus()
         // r12 M-3: hide the IME the drawer's search field may hold — under the
         // round-11 stateHidden window flag a tap can summon it, and hiding the shell
         // alone can strand the keyboard over the workspace with no visible editor.

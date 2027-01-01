@@ -179,6 +179,16 @@ class HardwareBridge(
     // unregisterSensors(); main-thread only.
     private var sensorsRegistered = false
 
+    // Round-18 M-1/L-2: true once this bridge has seen the external display
+    // actually PROJECTING during its current attachment. The promote-on-power-on
+    // path (round-17 L-2) must fire only for a display never seen projecting
+    // (cold-start standby) — a mid-session standby/wake cycle must NOT re-promote,
+    // or it overrides a manual PHONE choice made while the display was on.
+    // Cleared when the external display is gone entirely (presence falling edge,
+    // which also carries the round-18 M-1 demote for an unplug that happened
+    // while paused). Main-thread only (refreshDisplays callers).
+    private var seenProjectingForCurrentDisplay = false
+
     // Held so stop() only clears the static hook when THIS bridge still owns it — an
     // unconditional null would wipe a replacement bridge's freshly installed callback
     // if teardown ordering ever interleaves (defensive; standard recreation is
@@ -493,6 +503,11 @@ class HardwareBridge(
     fun onForegroundPause() {
         foregroundActive = false
         mainHandler.removeCallbacks(foregroundPulseRunnable)
+        // Round-18 L-3: a package event that raced the pause must not fire its
+        // 180ms deferred catalog re-enumeration (probe + full icon-load reload)
+        // while fully hidden — the exact work class round-17 M-4 eliminates.
+        // Anything dropped here is re-covered by the resume refresh.
+        mainHandler.removeCallbacks(catalogRefreshRunnable)
         unregisterSensors()
     }
 
@@ -746,9 +761,16 @@ class HardwareBridge(
         justDetached: Boolean = false,
         isInitial: Boolean = false
     ) {
-        val external = displayManager.displays.firstOrNull {
+        val displays = displayManager.displays
+        val external = displays.firstOrNull {
             it.displayId != Display.DEFAULT_DISPLAY && it.state != Display.STATE_OFF
         }
+        // Round-18 M-1/L-2: PRESENCE (connected at all, any state) is distinct from
+        // PROJECTING (connected and on): standby keeps presence but drops
+        // projecting. The demote keys on presence (an unplug — including one that
+        // happened while paused and is only noticed on resume); the promote keys
+        // on first-power-on of a display never seen projecting.
+        val present = displays.any { it.displayId != Display.DEFAULT_DISPLAY }
         val projecting = external != null
         val displayName = external?.name ?: ""
 
@@ -766,6 +788,7 @@ class HardwareBridge(
             if (store.layout.autoSwitchProfiles && store.layout.activeProfile != ScaleProfileMode.TV) {
                 store.updateLayout(recordUndo = false) { it.copy(activeProfile = ScaleProfileMode.TV) }
             }
+            seenProjectingForCurrentDisplay = true
             return
         }
 
@@ -783,24 +806,37 @@ class HardwareBridge(
                 store.updateLayout(recordUndo = false) { it.copy(activeProfile = ScaleProfileMode.PHONE) }
             }
             if (justDetached) refreshAudioState()
+            seenProjectingForCurrentDisplay = false
             return
         }
 
-        // Round-17 L-2: a display powered on from standby only fires onDisplayChanged
-        // — no attach event — and the profile switch lives exclusively in the
-        // add/remove branches above, so a launcher started while the display was in
-        // standby (forced to PHONE by the isInitial branch) stayed stuck in PHONE
-        // scale while projecting until a physical unplug/replug. Promote on the
-        // projecting RISING EDGE only (wasProjecting false → true), so a manual
-        // PHONE choice made while already projecting survives unrelated display
-        // events, and a mid-session standby (state OFF, still connected) never
-        // flaps the profile back and forth.
-        val wasProjecting = store.runtime.isProjecting
-        if (projecting && !wasProjecting &&
+        // Round-17 L-2 + Round-18 M-1/L-2: a display powered on from standby only
+        // fires onDisplayChanged — no attach event — so the profile switches cannot
+        // rely on the add/remove branches alone. PROMOTE only on the first power-on
+        // of a display this bridge has never seen projecting (the cold-start
+        // standby case); a mid-session standby/wake cycle must NOT re-promote —
+        // the user may have manually chosen PHONE while the display was on
+        // (round-18 L-2). DEMOTE on the presence falling edge — the external
+        // display is GONE entirely — which catches an unplug that happened while
+        // the launcher was paused (round-17 M-4 unregistered the display listener,
+        // so no onDisplayRemoved fired; the resume refresh lands here) while a
+        // standby (present, state OFF) never demotes: no standby/wake flapping.
+        if (projecting && !seenProjectingForCurrentDisplay &&
             store.layout.autoSwitchProfiles &&
             store.layout.activeProfile != ScaleProfileMode.TV
         ) {
             store.updateLayout(recordUndo = false) { it.copy(activeProfile = ScaleProfileMode.TV) }
+        }
+        if (projecting) {
+            seenProjectingForCurrentDisplay = true
+        } else if (!present) {
+            seenProjectingForCurrentDisplay = false
+        }
+        if (!present &&
+            store.layout.autoSwitchProfiles &&
+            store.layout.activeProfile == ScaleProfileMode.TV
+        ) {
+            store.updateLayout(recordUndo = false) { it.copy(activeProfile = ScaleProfileMode.PHONE) }
         }
         store.updateRuntime {
             it.copy(isProjecting = projecting, externalDisplayName = displayName)
