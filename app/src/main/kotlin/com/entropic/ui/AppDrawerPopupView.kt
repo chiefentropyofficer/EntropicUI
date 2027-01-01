@@ -555,6 +555,24 @@ class AppDrawerOverlay(
     // LIVE DYNAMIC CONTENT RENDERER
     // ========================================================================
 
+    /**
+     * Round-19 L-3: identity of a RESOLVED app, for the recents/pinned dedup.
+     * The round-18 M-4 dedup keyed on canonicalDockKey(rec.launchKey) — correct
+     * for distros (both key forms canonicalize to entropic-distro:<id>) but
+     * identity-preserving for PLAIN apps, and loadLaunchableApps switches a
+     * plain app's launchKey between `pkg` and `pkg/cls` when an app update
+     * changes the package's launcher-activity count. Both forms resolve through
+     * the key map, so an app updated to add a second launcher activity rendered
+     * twice in CAT_RECENT / the Start-Menu Recent pane until one form aged out.
+     * Identity must come from the resolved app, never the recorded key form:
+     * package + activity for plain apps (multi-entry apps share a package but
+     * never an activity; both recent forms resolve to the SAME catalog entry,
+     * so this is stable across the flip), the canonical distro key for distros.
+     */
+    private fun resolvedAppIdentity(rec: InstalledApp): String =
+        if (rec.isEntropicDistro) EntropicLinuxBridge.canonicalDockKey(rec.launchKey)
+        else "${rec.packageName}/${rec.activityName}"
+
     private fun populateDynamicContent() {
         val theme = store.theme
         val ls = store.layout
@@ -589,7 +607,10 @@ class AppDrawerOverlay(
                 recentOrder.mapNotNull { key ->
                     map[key] ?: if (AppCatalog.hasSnapshot()) AppCatalog.getApp(context, key) else null
                 }.filter { rec ->
-                    seenRecentCanons.add(EntropicLinuxBridge.canonicalDockKey(rec.launchKey))
+                    // Round-19 L-3: resolved-app identity, not key form — see
+                    // resolvedAppIdentity (canonicalDockKey alone missed plain
+                    // apps whose launchKey flipped pkg ↔ pkg/cls across an update).
+                    seenRecentCanons.add(resolvedAppIdentity(rec))
                 }.ifEmpty { allApps.take(12) }
             }
             selectedCategory == CAT_ALL -> allApps
@@ -853,10 +874,19 @@ class AppDrawerOverlay(
         // always stored canonicalized — dedupe by the same canonical key used at
         // every other pinned-comparison site before resolving, or the Pinned pane
         // renders two rows for one distro.
+        // Round-19 L-3: the dedup (and the pinned↔recent exclusion below) now keys
+        // on the RESOLVED app's identity instead of the raw key's canonical form —
+        // resolve first, then dedupe. Same effect for distros (both forms resolve
+        // to one entry → one canonical identity), and it also catches the plain
+        // twin: dock state holding both `pkg` and `pkg/cls` of one app (a pin from
+        // before an update added a second launcher activity) used to render two
+        // pinned rows, and the raw-key exclusion never matched the Recent pane's
+        // identity for the same class.
         val seenPinnedCanons = HashSet<String>()
         val pinnedApps = ls.dockPackages.mapNotNull { key ->
-            if (!seenPinnedCanons.add(EntropicLinuxBridge.canonicalDockKey(key))) null else
-                appByKey[key] ?: if (AppCatalog.hasSnapshot()) AppCatalog.getApp(context, key) else null
+            appByKey[key] ?: if (AppCatalog.hasSnapshot()) AppCatalog.getApp(context, key) else null
+        }.filter { rec ->
+            seenPinnedCanons.add(resolvedAppIdentity(rec))
         }
         if (pinnedApps.isNotEmpty()) {
             leftPane.addView(makeSectionHeader("Pinned", theme))
@@ -878,7 +908,10 @@ class AppDrawerOverlay(
         val recentApps = recentKeys.mapNotNull { key ->
             appByKey[key] ?: if (AppCatalog.hasSnapshot()) AppCatalog.getApp(context, key) else null
         }.filter { rec ->
-            val canon = EntropicLinuxBridge.canonicalDockKey(rec.launchKey)
+            // Round-19 L-3: resolved-app identity (see resolvedAppIdentity) — the
+            // same key L-3 flip that doubled rows here also broke this exclusion
+            // against the pinned pane below, so both sides now speak identity.
+            val canon = resolvedAppIdentity(rec)
             seenRecentCanons.add(canon) &&
                 // Round-17 M-6: a distro's pinned row resolves from the canonicalized
                 // dock key while its recent row records the launched ALIAS component —
