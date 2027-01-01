@@ -332,7 +332,6 @@ class SearchCapsuleOverlay(
         val theme = store.theme
         val cfg = store.layout.search
         val accent = safeColor(theme.accent)
-        val radiusPx = context.dpF(theme.capsuleCornerDp.toFloat())
 
         capsuleContainer.removeAllViews()
         searchInput = null
@@ -345,7 +344,15 @@ class SearchCapsuleOverlay(
             bottom = true,
             left = true,
             right = true,
-            ruleColor = DatumTokens.ruleActiveColor(theme)
+            ruleColor = DatumTokens.ruleActiveColor(theme),
+            // Round-8 M-3: the token was computed into a dead val and never applied —
+            // the capsule stayed sharp-cornered while the Theme Studio skeleton and the
+            // Surfaces presets rendered it. hairlineBorder clamps each free corner to
+            // the DATUM 0-4dp ceiling, matching the skeleton's own coercion.
+            freeCornerTopLeftDp = theme.capsuleCornerDp.toFloat(),
+            freeCornerTopRightDp = theme.capsuleCornerDp.toFloat(),
+            freeCornerBottomLeftDp = theme.capsuleCornerDp.toFloat(),
+            freeCornerBottomRightDp = theme.capsuleCornerDp.toFloat()
         )
 
         val iconPx = context.dp(cfg.iconDp)
