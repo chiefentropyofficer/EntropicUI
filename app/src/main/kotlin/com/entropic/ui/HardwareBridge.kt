@@ -1,6 +1,7 @@
 package com.entropic.ui
 
 import android.accessibilityservice.AccessibilityService
+import android.app.Activity
 import android.app.AppOpsManager
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
@@ -38,6 +39,7 @@ import android.provider.Settings
 import android.view.Display
 import android.view.InputDevice
 import android.view.accessibility.AccessibilityEvent
+import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
 import java.util.concurrent.Executors
 
@@ -644,6 +646,11 @@ class HardwareBridge(
     // INPUT PERIPHERALS, WI-FI, BLUETOOTH & BATTERY TELEMETRY
     // ========================================================================
 
+    // Round-11 IME discipline: last observed hardware-keyboard presence, for the
+    // attach rising edge below. Read/written on the main thread only — every caller
+    // of refreshPeripherals arrives via the InputDeviceListener or lifecycle posts.
+    private var hardwareKeyboardSeen = false
+
     private fun refreshPeripherals() {
         var mouse = false
         var keyboard = false
@@ -654,6 +661,33 @@ class HardwareBridge(
             if (dev.keyboardType == InputDevice.KEYBOARD_TYPE_ALPHABETIC) keyboard = true
         }
         store.updateRuntime { it.copy(hasMouse = mouse, hasKeyboard = keyboard) }
+        // Round-11 IME discipline: while a hardware keyboard is attached the software
+        // keyboard must never display — including one that was legitimately summoned
+        // BEFORE the keyboard attached (tapped into the search capsule with the IME
+        // up, then the Bluetooth keyboard connects). The rising edge hides it from
+        // every window the app owns; the falling edge intentionally does nothing —
+        // the keyboard only re-appears through the user's next deliberate tap.
+        if (keyboard && !hardwareKeyboardSeen) hideSoftwareKeyboardNow()
+        hardwareKeyboardSeen = keyboard
+    }
+
+    /**
+     * Hides a visible software keyboard from every app-owned window: the activity
+     * (search capsule AND the drawer search — the drawer is an in-window overlay,
+     * so its editor carries the activity's window token), every modal registered in
+     * [ModalDialogRegistry], and the popover / context-menu popup windows. Safe when
+     * no window holds a focused editor — hideSoftInputFromWindow is simply a no-op.
+     */
+    private fun hideSoftwareKeyboardNow() {
+        val imm = appCtx.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager ?: return
+        runCatching {
+            (context as? Activity)?.currentFocus?.windowToken?.let {
+                imm.hideSoftInputFromWindow(it, 0)
+            }
+        }
+        ModalDialogRegistry.hideSoftInputEverywhere(imm)
+        DesktopPopovers.hideSoftInput(imm)
+        DesktopContextMenu.hideSoftInput(imm)
     }
 
     fun refreshWifi() {

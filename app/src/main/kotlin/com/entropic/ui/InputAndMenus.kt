@@ -27,6 +27,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -599,6 +600,19 @@ object ModalDialogRegistry {
         activeDialogs.toList().forEach { dlg -> runCatching { dlg.dismiss() } }
         activeDialogs.clear()
     }
+
+    /**
+     * Round-11 IME discipline: hide the software keyboard from any live modal's
+     * focused editor (the hardware-keyboard-attach sweep — see HardwareBridge).
+     * No-op when no modal is showing or none holds focus.
+     */
+    fun hideSoftInputEverywhere(imm: InputMethodManager) {
+        activeDialogs.toList().forEach { dlg ->
+            runCatching {
+                dlg.window?.currentFocus?.windowToken?.let { imm.hideSoftInputFromWindow(it, 0) }
+            }
+        }
+    }
 }
 
 /**
@@ -643,6 +657,13 @@ object DesktopContextMenu {
     }
 
     fun isShowing(): Boolean = activePopup?.isShowing == true
+
+    /** Round-11 IME: hide the software keyboard from this menu's focused editor (hardware-keyboard-attach sweep). */
+    fun hideSoftInput(imm: InputMethodManager) {
+        activePopup?.contentView?.findFocus()?.windowToken?.let {
+            runCatching { imm.hideSoftInputFromWindow(it, 0) }
+        }
+    }
 
     fun show(
         context: Context,
@@ -764,6 +785,13 @@ object DesktopPopovers {
     }
 
     fun isShowing(): Boolean = activePopup?.isShowing == true
+
+    /** Round-11 IME: hide the software keyboard from the live popover's focused editor (hardware-keyboard-attach sweep). */
+    fun hideSoftInput(imm: InputMethodManager) {
+        activePopup?.contentView?.findFocus()?.windowToken?.let {
+            runCatching { imm.hideSoftInputFromWindow(it, 0) }
+        }
+    }
 
     internal fun showAnchored(
         context: Context,
