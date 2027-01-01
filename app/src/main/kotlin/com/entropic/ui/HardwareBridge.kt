@@ -130,12 +130,28 @@ class HardwareBridge(
     private val castProviderPool = Executors.newSingleThreadExecutor { r ->
         Thread(r, "entropic-hw-cast").apply { isDaemon = true }
     }
+    // Round-19 M-3: the Shizuku liveness probe is the THIRD timeout-less binder
+    // read round-17 M-5 left on the shared ioPool — contentResolver.call into
+    // the Shizuku provider (isShizukuServiceAlive). A hung-but-alive Shizuku
+    // wedged the single shared thread and stalled everything behind it:
+    // Bluetooth bonded-set enumeration (stale paired/connected popovers), the
+    // drop shelf's SAF scan (no APK discovery), the guarded catalog load, and
+    // audio-sink switching (selectAudioSink returned INITIATED while its task
+    // never ran — no switch, no fail-safe, no toast, ever). Same treatment as
+    // the Linux/Cast providers: a dedicated daemon thread, plus the in-flight
+    // guard below so the 4s pulse can never pile probe tasks behind a hang
+    // (the unbounded-queue half of round-17 M-5's threat, which also applied
+    // to this path).
+    private val shizukuProbePool = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "entropic-hw-shizuku").apply { isDaemon = true }
+    }
     // Main-thread writers, provider-thread clearers — @Volatile for cross-thread
     // visibility. tryBegin* returns false while a probe is in flight: pulse-driven
     // probes simply skip (the next pulse retries); catalog refreshes fall through
     // to the catalog-only path so package events still land.
     @Volatile private var linuxProbeBusy = false
     @Volatile private var castProbeBusy = false
+    @Volatile private var shizukuProbeBusy = false
 
     private fun tryBeginLinuxProbe(): Boolean {
         if (linuxProbeBusy) return false
@@ -146,6 +162,12 @@ class HardwareBridge(
     private fun tryBeginCastProbe(): Boolean {
         if (castProbeBusy) return false
         castProbeBusy = true
+        return true
+    }
+
+    private fun tryBeginShizukuProbe(): Boolean {
+        if (shizukuProbeBusy) return false
+        shizukuProbeBusy = true
         return true
     }
 
@@ -1129,21 +1151,31 @@ class HardwareBridge(
      * the sync-only refreshPrivileges variant.)
      */
     fun refreshPrivilegesAsync() {
-        ioPool.execute {
-            val granted = hasMediaRoutingGrant()
-            val shizukuPkg = findInstalledShizukuPackage()
-            val shizukuInstalled = shizukuPkg != null
-            val shizukuAlive = isShizukuServiceAlive(shizukuPkg)
-            val a11yAlive = EntropicAccessibilityService.isConnected()
-            mainHandler.post {
-                store.updateRuntime {
-                    it.copy(
-                        userAudioGranted = granted,
-                        shizukuRunning = shizukuAlive,
-                        shizukuInstalled = shizukuInstalled,
-                        accessibilityActive = a11yAlive
-                    )
+        // Round-19 M-3: dedicated guarded pool (see shizukuProbePool) — this used
+        // to share ioPool with BT enumeration, the drop shelf, and the catalog
+        // load, so a hung Shizuku stalled all of them. A probe arriving while one
+        // is in flight simply skips; the next pulse (or popover open / resume
+        // sweep, which all call this) retries.
+        if (!tryBeginShizukuProbe()) return
+        shizukuProbePool.execute {
+            try {
+                val granted = hasMediaRoutingGrant()
+                val shizukuPkg = findInstalledShizukuPackage()
+                val shizukuInstalled = shizukuPkg != null
+                val shizukuAlive = isShizukuServiceAlive(shizukuPkg)
+                val a11yAlive = EntropicAccessibilityService.isConnected()
+                mainHandler.post {
+                    store.updateRuntime {
+                        it.copy(
+                            userAudioGranted = granted,
+                            shizukuRunning = shizukuAlive,
+                            shizukuInstalled = shizukuInstalled,
+                            accessibilityActive = a11yAlive
+                        )
+                    }
                 }
+            } finally {
+                shizukuProbeBusy = false
             }
         }
     }
@@ -1264,45 +1296,61 @@ class HardwareBridge(
      * Switches system output across TV, BT, and PC when User Routes Audio is active & granted.
      * Enforces TV-first fail-safe: any error immediately yields routing back to TV.
      *
-     * Round-9 L-2: the privilege probe runs on ioPool — isShizukuServiceAlive() is a
-     * synchronous, timeout-less binder round-trip into the Shizuku provider, and this
-     * is a UI-tap entry point (volume popover sink buttons), so a hung provider must
-     * never ANR the tap. The switch re-validates mode + grant on the main thread with
-     * the probe's fresh results before applying the route. Returns whether a switch
-     * was INITIATED; the outcome (fail-safe + toast) surfaces asynchronously.
+     * Round-9 L-2: the privilege probe must stay off the UI thread —
+     * isShizukuServiceAlive() is a synchronous, timeout-less binder round-trip
+     * into the Shizuku provider, and this is a UI-tap entry point (volume
+     * popover sink buttons), so a hung provider must never ANR the tap.
+     * Round-19 M-3: the probe runs on the dedicated guarded shizukuProbePool —
+     * it used to share ioPool with BT enumeration, the drop shelf, and the
+     * catalog load, so a hung Shizuku wedged all of them AND queued this
+     * switch behind the wedge forever (INITIATED, then nothing). A tap while a
+     * probe is in flight now skips honestly with a retry toast instead of
+     * queueing behind a possible hang. The switch re-validates mode + grant on
+     * the main thread with the probe's fresh results before applying the route.
+     * Returns whether a switch was INITIATED; the outcome (fail-safe + toast)
+     * surfaces asynchronously.
      */
     fun selectAudioSink(target: AudioSink): Boolean {
         if (store.layout.audioMode != AudioRoutingMode.USER_ROUTES) {
             Toast.makeText(context, "Switch to User Routes Audio in Settings first", Toast.LENGTH_SHORT).show()
             return false
         }
-        ioPool.execute {
-            val granted = hasMediaRoutingGrant()
-            val shizukuPkg = findInstalledShizukuPackage()
-            val shizukuInstalled = shizukuPkg != null
-            val shizukuAlive = isShizukuServiceAlive(shizukuPkg)
-            val a11yAlive = EntropicAccessibilityService.isConnected()
-            mainHandler.post {
-                store.updateRuntime {
-                    it.copy(
-                        userAudioGranted = granted,
-                        shizukuRunning = shizukuAlive,
-                        shizukuInstalled = shizukuInstalled,
-                        accessibilityActive = a11yAlive
-                    )
+        // Round-19 M-3: guarded like refreshPrivilegesAsync (see shizukuProbePool).
+        if (!tryBeginShizukuProbe()) {
+            Toast.makeText(context, "Audio check still in progress — try again in a moment", Toast.LENGTH_SHORT).show()
+            return false
+        }
+        shizukuProbePool.execute {
+            try {
+                val granted = hasMediaRoutingGrant()
+                val shizukuPkg = findInstalledShizukuPackage()
+                val shizukuInstalled = shizukuPkg != null
+                val shizukuAlive = isShizukuServiceAlive(shizukuPkg)
+                val a11yAlive = EntropicAccessibilityService.isConnected()
+                mainHandler.post {
+                    store.updateRuntime {
+                        it.copy(
+                            userAudioGranted = granted,
+                            shizukuRunning = shizukuAlive,
+                            shizukuInstalled = shizukuInstalled,
+                            accessibilityActive = a11yAlive
+                        )
+                    }
+                    // Re-validate with fresh state: mode may have changed while the probe
+                    // was in flight (the popover is already dismissed on tap).
+                    if (store.layout.audioMode != AudioRoutingMode.USER_ROUTES) {
+                        Toast.makeText(context, "Switch to User Routes Audio in Settings first", Toast.LENGTH_SHORT).show()
+                        return@post
+                    }
+                    if (!store.runtime.userAudioGranted) {
+                        store.updateRuntime { it.copy(audioFailSafeTriggered = true) }
+                        Toast.makeText(context, "Run Audio Setup grant in Settings first", Toast.LENGTH_SHORT).show()
+                        return@post
+                    }
+                    performAudioSinkSwitch(target)
                 }
-                // Re-validate with fresh state: mode may have changed while the probe
-                // was in flight (the popover is already dismissed on tap).
-                if (store.layout.audioMode != AudioRoutingMode.USER_ROUTES) {
-                    Toast.makeText(context, "Switch to User Routes Audio in Settings first", Toast.LENGTH_SHORT).show()
-                    return@post
-                }
-                if (!store.runtime.userAudioGranted) {
-                    store.updateRuntime { it.copy(audioFailSafeTriggered = true) }
-                    Toast.makeText(context, "Run Audio Setup grant in Settings first", Toast.LENGTH_SHORT).show()
-                    return@post
-                }
-                performAudioSinkSwitch(target)
+            } finally {
+                shizukuProbeBusy = false
             }
         }
         return true
