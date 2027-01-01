@@ -1873,7 +1873,12 @@ object AudioSetupWizardModal {
         val privilegesListener: () -> Unit = {
             if (dialog.isShowing) {
                 val sig = computePrivSig()
-                if (sig != lastPrivSig) {
+                // r11 L-9: a deliberate Verify tap gets its toast even when the probe
+                // returned the SAME state — the common case is tapping Verify before
+                // running the grant (granted=false unchanged), exactly when the
+                // "Grant not active yet" guidance matters. The old sig gate made the
+                // button look completely dead on failure.
+                if (sig != lastPrivSig || pendingVerifyToast) {
                     lastPrivSig = sig
                     renderBody()
                     if (pendingVerifyToast) {
