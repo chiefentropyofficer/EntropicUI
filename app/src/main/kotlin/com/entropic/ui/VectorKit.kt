@@ -484,7 +484,11 @@ data class SvgShape(
     /** Round-18 M-6: fill was a gradient reference (fill="url(#…)") — no flat color
      *  exists, but the shape still renders: tinted contexts paint the tint (the
      *  currentColor contract) and untinted contexts a flat neutral silhouette. */
-    val fillIsUrl: Boolean = false
+    val fillIsUrl: Boolean = false,
+    /** Round-19 L-4: stroke was a gradient reference (stroke="url(#…)") — renders
+     *  like the url-fill degrade: the tint in mono-color contexts, a flat neutral
+     *  stroke otherwise. */
+    val strokeIsUrl: Boolean = false
 )
 
 data class ParsedSvg(
@@ -602,6 +606,16 @@ class MiniSvgDrawable(
                 canvas.drawPath(transformedPath, drawPaint)
             }
             val effectiveStroke = when {
+                // Round-19 L-4: url()-stroke degrade — the mirror of the round-18
+                // M-6 url-fill degrade above. A url stroke parsed to
+                // strokeColor == null and the branch below dropped it, while the
+                // parse gate dropped url-stroke-only shapes entirely — an
+                // all-url-stroke line-art icon parsed to null and was
+                // negative-cached, the identical blank-icon end-state M-6
+                // eliminated for the fill flavor. Tinted contexts paint the tint
+                // (usesCurrentColor carries isUrlStroke), untinted contexts a
+                // flat neutral stroke.
+                shape.strokeIsUrl -> if (tintColor != null) tintColor else GRADIENT_FILL_DEGRADE
                 shape.strokeColor == null -> null
                 tintColor != null && shape.usesCurrentColor -> tintColor
                 else -> shape.strokeColor
@@ -991,7 +1005,9 @@ object MiniSvgParser {
 
             // Round-18 M-6: a url()-filled shape is always added (fillIsUrl) — the
             // old gate dropped fill-only gradient shapes entirely.
-            if (fillInt != null || strokeInt != null || isUrlFill) {
+            // Round-19 L-4: a url()-STROKED shape is always added too (strokeIsUrl)
+            // — fill="none" stroke="url(#g)" line art was dropped the same way.
+            if (fillInt != null || strokeInt != null || isUrlFill || isUrlStroke) {
                 shapes.add(
                     SvgShape(
                         path = path,
@@ -1002,7 +1018,8 @@ object MiniSvgParser {
                         dashArray = dash,
                         fillAlpha = fillAlpha,
                         strokeAlpha = strokeAlpha,
-                        fillIsUrl = isUrlFill
+                        fillIsUrl = isUrlFill,
+                        strokeIsUrl = isUrlStroke
                     )
                 )
             }
