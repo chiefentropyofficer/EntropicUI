@@ -422,7 +422,7 @@ object ThemeStudioModal {
         store: EntropicStore,
         onPickLocalWallpaper: () -> Unit
     ) {
-        val dialog = Dialog(context, R.style.Theme_Entropic_Modal)
+        val dialog = entropicModalDialog(context) // L-2: tracked for teardown
         var draft = store.theme
         var activeTab = 0 // 0 = Palette & Randomizer, 1 = Opacity & Radii, 2 = Saved Library
         var selectedHarmony = PaletteHarmony.ANALOGOUS
@@ -1071,7 +1071,7 @@ object ThemeStudioModal {
             DatumTokens.HEX_SIGNAL, DatumTokens.HEX_PAPER_SIGNAL, DatumTokens.HEX_PROVEN, DatumTokens.HEX_CAUTION, DatumTokens.HEX_STOP, DatumTokens.HEX_PAPER_PROVEN,
             "#1D1F23", "#2A2D32", "#474C54", "#C99738", "#4A7FB5", "#F5F1E8"
         )
-        val dialog = Dialog(context, R.style.Theme_Entropic_Modal)
+        val dialog = entropicModalDialog(context) // L-2: tracked for teardown
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             val pad = context.dp(16)

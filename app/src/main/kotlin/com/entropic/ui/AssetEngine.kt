@@ -582,7 +582,7 @@ object IconifyBrowserModal {
         onSelected: (String) -> Unit,
         onClear: (() -> Unit)? = null
     ) {
-        val dialog = Dialog(context, R.style.Theme_Entropic_Modal)
+        val dialog = entropicModalDialog(context) // L-2: tracked for teardown
         val searchGen = AtomicInteger(0)
 
         val root = LinearLayout(context).apply {
@@ -846,7 +846,7 @@ object BackdropBrowserModal {
         onPickLocalFile: (() -> Unit)? = null,
         onSelected: (BackdropSelection) -> Unit
     ) {
-        val dialog = Dialog(context, R.style.Theme_Entropic_Modal)
+        val dialog = entropicModalDialog(context) // L-2: tracked for teardown
         val searchGen = AtomicInteger(0)
         // Bumped on every backdrop-tile tap so a download landing late (user cancelled
         // the dialog, or picked another wallpaper meanwhile) can be dropped instead of

@@ -211,6 +211,12 @@ class MainActivity : Activity() {
         backInvokedCallback?.let { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it) }
         backInvokedCallback = null
         store.removeListener(storeListener)
+        // Round-8 L-2: a non-config destroy with a modal open tears the dialog window
+        // down WITHOUT running its dismiss listener — leaking the window and, worse,
+        // the pickers' process-global AppCatalog listeners / the wizard's store
+        // listener / the Theme Studio's live-preview revert. Dismissing here runs all
+        // of that cleanup; flushNow() below then persists whatever the revert wrote.
+        ModalDialogRegistry.dismissAll()
         hardware.stop()
         store.flushNow()
         super.onDestroy()

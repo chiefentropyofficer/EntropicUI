@@ -568,6 +568,45 @@ fun View.attachDesktopContextMenu(onRightClick: (rawX: Float, rawY: Float) -> Un
     }
 }
 
+/**
+ * Round-8 L-2: every themed modal Dialog is registered here at creation so
+ * MainActivity.onDestroy can dismiss windows that survive a non-config activity
+ * destroy (WindowLeaked) — and, more importantly, run their dismiss listeners, which
+ * own critical cleanup: the pickers detach process-global AppCatalog listeners, the
+ * audio wizard detaches its store listener, and the Theme Studio performs its
+ * live-preview revert + revert-marker clear.
+ *
+ * Pruning rides the decor view's detach notification, which fires on BOTH a normal
+ * dismiss and the teardown window removal — so the registry never needs to chain the
+ * dialog's single setOnDismissListener slot (each dialog owns it for its own cleanup).
+ */
+object ModalDialogRegistry {
+    private val activeDialogs = java.util.concurrent.CopyOnWriteArrayList<Dialog>()
+
+    fun register(dialog: Dialog) {
+        activeDialogs.addIfAbsent(dialog)
+        dialog.window?.decorView?.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) {}
+            override fun onViewDetachedFromWindow(v: View) {
+                activeDialogs.remove(dialog)
+            }
+        })
+    }
+
+    /** Dismisses every live modal (dismiss listeners run). Safe on not-showing dialogs. */
+    fun dismissAll() {
+        activeDialogs.toList().forEach { dlg -> runCatching { dlg.dismiss() } }
+        activeDialogs.clear()
+    }
+}
+
+/** Creates the themed modal Dialog and tracks it in [ModalDialogRegistry]. */
+fun entropicModalDialog(context: Context): Dialog {
+    val dialog = entropicModalDialog(context) // L-2: tracked for teardown
+    ModalDialogRegistry.register(dialog)
+    return dialog
+}
+
 data class ContextAction(
     val label: String,
     val destructive: Boolean = false,
@@ -1472,7 +1511,7 @@ object AudioSetupWizardModal {
         isFirstLaunch: Boolean = false,
         onDone: () -> Unit = {}
     ) {
-        val dialog = Dialog(context, R.style.Theme_Entropic_Modal)
+        val dialog = entropicModalDialog(context) // L-2: tracked for teardown
         val theme = store.theme
 
         val root = LinearLayout(context).apply {
@@ -1838,7 +1877,7 @@ object DesktopDialogs {
         title: String,
         onSelected: (InstalledApp) -> Unit
     ) {
-        val dialog = Dialog(context, R.style.Theme_Entropic_Modal)
+        val dialog = entropicModalDialog(context) // L-2: tracked for teardown
 
         val root = makeModalShell(context, theme, title) { dialog.dismiss() }
         val searchBox = makeModalInput(context, theme, "Filter apps...")
@@ -2010,7 +2049,7 @@ object DesktopDialogs {
         currentPackages: List<String>,
         onApply: (List<String>) -> Unit
     ) {
-        val dialog = Dialog(context, R.style.Theme_Entropic_Modal)
+        val dialog = entropicModalDialog(context) // L-2: tracked for teardown
         val selected = currentPackages.toMutableList()
 
         val root = makeModalShell(context, theme, "Dock Apps") { dialog.dismiss() }
@@ -2169,7 +2208,7 @@ object DesktopDialogs {
         hint: String,
         onConfirm: (String) -> Unit
     ) {
-        val dialog = Dialog(context, R.style.Theme_Entropic_Modal)
+        val dialog = entropicModalDialog(context) // L-2: tracked for teardown
         val root = makeModalShell(context, theme, title) { dialog.dismiss() }
         val input = makeModalInput(context, theme, hint).apply {
             setText(initial)
@@ -2209,7 +2248,7 @@ object DesktopDialogs {
         initialJson: String,
         onApply: (String) -> Result<*>
     ) {
-        val dialog = Dialog(context, R.style.Theme_Entropic_Modal)
+        val dialog = entropicModalDialog(context) // L-2: tracked for teardown
         val root = makeModalShell(context, theme, title) { dialog.dismiss() }
 
         val editor = EditText(context).apply {
@@ -2299,7 +2338,7 @@ object DesktopDialogs {
         destructive: Boolean = false,
         onConfirm: () -> Unit
     ) {
-        val dialog = Dialog(context, R.style.Theme_Entropic_Modal)
+        val dialog = entropicModalDialog(context) // L-2: tracked for teardown
         val root = makeModalShell(context, theme, title) { dialog.dismiss() }
 
         root.addView(TextView(context).apply {
