@@ -579,9 +579,12 @@ class MainActivity : Activity() {
         val fgColor = safeColor(theme.textPrimary)
 
         volumeGlyphRef?.let { g ->
+            // Round-7 L-10: three audible tiers — the old {0,1,3} mapping lit the far
+            // arc at just 45%, leaving drawVolume's level-2 state dead code.
             val volLevel = when {
                 rt.isMuted || rt.volumePct <= 0 -> 0
                 rt.volumePct < 45 -> 1
+                rt.volumePct < 75 -> 2
                 else -> 3
             }
             g.glyphLevel = volLevel
@@ -1001,6 +1004,7 @@ class MainActivity : Activity() {
                 val volLevel = when {
                     rt.isMuted || rt.volumePct <= 0 -> 0
                     rt.volumePct < 45 -> 1
+                    rt.volumePct < 75 -> 2
                     else -> 3
                 }
                 val g = GlyphDrawable(
