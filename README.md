@@ -15,9 +15,10 @@
 
 > EntropicUI rejects the stretched-phone launcher. Built on the bare Android SDK and `kotlin-stdlib`, it senses the device in real time (packages, clock, audio, displays, peers) and mutates its hairline-framed desktop **in place** instead of re-rendering. It treats Linux distros and Android apps as equal citizens, and renders zero peer chrome when EntropicLinux or EntropicCast aren't installed.
 
----
+<img src="assets/rule.svg" alt="" width="880">
 
-## 1. The Entropic Suite
+<a name="1-the-entropic-suite"></a>
+<h2><img src="assets/sections/01.svg" alt="1. The Entropic Suite" width="880"></h2>
 
 Modern smartphones ship with desktop-grade ARM64 silicon and a native Linux kernel, yet mobile software traps them behind stretched phone grids, remote-desktop lag, and vendor-locked casting silos. **Entropic Suite** is a trio of rootless, standalone-capable Android workstation components built to turn stock unrooted hardware into a modular Linux + Android desktop:
 
@@ -29,9 +30,10 @@ Modern smartphones ship with desktop-grade ARM64 silicon and a native Linux kern
 
 > **EntropicUI (this repo)** runs 100% standalone with zero hard dependency on the other two. Peer features appear only when the peer app is installed (see [§7](#7-suite-integration-contracts)).
 
----
+<img src="assets/rule.svg" alt="" width="880">
 
-## 2. Background & Purpose
+<a name="2-background--purpose"></a>
+<h2><img src="assets/sections/02.svg" alt="2. Background &amp; Purpose" width="880"></h2>
 
 **Workspace philosophy.** A conventional desktop OS binds one machine to one monolithic desktop. EntropicUI inverts that: every installed Linux distro is its own first-class workspace (productivity, media, design, dev) living beside native Android apps under one shell, with desktop pointer-and-keyboard ergonomics and full touch parity.
 
@@ -51,9 +53,10 @@ Modern smartphones ship with desktop-grade ARM64 silicon and a native Linux kern
 | **State freshness** | Polling / stale | OS-native | Event-driven sensing; in-place mutation, no view teardown |
 | **Input** | Touch-first | Pointer + keyboard only | Pointer + keyboard **and** touch parity: right-click ≡ long-press |
 
----
+<img src="assets/rule.svg" alt="" width="880">
 
-## 3. Engineering Methodology
+<a name="3-engineering-methodology"></a>
+<h2><img src="assets/sections/03.svg" alt="3. Engineering Methodology" width="880"></h2>
 
 **Real-Time Reactive Sensing & In-Place Mutation.** Each signal source below feeds one diff step; only changed drawables and text handles are touched, so hover highlights and anchored popovers survive every telemetry tick.
 
@@ -71,9 +74,10 @@ Modern smartphones ship with desktop-grade ARM64 silicon and a native Linux kern
 
 **Pointer + Touch Parity.** Mouse right-click and touch long-press open the same floating context menu on tiles, dock icons, drawer entries, and wallpaper canvas.
 
----
+<img src="assets/rule.svg" alt="" width="880">
 
-## 4. Architectural Walls
+<a name="4-architectural-walls"></a>
+<h2><img src="assets/sections/04.svg" alt="4. Architectural Walls" width="880"></h2>
 
 | Wall | Reason |
 | :--- | :--- |
@@ -84,11 +88,13 @@ Modern smartphones ship with desktop-grade ARM64 silicon and a native Linux kern
 | **Privacy-locked opt-in boundaries** | Shizuku audio routing, the Accessibility bridge, and the Notification Listener are off by default and user-enabled |
 | **Component-aware catalog** | Never collapse launcher entries by package name |
 
----
+<img src="assets/rule.svg" alt="" width="880">
 
-## 5. System Architecture
+<a name="5-system-architecture"></a>
+<h2><img src="assets/sections/05.svg" alt="5. System Architecture" width="880"></h2>
 
 ```mermaid
+%%{init: {'theme':'base','themeVariables':{'background':'#111214','primaryColor':'#191B1E','primaryBorderColor':'#474C54','primaryTextColor':'#ECEAE4','secondaryColor':'#0A0B0C','tertiaryColor':'#0A0B0C','lineColor':'#9E9C94','textColor':'#ECEAE4','clusterBkg':'#0A0B0C','clusterBorder':'#2A2D32','edgeLabelBackground':'#111214','fontFamily':'Liberation Mono, ui-monospace, monospace','noteBkgColor':'#191B1E','noteTextColor':'#ECEAE4'}}}%%
 flowchart TB
     subgraph SENSE["Reactive Sensing Loop — HardwareBridge"]
         LA["LauncherApps.Callback + package broadcasts"]
@@ -144,9 +150,10 @@ flowchart TB
 - **Mechanism:** the pointer engine covers hover, right-click, and keyboard shortcuts (`Esc`, `Alt+Space`, digit slots `1–9`). Phone ↔ TV scale profiles switch automatically on display attach. Miracast audio is preserved on TV. Optional grant-once `MEDIA_ROUTING_CONTROL` (via Shizuku) routes audio to TV / Bluetooth / PC. An optional Accessibility bridge provides Sleep, the Power Dialog, and Recents.
 - **Invariant:** every privileged bridge is opt-in and degrades gracefully when not granted.
 
----
+<img src="assets/rule.svg" alt="" width="880">
 
-## 6. Coverage & Capabilities Matrix
+<a name="6-coverage--capabilities-matrix"></a>
+<h2><img src="assets/sections/06.svg" alt="6. Coverage &amp; Capabilities Matrix" width="880"></h2>
 
 | Area | Coverage |
 | :--- | :--- |
@@ -168,9 +175,10 @@ flowchart TB
 | **Accessibility** | `EntropicAccessibilityService` — Sleep, Power Dialog, Recents | Off |
 | **Notification Listener** | `EntropicNotificationListenerService` — 5-field forward-to-EntropicLinux spool | Off (Settings → Display, audio & Linux) |
 
----
+<img src="assets/rule.svg" alt="" width="880">
 
-## 7. Suite Integration Contracts
+<a name="7-suite-integration-contracts"></a>
+<h2><img src="assets/sections/07.svg" alt="7. Suite Integration Contracts" width="880"></h2>
 
 **Standalone Mode.** Workspace, drawer, themes, and routing all work with no peer installed. Zero Linux or Cast chrome is shown.
 
@@ -178,6 +186,8 @@ flowchart TB
 - **Component-aware catalog:** `<activity-alias>` entries keep their own icon and label (`pkg/cls` dedupe).
 - **Provider sync:** `content://com.entropic.linux.provider/distros`, plus a `ContentObserver` for live updates. Consumed columns: `is_running`, `session_phase`, `gui_tier`, `adapter_score`, `custom_icon_uri`, `pid_count`, `rss_mb`.
 - **Session controls:** `LAUNCH`, `SAFE_2D`, `SUSPEND`, `STOP`, and `OPEN_CONSOLE` via `EXTRA_UI_ACTION` to `DistroLaunchTrampolineActivity` / `DistroControlTrampolineActivity` (signature-gated by `com.entropic.linux.permission.CONTROL_SESSION`).
+<img src="assets/datum-palette.svg" alt="ENTROPIC // DATUM palette" width="880">
+
 - **Surfaces:** top-bar **Linux** dropdown (deployed and live counts, Launch, Safe 2D, Dock pin, Console) and the Start Menu Linux strip.
 - **Notification spool:** opt-in forward to EntropicLinux.
 
@@ -186,9 +196,10 @@ flowchart TB
 - **7-step dropdown** driven by signature-gated `ContentProvider.call()` (`check_wifi`, `scan_devices`, `probe_and_solve`, `start_cast`, `save_cast`), guarded by `com.entropic.cast.permission.CONTROL_CAST`. The MediaProjection consent `PendingIntent` launches from EntropicUI's foreground process; a 1-tap **Stop** is included.
 - **Fallback:** if EntropicCast is missing, `openPicker()` returns false and EntropicUI falls back to Android's Cast settings.
 
----
+<img src="assets/rule.svg" alt="" width="880">
 
-## 8. Design Language (`ENTROPIC // DATUM`)
+<a name="8-design-language-entropic--datum"></a>
+<h2><img src="assets/sections/08.svg" alt="8. Design Language (ENTROPIC // DATUM)" width="880"></h2>
 
 - **Surfaces:** `#111214` ground · `#191B1E` plate · `#0A0B0C` well · `#22252A` hover · `#2A2D32` rule · `#474C54` active rule
 - **Accents:** `#E05A2B` signal (`#24E05A2B` wash) · `#7DA678` proven · `#D4A14A` caution · `#C94A4A` stop
@@ -196,9 +207,10 @@ flowchart TB
 
 **In-repo implementation:** `DatumTokens.kt` (`HEX_GROUND`, `HEX_SIGNAL`, …, plus a paper palette), `DatumDrawables.kt`, `DatumAnchors.kt`. `ThemeState` defaults in `StateEngine.kt` (`Datum Graphite`) resolve to these tokens.
 
----
+<img src="assets/rule.svg" alt="" width="880">
 
-## 9. Repository Layout & Building
+<a name="9-repository-layout--building"></a>
+<h2><img src="assets/sections/09.svg" alt="9. Repository Layout &amp; Building" width="880"></h2>
 
 ```text
 EntropicUI/
@@ -232,9 +244,10 @@ EntropicUI/
 - **Build Environment:** Android CodeAssist via `app/module.toml` (no Gradle build files; no NDK)
 - **Recommended Host Settings:** Set EntropicUI as the Home app. Optionally grant Shizuku `MEDIA_ROUTING_CONTROL` for audio routing and enable the Accessibility bridge / Notification Listener from Settings.
 
----
+<img src="assets/rule.svg" alt="" width="880">
 
-## 10. Deep-Dive Docs & Status
+<a name="10-deep-dive-docs--status"></a>
+<h2><img src="assets/sections/10.svg" alt="10. Deep-Dive Docs &amp; Status" width="880"></h2>
 
 - [`CHANGELOG.md`](CHANGELOG.md) — shipped overhaul history and the diagnosed-and-fixed bug log.
 - Sibling repos: [EntropicLinux](https://github.com/chiefentropyofficer/EntropicLinux) · [EntropicCast](https://github.com/chiefentropyofficer/EntropicCast).
