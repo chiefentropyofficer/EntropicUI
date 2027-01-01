@@ -431,6 +431,12 @@ object ThemeStudioModal {
         val lockedKeys = HashSet<String>()
 
         var originalTheme = store.theme
+        // Round-7 H-1: capture the pre-studio theme DURABLY. Live preview writes the
+        // draft straight through to ThemeState.json, and the in-memory dismiss-revert
+        // below never runs if the process dies or the task is removed with this dialog
+        // showing — the next EntropicStore construction then restores this point
+        // instead of stranding the never-applied draft as the persisted theme.
+        store.markThemeStudioRevertPoint(originalTheme)
         var livePreviewDesktop = true
         var appliedAndKept = false
 
@@ -504,6 +510,9 @@ object ThemeStudioModal {
             if (!appliedAndKept && store.theme != originalTheme) {
                 store.updateTheme(recordUndo = false) { originalTheme }
             }
+            // The session resolved in-memory (applied or reverted): drop the durable
+            // revert point so the next launch does NOT undo this outcome (H-1).
+            store.clearThemeStudioRevertPoint()
         }
 
         // Main Split Body: Left = Live Skeleton Preview + Actions, Right = Tabs + Controls
@@ -1015,6 +1024,10 @@ object ThemeStudioModal {
                 val saved = store.saveCustomTheme(draft.copy(name = clean))
                 draft = saved
                 originalTheme = saved
+                // Save As is a commit point: move the durable revert point to the saved
+                // theme so a process death right after saving restores "saved is
+                // active", not the pre-studio theme (H-1).
+                store.markThemeStudioRevertPoint(saved)
                 store.updateTheme { saved }
                 refreshPreview()
                 Toast.makeText(context, "Saved \"${saved.name}\"", Toast.LENGTH_SHORT).show()

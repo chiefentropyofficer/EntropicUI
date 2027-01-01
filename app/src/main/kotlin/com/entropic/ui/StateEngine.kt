@@ -717,6 +717,7 @@ class EntropicStore(private val context: Context) {
     private val themeFile = File(context.filesDir, "ThemeState.json")
     private val layoutFile = File(context.filesDir, "LayoutState.json")
     private val customThemesFile = File(context.filesDir, "CustomThemes.json")
+    private val studioRevertFile = File(context.filesDir, "ThemeStudioRevert.json")
     private val handler = Handler(Looper.getMainLooper())
     private val undoStack = ArrayDeque<Pair<ThemeState, LayoutState>>()
     private val listeners = LinkedHashSet<() -> Unit>()
@@ -734,6 +735,42 @@ class EntropicStore(private val context: Context) {
 
     init {
         ActiveProfileCache.active = layout.activeProfile
+        restorePendingThemeStudioRevert()
+    }
+
+    /**
+     * Round-7 H-1: while the Theme Studio is open its live-preview edits write straight
+     * through to ThemeState.json (updateTheme → scheduleSave), and the studio's
+     * in-memory dismiss-revert can never run when the process dies or the task is
+     * removed with the dialog showing — the window is torn down without invoking the
+     * dismiss listener, so the never-applied draft would become the persisted theme on
+     * the next launch. The studio therefore captures a DURABLE revert point next to
+     * its live writes; THIS construction finds it, restores it, and writes it through
+     * BEFORE deleting the marker (write-then-delete, so a second crash mid-restore can
+     * never strand the draft either).
+     */
+    private fun restorePendingThemeStudioRevert() {
+        if (!studioRevertFile.exists()) return
+        val restored = runCatching {
+            ThemeState.fromJson(JSONObject(studioRevertFile.readText()))
+        }.getOrNull()
+        if (restored != null && restored != theme) {
+            theme = restored
+            writeAtomicNow()
+        }
+        // A parse failure means the revert point is worthless — delete regardless so a
+        // corrupt marker can't wedge every future launch into the restore path.
+        runCatching { studioRevertFile.delete() }
+    }
+
+    /** Captures [revertPoint] as the durable pre-studio theme (see [restorePendingThemeStudioRevert]). */
+    fun markThemeStudioRevertPoint(revertPoint: ThemeState) {
+        atomicWrite(studioRevertFile, revertPoint.toJson().toString(2))
+    }
+
+    /** Drops the durable revert point once the studio session resolved in-memory (applied or reverted). */
+    fun clearThemeStudioRevertPoint() {
+        runCatching { studioRevertFile.delete() }
     }
 
     /** Single assignment point for [layout]; keeps the process-wide profile cache fresh. */
