@@ -244,6 +244,15 @@ object AssetRepository {
     }
 
     fun saveIconSvgToCache(context: Context, iconKey: String, svgXml: String, parsed: ParsedSvg) {
+        // Round-20 M-7: a successful parse + persist of this exact key is proof
+        // the icon is parseable — un-poison the negative cache. Without this, a
+        // key that failed ONE fetch at a moment its disk file was absent stayed
+        // blank for the process lifetime: loadIconSvg short-circuits on the set
+        // BEFORE its own cache lookup, so even after the browser re-fetched the
+        // icon (this save) and it rendered from the mem cache, the next
+        // eviction-triggered rebind hit the still-poisoned set and the icon
+        // went permanently blank until process restart.
+        unparseableIconKeys.remove(iconKey)
         svgMemCache.put(iconKey, parsed)
         val appCtx = context.applicationContext
         ioPool.execute {
@@ -573,6 +582,12 @@ object AssetRepository {
     }
 
     fun clearAllCaches(context: Context) {
+        // Round-20 M-7: the user's explicit force-refetch action must clear the
+        // negative cache too — it used to evict both caches and delete the
+        // files, but loadIconSvg's unparseable-set check (which precedes its own
+        // cache lookup) kept returning null for every previously-failed key, so
+        // "Clear Cache" never repaired a blank icon until process restart.
+        unparseableIconKeys.clear()
         svgMemCache.evictAll()
         bitmapMemCache.evictAll()
         iconsDir(context).listFiles()?.forEach { runCatching { it.delete() } }
