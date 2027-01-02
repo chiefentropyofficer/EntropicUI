@@ -521,7 +521,7 @@ object AppCatalog {
         if (p == EntropicLinuxBridge.PACKAGE_NAME || p.contains("termux") || p.contains("linux")) {
             return AppCategory.LINUX
         }
-        if (appInfo != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        if (appInfo != null) {
             when (appInfo.category) {
                 ApplicationInfo.CATEGORY_GAME -> return AppCategory.GAMES
                 ApplicationInfo.CATEGORY_AUDIO,
@@ -788,7 +788,7 @@ object DesktopContextMenu {
             container.addView(item)
         }
 
-        val maxAllowedHeight = (anchorRoot.height - context.dp(16)).coerceAtLeast(context.dp(120))
+        val maxAllowedHeight = (anchorRoot.resources.displayMetrics.heightPixels - context.dp(16)).coerceAtLeast(context.dp(120))
         container.measure(
             View.MeasureSpec.makeMeasureSpec(context.dp(250), View.MeasureSpec.AT_MOST),
             View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
@@ -2065,10 +2065,6 @@ object AudioSetupWizardModal {
         val privilegesListener: () -> Unit = {
             if (dialog.isShowing) {
                 val sig = computePrivSig()
-                // L-3: re-render ONLY when the privilege-relevant bits actually change —
-                // runtime telemetry (volume ticks, minute clock bumps) fires this
-                // listener constantly while the wizard is open, and rebuilding the
-                // scroll on every tick would reset scroll position for nothing.
                 // Round-20 M-5: the pendingVerifyToast consumption moved to the
                 // probe's own result callback (see the Verify button) — this
                 // listener fires on ANY store change, so consuming here popped the
@@ -2554,7 +2550,12 @@ object DesktopDialogs {
         })
         footer.addView(makeChipBtn(context, theme, "Paste", accent = false) {
             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-            val clip = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
+            val clipData = cm?.primaryClip
+            val clip = if (clipData != null && clipData.itemCount > 0) {
+                clipData.getItemAt(0)?.coerceToText(context)?.toString()
+            } else {
+                null
+            }
             if (!clip.isNullOrBlank()) {
                 editor.setText(clip)
                 statusTv.text = "Pasted from clipboard — tap Apply to validate."

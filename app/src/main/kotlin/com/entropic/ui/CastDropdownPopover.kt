@@ -1095,7 +1095,6 @@ object CastDropdownPopover {
                 }
 
                 Step.ASK_SAVE -> {
-                    val snap = EntropicCastBridge.latestSnapshot
                     body.addView(TextView(context).apply {
                         text = "Transmission verified! Save this Cast for $currentSsid?"
                         textSize = 12.5f
@@ -1107,6 +1106,7 @@ object CastDropdownPopover {
                         gravity = Gravity.END
                     }
                     row.addView(makeActionBtn("Stop", primary = false) {
+                        stopPolling()
                         EntropicCastBridge.stopActiveCast(context)
                         DesktopPopovers.dismiss()
                     }.apply {
@@ -1122,6 +1122,7 @@ object CastDropdownPopover {
                         ).apply { marginEnd = context.dp(8) }
                     })
                     row.addView(makeActionBtn("Save Cast", primary = true) {
+                        val snap = EntropicCastBridge.latestSnapshot
                         val w = winner
                         val ssid = currentSsid.ifBlank { snap.activeSsid }
                         val fp = w?.fingerprint?.ifBlank { null } ?: snap.activeFingerprint
@@ -1131,12 +1132,14 @@ object CastDropdownPopover {
                         bgExecute {
                             val ok = EntropicCastBridge.saveCast(context, ssid, fp, key, label, host)
                             mainHandler.post {
-                                Toast.makeText(
-                                    context,
-                                    if (ok) "Saved \"$label\" for $ssid" else "Could not save Cast profile",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                                if (!closed) DesktopPopovers.dismiss()
+                                if (!closed) {
+                                    Toast.makeText(
+                                        context,
+                                        if (ok) "Saved \"$label\" for $ssid" else "Could not save Cast profile",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                    DesktopPopovers.dismiss()
+                                }
                             }
                         }
                     })

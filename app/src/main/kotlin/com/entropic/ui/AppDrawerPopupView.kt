@@ -463,8 +463,10 @@ class AppDrawerOverlay(
         if (restoreSearchFocus) {
             searchInput.requestFocus()
             if (!store.runtime.hasKeyboard && imeWasUp) {
-                val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-                imm?.showSoftInput(searchInput, 0)
+                searchInput.post {
+                    val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                    imm?.showSoftInput(searchInput, 0)
+                }
             }
         }
 
@@ -1017,7 +1019,6 @@ class AppDrawerOverlay(
             return
         }
 
-        val accent = safeColor(theme.accent)
         val fg = safeColor(theme.textPrimary)
         val green = DatumTokens.provenColor(theme)
         val iconPx = context.dp(iconDp)

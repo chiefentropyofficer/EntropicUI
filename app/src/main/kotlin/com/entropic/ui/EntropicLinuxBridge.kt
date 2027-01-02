@@ -27,7 +27,7 @@ import kotlin.math.min
  * Coexistence bridge between standalone EntropicUI and EntropicLinux (`com.entropic.linux`).
  *
  * Design invariant:
- * - Zero hard coupling: when EntropicLinux is not installed, `isInstalled()` returns false in O(1)
+ * - Zero hard coupling: when EntropicLinux is not installed, `isInstalled()` returns false via PackageManager
  *   and zero Linux UI chrome is rendered.
  * - When installed together, EntropicUI discovers all deployed distros via `DistroContentProvider`,
  *   reconciles them cleanly with enabled `<activity-alias>` launcher icons (zero duplicates),
@@ -722,6 +722,7 @@ class DistroMonogramDrawable(
         ringPaint.colorFilter = colorFilter
         textPaint.colorFilter = colorFilter
         badgePaint.colorFilter = colorFilter
+        invalidateSelf()
     }
 
     @Deprecated("Deprecated in Java")

@@ -142,7 +142,9 @@ class SettingsDrawerOverlay(
             // filter; a plain reopen keeps it by design.
             if (searchQuery.isNotBlank()) {
                 searchQuery = ""
-                activeSearchInput?.setText("")
+                // rebuildDrawer() below recreates the search input with the empty query,
+                // avoiding a redundant synchronous TextWatcher rebuild.
+                activeSearchInput = null
             }
         }
         isDrawerOpen = true

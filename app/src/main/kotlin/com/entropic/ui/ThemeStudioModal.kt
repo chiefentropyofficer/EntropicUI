@@ -178,7 +178,7 @@ class SkeletonHomePreviewView(
         wallpaperBmp = AssetRepository.getCachedBitmap(file)
         if (wallpaperBmp == null) {
             AssetRepository.loadBackdropBitmap(context, file, maxWidthPx = 640) { bmp ->
-                if (loadedWallpaperName == file) {
+                if (loadedWallpaperName == file && isAttachedToWindow) {
                     wallpaperBmp = bmp
                     invalidate()
                 }
@@ -1070,7 +1070,7 @@ object ThemeStudioModal {
                             canvasBg = selection.hex,
                             canvasBgEnd = selection.hex,
                             textPrimary = if (canvasLight) DatumTokens.HEX_GROUND else DatumTokens.HEX_INK,
-                            textMuted = if (canvasLight) DatumTokens.HEX_PAPER_INK_SECONDARY else DatumTokens.HEX_INK_SECONDARY
+                            textMuted = if (canvasLight) DatumTokens.HEX_PAPER_INK_SECONDARY else DatumTokens.HEX_INK_MUTED
                         )
                     }
                     is BackdropSelection.Gradient -> {
@@ -1081,7 +1081,7 @@ object ThemeStudioModal {
                             canvasBg = selection.startHex,
                             canvasBgEnd = selection.endHex,
                             textPrimary = if (canvasLight) DatumTokens.HEX_GROUND else DatumTokens.HEX_INK,
-                            textMuted = if (canvasLight) DatumTokens.HEX_PAPER_INK_SECONDARY else DatumTokens.HEX_INK_SECONDARY
+                            textMuted = if (canvasLight) DatumTokens.HEX_PAPER_INK_SECONDARY else DatumTokens.HEX_INK_MUTED
                         )
                     }
                     is BackdropSelection.ImageFile ->
@@ -1295,7 +1295,6 @@ object ThemeStudioModal {
         root.addView(hexRow)
 
         dialog.setContentView(root)
-        val dm = context.resources.displayMetrics
         DatumAnchors.anchorDialogBelowSpine(dialog, context, widthMode = 0, wrapHeight = true)
         dialog.show()
     }

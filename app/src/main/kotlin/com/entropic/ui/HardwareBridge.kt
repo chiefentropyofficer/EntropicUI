@@ -204,29 +204,38 @@ class HardwareBridge(
             }
 
         fun tryBegin(): Int? {
-            if (busy) return null
-            busy = true
-            val gen = ++generation
-            activeWatchdog?.let { mainHandler.removeCallbacks(it) }
-            val watchdog = Runnable {
-                if (busy && generation == gen) {
-                    // Poisoned: swap the executor and release the guard. The
-                    // generation bump invalidates the abandoned task's finally.
-                    runCatching { executor.shutdownNow() }
-                    executor = newExecutor()
-                    generation++
-                    busy = false
-                    activeWatchdog = null
-                    // Round-20 M-5: a poisoned probe's result post never lands,
-                    // so anything waiting on it (the wizard's Verify callbacks)
-                    // would strand — release the waiters here instead, with the
-                    // caveat that they observe pre-probe state.
-                    onPoisoned?.invoke()
+            return synchronized(this@GuardedDaemonPool) {
+                if (busy) return null
+                busy = true
+                val gen = ++generation
+                activeWatchdog?.let { mainHandler.removeCallbacks(it) }
+                val watchdog = Runnable {
+                    val poisoned = synchronized(this@GuardedDaemonPool) {
+                        if (busy && generation == gen) {
+                            // Poisoned: swap the executor and release the guard. The
+                            // generation bump invalidates the abandoned task's finally.
+                            runCatching { executor.shutdownNow() }
+                            executor = newExecutor()
+                            generation++
+                            busy = false
+                            activeWatchdog = null
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    if (poisoned) {
+                        // Round-20 M-5: a poisoned probe's result post never lands,
+                        // so anything waiting on it (the wizard's Verify callbacks)
+                        // would strand — release the waiters here instead, with the
+                        // caveat that they observe pre-probe state.
+                        onPoisoned?.invoke()
+                    }
                 }
+                activeWatchdog = watchdog
+                mainHandler.postDelayed(watchdog, PROBE_POISON_MS)
+                gen
             }
-            activeWatchdog = watchdog
-            mainHandler.postDelayed(watchdog, PROBE_POISON_MS)
-            return gen
         }
 
         fun execute(token: Int, task: () -> Unit) {
@@ -234,10 +243,12 @@ class HardwareBridge(
                 try {
                     task()
                 } finally {
-                    if (generation == token) {
-                        activeWatchdog?.let { mainHandler.removeCallbacks(it) }
-                        activeWatchdog = null
-                        busy = false
+                    synchronized(this@GuardedDaemonPool) {
+                        if (generation == token) {
+                            activeWatchdog?.let { mainHandler.removeCallbacks(it) }
+                            activeWatchdog = null
+                            busy = false
+                        }
                     }
                 }
             }
@@ -1730,7 +1741,7 @@ class HardwareBridge(
                     while (cursor.moveToNext()) {
                         val id = cursor.getString(idIdx) ?: continue
                         val name = cursor.getString(nameIdx) ?: continue
-                        val modified = if (modIdx >= 0 && !cursor.isNull(modIdx)) cursor.getLong(modIdx) else System.currentTimeMillis()
+                        val modified = if (modIdx >= 0 && !cursor.isNull(modIdx)) cursor.getLong(modIdx) else 0L
                         if (name.endsWith(".apk", ignoreCase = true) && modified >= cutoff && modified > newestTs) {
                             newestTs = modified
                             newestName = name

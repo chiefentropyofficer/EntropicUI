@@ -391,7 +391,7 @@ class SearchCapsuleOverlay(
             val svgView = SvgCanvasView(context, mirrorHorizontal = expandLeft)
             iconHolder.addView(svgView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
             AssetRepository.loadIconSvg(context, cfg.iconKey) { parsed ->
-                if (parsed != null) svgView.setSvg(parsed, accent, expandLeft)
+                if (parsed != null && svgView.isAttachedToWindow) svgView.setSvg(parsed, accent, expandLeft)
             }
         } else {
             val glyphView = object : View(context) {

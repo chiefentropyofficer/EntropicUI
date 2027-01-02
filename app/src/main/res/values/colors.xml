@@ -3,6 +3,8 @@
     <color name="datum_ground">#111214</color>
     <color name="datum_well">#0A0B0C</color>
     <color name="datum_plate">#191B1E</color>
+    <color name="datum_plate_hover">#22252A</color>
+    <color name="datum_scrim">#8A000000</color>
     <color name="datum_rule">#2A2D32</color>
     <color name="datum_rule_active">#474C54</color>
     <color name="datum_ink">#ECEAE4</color>

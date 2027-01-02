@@ -942,8 +942,8 @@ object MiniSvgParser {
                     val y = attrs["y"]?.toFloatOrNull()?.takeIf { it.isFinite() } ?: 0f
                     val w = attrs["width"]?.toFloatOrNull()?.takeIf { it.isFinite() } ?: 0f
                     val h = attrs["height"]?.toFloatOrNull()?.takeIf { it.isFinite() } ?: 0f
-                    val rx = attrs["rx"]?.toFloatOrNull()?.takeIf { it.isFinite() } ?: 0f
-                    val ry = attrs["ry"]?.toFloatOrNull()?.takeIf { it.isFinite() } ?: rx
+                    val rx = (attrs["rx"]?.toFloatOrNull()?.takeIf { it.isFinite() } ?: 0f).coerceAtLeast(0f)
+                    val ry = (attrs["ry"]?.toFloatOrNull()?.takeIf { it.isFinite() } ?: rx).coerceAtLeast(0f)
                     if (w > 0f && h > 0f) {
                         Path().apply { addRoundRect(RectF(x, y, x + w, y + h), rx, ry, Path.Direction.CW) }
                     } else null
@@ -1133,11 +1133,9 @@ object MiniSvgParser {
             // the shape vanishes). Per the SVG error rule an invalid transform
             // list is ignored entirely (identity), so one non-finite argument
             // invalidates the whole attribute rather than the single function.
-            if (fnMatch.groupValues[2].split(Regex("""[\s,]+""")).mapNotNull { it.toFloatOrNull() }
-                    .any { !it.isFinite() }
-            ) return null
             val args = fnMatch.groupValues[2].split(Regex("""[\s,]+"""))
                 .mapNotNull { it.toFloatOrNull() }
+            if (args.any { !it.isFinite() }) return null
             val step = Matrix()
             when (fn) {
                 "translate" -> step.setTranslate(args.getOrElse(0) { 0f }, args.getOrElse(1) { 0f })
@@ -1173,7 +1171,7 @@ object MiniSvgParser {
         val s = raw.trim()
         if (s.startsWith("#")) {
             // Normalize the compact/alpha hex forms Color.parseColor can't take on every
-            // API level: #RGB (3), #RGBA (5), #RRGGBB (7), #RRGGBBAA (9).
+            // API level: #RGB (3), #RGBA (4), #RRGGBB (6), #RRGGBBAA (8).
             val body = s.substring(1)
             val argb = when (body.length) {
                 3 -> {

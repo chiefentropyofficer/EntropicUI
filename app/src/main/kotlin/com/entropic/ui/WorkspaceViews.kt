@@ -415,7 +415,7 @@ class TileCardView(
             return
         }
         val borderCol = when {
-            active -> DatumTokens.ruleActiveColor(theme)
+            active -> accent
             isTransparent -> withAlpha(DatumTokens.ruleColor(theme), 95)
             else -> DatumTokens.ruleColor(theme)
         }

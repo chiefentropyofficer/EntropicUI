@@ -13,7 +13,7 @@ import org.json.JSONObject
  * Coexistence bridge between standalone EntropicUI and EntropicCast (`com.entropic.cast`).
  *
  * Mirrors [EntropicLinuxBridge] exactly:
- * - Zero hard dependency: when EntropicCast is not installed, [isInstalled] returns false in O(1)
+ * - Zero hard dependency: when EntropicCast is not installed, [isInstalled] returns false via PackageManager
  *   and [openPicker] returns false so EntropicUI gracefully falls back to Android Cast Settings.
  * - When installed together, EntropicUI observes `content://com.entropic.cast.provider/state`
  *   for in-place top-rail updates (`Cast` -> `Cast · Probing` -> `Cast · Q-713` -> `Cast · Blocked`),

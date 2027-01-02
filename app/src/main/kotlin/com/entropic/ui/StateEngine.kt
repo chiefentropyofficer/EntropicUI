@@ -313,7 +313,7 @@ data class GridCellSpec(
                     subObj.optJSONObject(k)?.let { map[k] = TileSpec.fromJson(it) }
                 }
             }
-            return GridCellSpec(sr, sc, hero, map)
+            return GridCellSpec(sr, sc, hero, map).pruned()
         }
     }
 }
@@ -920,8 +920,10 @@ class EntropicStore(private val context: Context) {
     }
 
     fun pushUndoSnapshot() {
-        if (undoStack.size >= 24) undoStack.removeFirst()
-        undoStack.addLast(theme to layout)
+        synchronized(undoStack) {
+            if (undoStack.size >= 24) undoStack.removeFirst()
+            undoStack.addLast(theme to layout)
+        }
     }
 
     fun updateLayout(recordUndo: Boolean = true, transform: (LayoutState) -> LayoutState) {
@@ -981,11 +983,13 @@ class EntropicStore(private val context: Context) {
         }
     }
 
-    fun canUndo(): Boolean = undoStack.isNotEmpty()
+    fun canUndo(): Boolean = synchronized(undoStack) { undoStack.isNotEmpty() }
 
     fun undo() {
-        if (undoStack.isEmpty()) return
-        val prev = undoStack.removeLast()
+        val prev = synchronized(undoStack) {
+            if (undoStack.isEmpty()) return
+            undoStack.removeLast()
+        }
         theme = prev.first
         publishLayout(prev.second)
         notifyListeners()

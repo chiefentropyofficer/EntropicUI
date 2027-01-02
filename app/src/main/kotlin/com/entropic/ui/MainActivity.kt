@@ -224,7 +224,13 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
-        mainHandler.removeCallbacks(clockTick)
+        mainHandler.removeCallbacksAndMessages(null)
+        preDrawSyncListener?.let { listener ->
+            if (::rootFrame.isInitialized && rootFrame.viewTreeObserver.isAlive) {
+                rootFrame.viewTreeObserver.removeOnPreDrawListener(listener)
+            }
+            preDrawSyncListener = null
+        }
         backInvokedCallback?.let { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it) }
         backInvokedCallback = null
         store.removeListener(storeListener)
@@ -253,13 +259,11 @@ class MainActivity : Activity() {
     }
 
     private fun applyImmersiveMode() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            window.setDecorFitsSystemWindows(false)
-            window.insetsController?.let { controller ->
-                controller.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
-                controller.systemBarsBehavior =
-                    WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            }
+        window.setDecorFitsSystemWindows(false)
+        window.insetsController?.let { controller ->
+            controller.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
+            controller.systemBarsBehavior =
+                WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
     }
 
@@ -308,7 +312,9 @@ class MainActivity : Activity() {
                 return true
             }
             if (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP || event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
-                mainHandler.postDelayed({ hardware.refreshAudioState() }, 120L)
+                mainHandler.postDelayed({
+                    if (!isFinishing && !isDestroyed) hardware.refreshAudioState()
+                }, 120L)
                 return super.dispatchKeyEvent(event)
             }
 

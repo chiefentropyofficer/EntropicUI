@@ -157,7 +157,7 @@ object AssetRepository {
         File(context.filesDir, "backdrops").apply { if (!exists()) mkdirs() }
 
     private fun iconFileName(iconKey: String): String =
-        iconKey.replace(":", "__").replace("/", "_") + ".svg"
+        iconKey.replace(":", "__").replace("/", "_").replace("\\", "_").replace("..", "_") + ".svg"
 
     fun getCachedSvg(context: Context, iconKey: String): ParsedSvg? {
         // r11 L-6: memory-cache-only on purpose. This used to read the icon file and
@@ -208,7 +208,9 @@ object AssetRepository {
             if (svgXml.isNullOrBlank()) {
                 val parts = iconKey.split(":")
                 if (parts.size == 2) {
-                    val url = "https://api.iconify.design/${parts[0]}/${parts[1]}.svg"
+                    val encPrefix = java.net.URLEncoder.encode(parts[0], "UTF-8")
+                    val encName = java.net.URLEncoder.encode(parts[1], "UTF-8")
+                    val url = "https://api.iconify.design/$encPrefix/$encName.svg"
                     svgXml = httpGetString(url)
                     if (!svgXml.isNullOrBlank() && svgXml.contains("<svg")) {
                         parsed = MiniSvgParser.parse(svgXml)
@@ -304,8 +306,12 @@ object AssetRepository {
         }
         val appCtx = context.applicationContext
         ioPool.execute {
-            val file = File(backdropsDir(appCtx), fileName)
-            val bmp = if (file.exists()) decodeSampledFile(file, maxWidthPx) else null
+            val dir = backdropsDir(appCtx)
+            val file = File(dir, fileName)
+            val insideDir = runCatching {
+                file.canonicalPath.startsWith(dir.canonicalPath + File.separator)
+            }.getOrDefault(false)
+            val bmp = if (insideDir && file.exists()) decodeSampledFile(file, maxWidthPx) else null
             if (bmp != null) bitmapMemCache.put(cacheKey, bmp)
             mainHandler.post { onLoaded(bmp) }
         }
@@ -380,6 +386,7 @@ object AssetRepository {
                         fileName
                     } else {
                         outFile.delete()
+                        bmp.recycle()
                         null
                     }
                 }
@@ -454,8 +461,9 @@ object AssetRepository {
         grouped.forEach { (prefix, names) ->
             ioPool.execute {
                 val chunk = HashMap<String, Pair<String, ParsedSvg>>()
-                val joined = names.joinToString(",")
-                val raw = httpGetString("https://api.iconify.design/$prefix.json?icons=$joined")
+                val encPrefix = java.net.URLEncoder.encode(prefix, "UTF-8")
+                val joined = names.joinToString(",") { java.net.URLEncoder.encode(it, "UTF-8") }
+                val raw = httpGetString("https://api.iconify.design/$encPrefix.json?icons=$joined")
                 if (!raw.isNullOrBlank()) {
                     runCatching {
                         val root = JSONObject(raw)
@@ -568,6 +576,7 @@ object AssetRepository {
                         fileName
                     } else {
                         destFile.delete()
+                        bmp.recycle()
                         null
                     }
                 }
@@ -1524,9 +1533,7 @@ object VectorMaskHelper {
         val b = Color.blue(tintColor)
         val tintA = Color.alpha(tintColor) / 255f
 
-        val adaptive = if (android.os.Build.VERSION.SDK_INT >= 26 && drawable is android.graphics.drawable.AdaptiveIconDrawable) {
-            drawable
-        } else null
+        val adaptive = drawable as? android.graphics.drawable.AdaptiveIconDrawable
 
         // Fast path: native Android 13+ monochrome vector layer
         // Round-14 L-4: only on a PRIVATE copy — with no constantState there is no
