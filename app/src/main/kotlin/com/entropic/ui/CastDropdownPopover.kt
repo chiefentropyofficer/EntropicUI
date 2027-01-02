@@ -283,6 +283,33 @@ object CastDropdownPopover {
         lateinit var runScan: () -> Unit
         lateinit var runSolve: (hostIp: String, airPlayPort: Int) -> Unit
 
+        /**
+         * Round-20 M-2: the hang escalation for the flow's non-poll reads (entry
+         * Wi-Fi check, scan, solve). Round-19 M-7 armed a hang guard around the
+         * POLL reads only; these three dispatches had no active protection — the
+         * R10 poison budgets guarding them fire only from a LATER bgExecute's
+         * lazy pre-check, and the CHECKING_WIFI/SCANNING/SOLVING states render
+         * no button that dispatches anything, so a wedged provider meant
+         * "Checking Wi-Fi connection…" (or the scan/solve spinner) forever with
+         * the honest card never shown. stopPolling's generation bump drops the
+         * hung read's late result post should its binder call ever return;
+         * swapPoisonedExecutor abandons the wedged executor (round-19 M-6
+         * re-dispatches anything the drain recovers).
+         */
+        fun escalateHungRead() {
+            currentError = CastUiError(
+                code = "BRIDGE_UNAVAILABLE",
+                title = "EntropicCast Unavailable",
+                explanation = "EntropicCast did not respond. Open the app or retry in a moment.",
+                fixAction = EntropicCastBridge.FIX_OPEN_APP,
+                fixLabel = "Open EntropicCast"
+            )
+            currentStep = Step.ERROR
+            stopPolling()
+            swapPoisonedExecutor()
+            render()
+        }
+
         fun startLivePoll() {
             stopPolling()
             // Round-18 M-2: a fresh live session starts a fresh read-failure budget —
@@ -450,11 +477,22 @@ object CastDropdownPopover {
             currentError = null
             render()
             // R10: the solve call gets the provider's 60 s probe_and_solve wall —
-            // see SOLVE_POISON_MS.
+            // see SOLVE_POISON_MS. Round-20 M-2: the same line now also arms an
+            // ACTIVE main-thread hang guard (the budget alone only ever fired
+            // lazily, from a later dispatch that these button-less spinner
+            // states never make).
+            val gen = ++pollGeneration
+            val hangGuard = Runnable {
+                if (closed || gen != pollGeneration) return@Runnable
+                escalateHungRead()
+            }
+            mainHandler.postDelayed(hangGuard, SOLVE_POISON_MS)
             bgExecute(SOLVE_POISON_MS) {
                 val res = EntropicCastBridge.probeAndSolve(context, hostIp, airPlayPort)
                 mainHandler.post {
                     if (closed) return@post
+                    if (gen != pollGeneration) return@post
+                    mainHandler.removeCallbacks(hangGuard)
                     if (res.ok && res.winner != null) {
                         winner = res.winner
                         if (res.ssid.isNotBlank()) currentSsid = res.ssid
@@ -485,11 +523,20 @@ object CastDropdownPopover {
             currentError = null
             render()
             // R10: the scan call gets the provider's nsdMs + 30 s latch wall —
-            // see SCAN_POISON_MS.
+            // see SCAN_POISON_MS. Round-20 M-2: active hang guard at the same
+            // line (see runSolve above).
+            val gen = ++pollGeneration
+            val hangGuard = Runnable {
+                if (closed || gen != pollGeneration) return@Runnable
+                escalateHungRead()
+            }
+            mainHandler.postDelayed(hangGuard, SCAN_POISON_MS)
             bgExecute(SCAN_POISON_MS) {
                 val res = EntropicCastBridge.scanDevices(context)
                 mainHandler.post {
                     if (closed) return@post
+                    if (gen != pollGeneration) return@post
+                    mainHandler.removeCallbacks(hangGuard)
                     if (res.ssid.isNotBlank()) currentSsid = res.ssid
                     devices = res.devices
                     savedForSsid = res.savedCasts
@@ -522,6 +569,17 @@ object CastDropdownPopover {
             currentStep = Step.CHECKING_WIFI
             currentError = null
             render()
+            // Round-20 M-2: the ENTRY read gets an active hang guard at its own
+            // poison line (round-19 M-7 armed one only around the poll reads —
+            // without this, a wedged provider left "Checking Wi-Fi connection…"
+            // forever, because the M-7 escalation counts only RETURNED failures
+            // and this state renders no button that dispatches anything).
+            val gen = ++pollGeneration
+            val hangGuard = Runnable {
+                if (closed || gen != pollGeneration) return@Runnable
+                escalateHungRead()
+            }
+            mainHandler.postDelayed(hangGuard, POISON_MS)
             bgExecute {
                 val snap = EntropicCastBridge.probeSnapshot(context)
                 // Round-13 L-5: transient read failure — state unknown. Neither claim a
@@ -537,6 +595,8 @@ object CastDropdownPopover {
                     readFailRetries++
                     mainHandler.post {
                         if (closed) return@post
+                        if (gen != pollGeneration) return@post
+                        mainHandler.removeCallbacks(hangGuard)
                         if (readFailRetries >= 3) {
                             currentError = CastUiError(
                                 code = "BRIDGE_UNAVAILABLE",
@@ -566,6 +626,8 @@ object CastDropdownPopover {
                     val wifi = EntropicCastBridge.checkWifi(context)
                     mainHandler.post {
                         if (closed) return@post
+                        if (gen != pollGeneration) return@post
+                        mainHandler.removeCallbacks(hangGuard)
                         // Round-15 R3: round-14 L-8 preserved the PREVIOUS list on a
                         // failed call — which is empty on FIRST entry, so a transient
                         // checkWifi failure re-prompted Save for a session the user had
@@ -618,6 +680,8 @@ object CastDropdownPopover {
                 val wifi = EntropicCastBridge.checkWifi(context)
                 mainHandler.post {
                     if (closed) return@post
+                    if (gen != pollGeneration) return@post
+                    mainHandler.removeCallbacks(hangGuard)
                     // Round-15 P8: the round-14 guard made BRIDGE_UNAVAILABLE sets
                     // connected=false, so a dead/restarting provider rendered as
                     // "Wi-Fi disconnected" with an Open Wi-Fi button — a misleading
