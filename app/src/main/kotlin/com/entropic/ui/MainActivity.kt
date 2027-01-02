@@ -1981,8 +1981,14 @@ class MainActivity : Activity() {
             add(ContextAction("App Info") { AppCatalog.openAppInfo(this@MainActivity, pkg) })
             add(ContextAction("Add / Manage Apps", dividerAbove = true) { openDockPicker() })
             add(ContextAction("Remove from Dock", destructive = true) {
+                // Round-20 M-6: identity filter, not exact-key — a dock can hold
+                // both key forms of one plain app (pkg + pkg/cls across an app
+                // update; see resolvedDockIdentity), and the old exact filter
+                // left the twin behind as a duplicate slot requiring a second
+                // Remove per form.
+                val id = store.resolvedDockIdentity(pkg)
                 store.updateLayout { st ->
-                    st.copy(dockPackages = st.dockPackages.filterNot { it == pkg })
+                    st.copy(dockPackages = st.dockPackages.filterNot { store.resolvedDockIdentity(it) == id })
                 }
             })
         }

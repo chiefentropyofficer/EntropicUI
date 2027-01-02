@@ -1105,19 +1105,53 @@ class EntropicStore(private val context: Context) {
     }
 
     /**
-     * Pins/unpins [launchKey] from the dock. Distro keys are CANONICALIZED first: a
-     * distro can be referred to by its `entropic-distro:<id>` key or by an enumerated
-     * alias component key (`pkg/cls`), and different entry points historically stored
-     * different forms — pinning one form while the other is present produced two dock
-     * tiles for the same distro. Toggling now removes EVERY key form that resolves to
-     * the same distro before applying the requested state.
+     * Round-20 M-6: identity of a dock key's RESOLVED app — the store-side twin
+     * of the drawer's resolvedAppIdentity, lifted here so the MUTATION layer
+     * (toggleDockPin, dock context menus) speaks the same identity as the render
+     * layer. The round-17 M-5 canonicalization is identity-preserving for PLAIN
+     * keys, and loadLaunchableApps flips a plain app's launchKey between `pkg`
+     * and `pkg/cls` when an app update changes its launcher-activity count — so
+     * key-form comparisons admitted both forms of one app into persisted dock
+     * state. Identity: the resolved app's package/activity for plain apps
+     * (stable across the flip — both key forms resolve to the same catalog
+     * entry), the canonical distro key for distros. Unresolved keys (no
+     * snapshot / unknown key) fall back to the legacy canonical form.
+     */
+    fun resolvedDockIdentity(key: String): String {
+        val app = if (AppCatalog.hasSnapshot()) AppCatalog.getApp(context, key) else null
+        return when {
+            app == null -> EntropicLinuxBridge.canonicalDockKey(key)
+            app.isEntropicDistro -> EntropicLinuxBridge.canonicalDockKey(key)
+            else -> "${app.packageName}/${app.activityName}"
+        }
+    }
+
+    /**
+     * Pins/unpins [launchKey] from the dock. Distro keys are CANONICALIZED first:
+     * a distro can be referred to by its `entropic-distro:<id>` key or by an
+     * enumerated alias component key (`pkg/cls`), and different entry points
+     * historically stored different forms — pinning one form while the other is
+     * present produced two dock tiles for the same distro. Toggling removes
+     * EVERY key form that resolves to the same app before applying the requested
+     * state. Round-20 M-6 extended the same guarantee from distros to PLAIN
+     * apps, whose launchKey flips `pkg` ↔ `pkg/cls` across app updates — the
+     * comparison keys on [resolvedDockIdentity], not the raw key form.
      */
     fun toggleDockPin(launchKey: String): Boolean {
-        val canon = EntropicLinuxBridge.canonicalDockKey(launchKey)
-        val canonicalized = layout.dockPackages.map { EntropicLinuxBridge.canonicalDockKey(it) }
-        val currentlyPinned = canonicalized.contains(canon)
+        // Round-20 M-6: resolved-app identity, not key-form canonicalization.
+        // Pinning the post-update key form of an already-pinned plain app used
+        // to store a SECOND form (canonicalDockKey returns plain keys
+        // unchanged), rendering two identical dock slots and mislabeling the
+        // context-menu action "Pin to Dock" for an already-pinned app. The
+        // toggle now removes EVERY key form that resolves to the same app, and
+        // the added key is the identity string itself — a valid, resolvable key
+        // form for both flavors (pkg/activity for plain apps, the canonical
+        // entropic-distro:<id> for distros).
+        val canon = resolvedDockIdentity(launchKey)
+        val identities = layout.dockPackages.map { resolvedDockIdentity(it) }
+        val currentlyPinned = identities.contains(canon)
         updateLayout(recordUndo = true) { st ->
-            val next = st.dockPackages.filterIndexed { idx, _ -> canonicalized[idx] != canon }.toMutableList()
+            val next = st.dockPackages.filterIndexed { idx, _ -> identities[idx] != canon }.toMutableList()
             if (!currentlyPinned) next.add(canon)
             st.copy(dockPackages = next, dockEnabled = true)
         }

@@ -570,8 +570,9 @@ class AppDrawerOverlay(
      * so this is stable across the flip), the canonical distro key for distros.
      */
     private fun resolvedAppIdentity(rec: InstalledApp): String =
-        if (rec.isEntropicDistro) EntropicLinuxBridge.canonicalDockKey(rec.launchKey)
-        else "${rec.packageName}/${rec.activityName}"
+        // Round-20 M-6: delegate to the store's identity so the render layer and
+        // the mutation layer (toggleDockPin, dock context menus) can never diverge.
+        store.resolvedDockIdentity(rec.launchKey)
 
     private fun populateDynamicContent() {
         val theme = store.theme
@@ -1118,9 +1119,13 @@ class AppDrawerOverlay(
         // the dock stores the `entropic-distro:<id>` form (or vice versa in legacy
         // state); a raw contains() then mislabels the action and toggleDockPin does
         // the OPPOSITE of what the label says.
-        val appCanon = EntropicLinuxBridge.canonicalDockKey(app.launchKey)
+        // Round-20 M-6: the comparison keys on resolved-app identity now — the
+        // canonical form is identity-preserving for PLAIN keys, so a key-form flip
+        // (pkg ↔ pkg/cls across an app update) mislabeled "Pin to Dock" for an
+        // already-pinned app and the toggle stored a second form.
+        val appCanon = resolvedAppIdentity(app)
         val pinnedToDock = store.layout.dockPackages.any {
-            EntropicLinuxBridge.canonicalDockKey(it) == appCanon
+            store.resolvedDockIdentity(it) == appCanon
         }
         val actions = buildList {
             add(ContextAction("Launch ${app.label}") {
