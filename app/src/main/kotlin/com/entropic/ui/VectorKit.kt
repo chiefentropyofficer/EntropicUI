@@ -475,7 +475,14 @@ data class SvgShape(
     val fillColor: Int?,
     val strokeColor: Int?,
     val strokeWidth: Float,
-    val usesCurrentColor: Boolean,
+    // Round-20 L-8: one flag per painted property. The single shared flag ORed
+    // fill- and stroke-derived conditions, so in a tinted context (every real
+    // one) a currentColor/url() value on ONE property tinted the shape's
+    // EXPLICITLY COLORED other property too — fill="currentColor"
+    // stroke="#FF0000" lost the red stroke (two-tone collapsed to mono), and
+    // the mirror case tinted an explicit red fill away.
+    val usesCurrentColorFill: Boolean,
+    val usesCurrentColorStroke: Boolean,
     /** r12 L-7: dash pattern in user units, pre-scaled by the transform's stroke scale. */
     val dashArray: List<Float>? = null,
     /** Round-17 L-8: accumulated opacity/fill-opacity/stroke-opacity (ancestors × own). */
@@ -596,7 +603,7 @@ class MiniSvgDrawable(
                 // get negative-cached as unparseable).
                 shape.fillIsUrl -> if (tintColor != null) tintColor else GRADIENT_FILL_DEGRADE
                 shape.fillColor == null -> null
-                tintColor != null && shape.usesCurrentColor -> tintColor
+                tintColor != null && shape.usesCurrentColorFill -> tintColor
                 tintColor != null && svg.shapes.size == 1 -> tintColor
                 else -> shape.fillColor
             }
@@ -613,11 +620,17 @@ class MiniSvgDrawable(
                 // all-url-stroke line-art icon parsed to null and was
                 // negative-cached, the identical blank-icon end-state M-6
                 // eliminated for the fill flavor. Tinted contexts paint the tint
-                // (usesCurrentColor carries isUrlStroke), untinted contexts a
-                // flat neutral stroke.
+                // (usesCurrentColorStroke carries isUrlStroke), untinted contexts
+                // a flat neutral stroke.
                 shape.strokeIsUrl -> if (tintColor != null) tintColor else GRADIENT_FILL_DEGRADE
                 shape.strokeColor == null -> null
-                tintColor != null && shape.usesCurrentColor -> tintColor
+                tintColor != null && shape.usesCurrentColorStroke -> tintColor
+                // Round-20 L-8: the single-shape full-tint clause, symmetric with
+                // the fill branch above — a lone stroked icon in a mono-color
+                // context is a glyph and tints like a lone filled one (the old
+                // asymmetry kept a single-path icon's explicit stroke color while
+                // replacing its explicit fill with the tint).
+                tintColor != null && svg.shapes.size == 1 -> tintColor
                 else -> shape.strokeColor
             }
             if (effectiveStroke != null && shape.strokeWidth > 0f) {
@@ -1040,7 +1053,8 @@ object MiniSvgParser {
                         fillColor = fillInt,
                         strokeColor = strokeInt,
                         strokeWidth = strokeW,
-                        usesCurrentColor = isCurrentFill || isCurrentStroke || isUrlFill || isUrlStroke,
+                        usesCurrentColorFill = isCurrentFill || isUrlFill,
+                        usesCurrentColorStroke = isCurrentStroke || isUrlStroke,
                         dashArray = dash,
                         fillAlpha = fillAlpha,
                         strokeAlpha = strokeAlpha,
