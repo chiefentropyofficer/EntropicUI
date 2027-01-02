@@ -1104,6 +1104,14 @@ object MiniSvgParser {
         val fnRegex = Regex("""(translate|scale|rotate|matrix|skewX|skewY)\s*\(([^)]*)\)""")
         for (fnMatch in fnRegex.findAll(raw)) {
             val fn = fnMatch.groupValues[1]
+            // Round-20 L-1: toFloatOrNull() accepts "NaN"/"Infinity", and a
+            // non-finite arg poisons the matrix (every transformed point NaN —
+            // the shape vanishes). Per the SVG error rule an invalid transform
+            // list is ignored entirely (identity), so one non-finite argument
+            // invalidates the whole attribute rather than the single function.
+            if (fnMatch.groupValues[2].split(Regex("""[\s,]+""")).mapNotNull { it.toFloatOrNull() }
+                    .any { !it.isFinite() }
+            ) return null
             val args = fnMatch.groupValues[2].split(Regex("""[\s,]+"""))
                 .mapNotNull { it.toFloatOrNull() }
             val step = Matrix()
@@ -1175,7 +1183,11 @@ object MiniSvgParser {
             if (parts.size >= 3) {
                 fun channel(tok: String, pctScale: Boolean): Int? {
                     val clean = tok.removeSuffix("%")
-                    val v = clean.toFloatOrNull() ?: return null
+                    // Round-20 L-1: NaN survives roundToInt's coercion path oddly
+                    // and Infinity coerces to an endpoint — a non-finite channel
+                    // is an invalid color (the existing null → fallback path),
+                    // never a value.
+                    val v = clean.toFloatOrNull()?.takeIf { it.isFinite() } ?: return null
                     return if (pctScale) (v * 2.55f).roundToInt().coerceIn(0, 255)
                     else v.roundToInt().coerceIn(0, 255)
                 }
@@ -1185,7 +1197,11 @@ object MiniSvgParser {
                 val b = channel(parts[2], hasPct) ?: return null
                 val alpha = if (parts.size >= 4) {
                     val aTok = parts[3]
-                    val aVal = aTok.removeSuffix("%").toFloatOrNull() ?: return Color.rgb(r, g, b)
+                    // Round-20 L-1: NaN survives coerceIn (all comparisons false)
+                    // into (NaN × 255).roundToInt() = 0 — fully transparent; a
+                    // non-finite alpha is absent, like an unparseable one.
+                    val aVal = aTok.removeSuffix("%").toFloatOrNull()?.takeIf { it.isFinite() }
+                        ?: return Color.rgb(r, g, b)
                     val a = if (aTok.endsWith("%")) aVal / 100f else aVal
                     (a.coerceIn(0f, 1f) * 255f).roundToInt()
                 } else 255
