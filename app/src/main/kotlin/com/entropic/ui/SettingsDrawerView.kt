@@ -396,8 +396,14 @@ class SettingsDrawerOverlay(
             isEnabled = store.canUndo()
             setOnClickListener {
                 store.undo()
-                lastStructuralSignature = ""
-                rebuildDrawer(preserveScroll = true)
+                // Round-20 L-5: drag guard — see the section-header click above.
+                if (isSliderDragging) {
+                    pendingRebuildAfterDrag = true
+                    lastStructuralSignature = ""
+                } else {
+                    lastStructuralSignature = ""
+                    rebuildDrawer(preserveScroll = true)
+                }
             }
         }
         titleRow.addView(undoBtn, LinearLayout.LayoutParams(
@@ -781,7 +787,17 @@ class SettingsDrawerOverlay(
                     expandedSections.add(id)
                     true
                 }
-                rebuildDrawer(preserveScroll = true, scrollIntoViewId = if (nowOpen) id else null)
+                // Round-20 L-5: the drag guard syncWithState and the search
+                // TextWatcher already enforce — rebuilding mid-gesture detaches
+                // the in-drag slider, whose onGestureEnd then never fires (no
+                // UP/CANCEL reaches the detached trackBar), leaving the drag
+                // scrim up and every later sync deferred until close.
+                if (isSliderDragging) {
+                    pendingRebuildAfterDrag = true
+                    lastStructuralSignature = ""
+                } else {
+                    rebuildDrawer(preserveScroll = true, scrollIntoViewId = if (nowOpen) id else null)
+                }
             }
         }
 
@@ -842,8 +858,14 @@ class SettingsDrawerOverlay(
                     // resetSectionScales("tray") folds the item-order/enabled reset in, so
                     // every section Reset lands as exactly one undo-able change.
                     store.resetSectionScales(id)
-                    lastStructuralSignature = ""
-                    rebuildDrawer(preserveScroll = true)
+                    // Round-20 L-5: drag guard — see the section-header click above.
+                    if (isSliderDragging) {
+                        pendingRebuildAfterDrag = true
+                        lastStructuralSignature = ""
+                    } else {
+                        lastStructuralSignature = ""
+                        rebuildDrawer(preserveScroll = true)
+                    }
                 }
             })
         }
@@ -876,7 +898,13 @@ class SettingsDrawerOverlay(
             setOnClickListener {
                 if (fineTuneSections.contains(sectionId)) fineTuneSections.remove(sectionId)
                 else fineTuneSections.add(sectionId)
-                rebuildDrawer(preserveScroll = true)
+                // Round-20 L-5: drag guard — see the section-header click above.
+                if (isSliderDragging) {
+                    pendingRebuildAfterDrag = true
+                    lastStructuralSignature = ""
+                } else {
+                    rebuildDrawer(preserveScroll = true)
+                }
             }
         }
         toggleRow.addView(TextView(context).apply {
