@@ -926,7 +926,7 @@ object IconifyBrowserModal {
                                 setOnHoverListener { _, e ->
                                     when (e.actionMasked) {
                                         MotionEvent.ACTION_HOVER_ENTER -> background = hoverBg
-                                        MotionEvent.ACTION_HOVER_EXIT -> background = idleBg
+                                        MotionEvent.ACTION_HOVER_EXIT -> background = if (isFocused) hoverBg else idleBg
                                     }
                                     false
                                 }

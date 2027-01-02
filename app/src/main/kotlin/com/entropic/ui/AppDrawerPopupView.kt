@@ -545,9 +545,12 @@ class AppDrawerOverlay(
                 setOnHoverListener { v, e ->
                     when (e.actionMasked) {
                         MotionEvent.ACTION_HOVER_ENTER -> (v as TextView).setTextColor(fg)
-                        MotionEvent.ACTION_HOVER_EXIT -> (v as TextView).setTextColor(muted)
+                        MotionEvent.ACTION_HOVER_EXIT -> (v as TextView).setTextColor(if (v.isFocused) fg else muted)
                     }
                     false
+                }
+                setOnFocusChangeListener { v, hasFocus ->
+                    (v as TextView).setTextColor(if (hasFocus || v.isHovered) fg else muted)
                 }
                 setOnClickListener { onClick() }
             })
@@ -1075,7 +1078,7 @@ class AppDrawerOverlay(
                         setOnHoverListener { _, e ->
                             when (e.actionMasked) {
                                 MotionEvent.ACTION_HOVER_ENTER -> background = hoverBg
-                                MotionEvent.ACTION_HOVER_EXIT -> background = idleBg
+                                MotionEvent.ACTION_HOVER_EXIT -> background = if (isFocused) hoverBg else idleBg
                             }
                             false
                         }
