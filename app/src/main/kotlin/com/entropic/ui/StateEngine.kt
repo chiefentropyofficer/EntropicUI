@@ -1324,8 +1324,9 @@ private fun validOptionalHex(raw: String?): String {
 }
 
 fun safeColor(hex: String, fallback: Int = Color.DKGRAY): Int {
-    if (hex.isBlank()) return fallback
-    return runCatching { Color.parseColor(hex) }.getOrDefault(fallback)
+    val trimmed = hex.trim()
+    if (trimmed.isEmpty()) return fallback
+    return runCatching { Color.parseColor(trimmed) }.getOrDefault(fallback)
 }
 
 fun colorToHex(color: Int): String = String.format("#%06X", 0xFFFFFF and color)

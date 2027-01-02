@@ -94,10 +94,13 @@ class EntropicNotificationListenerService : NotificationListenerService() {
                 context.contentResolver,
                 "enabled_notification_listeners"
             ).orEmpty()
-            // The settings store always uses full flattenToString() components
-            // ("pkg/pkg.ClassName"), so a single exact form is enough.
-            val expected = "${context.packageName}/${EntropicNotificationListenerService::class.java.name}"
-            return flat.split(':').any { it.equals(expected, ignoreCase = false) }
+            val expected = android.content.ComponentName(
+                context,
+                EntropicNotificationListenerService::class.java
+            )
+            return flat.split(':').any { entry ->
+                android.content.ComponentName.unflattenFromString(entry) == expected
+            }
         }
 
         fun openNotificationAccessSettings(context: android.content.Context) {

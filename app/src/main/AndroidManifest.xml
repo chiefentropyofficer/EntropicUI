@@ -70,7 +70,7 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Entropic"
         android:usesCleartextTraffic="false"
-        tools:targetApi="tiramisu">
+        tools:targetApi="36">
 
         <activity
             android:name=".MainActivity"

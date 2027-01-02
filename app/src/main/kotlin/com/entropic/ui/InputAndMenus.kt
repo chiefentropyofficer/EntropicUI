@@ -147,7 +147,9 @@ object AppCatalog {
         }
     }
 
-    private val prewarmPool = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val prewarmPool = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "entropic-catalog-prewarm").apply { isDaemon = true }
+    }
 
     /**
      * Component-aware Home Launcher catalog.
