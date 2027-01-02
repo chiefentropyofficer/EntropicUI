@@ -210,6 +210,8 @@ class HardwareBridge(
                 Thread(r, threadName).apply { isDaemon = true }
             }
 
+        private var lastPoisonedGen = 0
+
         fun tryBegin(): Int? {
             return synchronized(this@GuardedDaemonPool) {
                 if (isShutdown || busy) return null
@@ -223,6 +225,7 @@ class HardwareBridge(
                             // generation bump invalidates the abandoned task's finally.
                             runCatching { executor.shutdownNow() }
                             executor = newExecutor()
+                            lastPoisonedGen = gen
                             generation++
                             busy = false
                             activeWatchdog = null
@@ -275,8 +278,8 @@ class HardwareBridge(
             }
         }
 
-        fun isCurrent(token: Int): Boolean = synchronized(this@GuardedDaemonPool) {
-            !isShutdown && generation == token
+        fun isTokenValid(token: Int): Boolean = synchronized(this@GuardedDaemonPool) {
+            !isShutdown && token > lastPoisonedGen
         }
 
         fun shutdown() {
@@ -513,7 +516,9 @@ class HardwareBridge(
 
                 override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
                     if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
-                        (caps.transportInfo as? android.net.wifi.WifiInfo)?.let { lastCallbackWifiInfo = it }
+                        lastCallbackWifiInfo = caps.transportInfo as? android.net.wifi.WifiInfo
+                    } else {
+                        lastCallbackWifiInfo = null
                     }
                     mainHandler.post {
                         if (destroyed) return@post
@@ -696,6 +701,7 @@ class HardwareBridge(
         runCatching { displayManager.unregisterDisplayListener(displayListener) }
         runCatching { inputManager.unregisterInputDeviceListener(inputListener) }
         runCatching { connectivityManager.unregisterNetworkCallback(networkCallback) }
+        lastCallbackWifiInfo = null
         runCatching { launcherApps?.unregisterCallback(launcherAppsCallback) }
         runCatching { audioManager.unregisterAudioDeviceCallback(audioDeviceCallback) }
         runCatching { mediaRouter2?.unregisterRouteCallback(mediaRouteCallback) }
@@ -811,7 +817,7 @@ class HardwareBridge(
         }
         linuxProviderPool.execute(linuxToken) {
             val snap = EntropicLinuxBridge.probeSnapshot(appCtx)
-            if (!linuxProviderPool.isCurrent(linuxToken)) return@execute
+            if (!linuxProviderPool.isTokenValid(linuxToken)) return@execute
             if (snap.installed && !snap.readFailed) {
                 // M-2/L-3: schedule the custom+alias icon warm on the dedicated icon
                 // pool (never a shared pool — provider reads are unbounded); the
@@ -840,16 +846,17 @@ class HardwareBridge(
                 // do nothing while the drawer was open. Only the Linux fields keep
                 // their last-good values (unchanged below).
                 mainHandler.post {
-                    if (destroyed || !linuxProviderPool.isCurrent(linuxToken)) return@post
+                    if (destroyed || !linuxProviderPool.isTokenValid(linuxToken)) return@post
                     store.updateRuntime { it.copy(appCatalogVersion = it.appCatalogVersion + 1) }
                 }
                 return@execute
             }
             mainHandler.post {
-                if (destroyed || !linuxProviderPool.isCurrent(linuxToken)) return@post
+                if (destroyed || !linuxProviderPool.isTokenValid(linuxToken)) return@post
                 if (store.runtime.entropicDistroSignature != snap.signature) {
                     VectorMaskHelper.clearCache()
                 }
+                lastLinuxTelemetrySig = snap.telemetrySignature
                 store.updateRuntime {
                     it.copy(
                         appCatalogVersion = it.appCatalogVersion + 1,
@@ -863,6 +870,9 @@ class HardwareBridge(
             }
         }
     }
+
+    @Volatile
+    private var lastLinuxTelemetrySig: String = ""
 
     fun refreshLinuxBridgeAsync(forceCatalogRefresh: Boolean = false) {
         if (destroyed) return
@@ -886,7 +896,7 @@ class HardwareBridge(
             // (ensured when installed) and the next 4s pulse retry. Never flip the
             // rail to bare "Systems" or empty the strip on a transient provider hiccup.
             val snap = EntropicLinuxBridge.probeSnapshot(appCtx)
-            if (!linuxProviderPool.isCurrent(token)) return
+            if (!linuxProviderPool.isTokenValid(token)) return
             if (snap.readFailed) {
                 if (snap.installed) {
                     mainHandler.post {
@@ -902,6 +912,7 @@ class HardwareBridge(
             // store update until the next pulse self-heals it.
             val prevSig = store.runtime.entropicDistroSignature
             val changed = snap.signature != prevSig
+            val telemetryChanged = snap.telemetrySignature != lastLinuxTelemetrySig
             if (snap.installed) {
                 // M-2/L-3: same prewarm scheduling on the 4s pulse path — steady state
                 // is one cheap LruCache probe per distro on the icon pool; only
@@ -916,12 +927,13 @@ class HardwareBridge(
                 AppCatalog.invalidate()
                 AppCatalog.loadLaunchableApps(appCtx, forceReload = true)
             }
-            if (forceCatalogRefresh || changed || store.runtime.entropicLinuxInstalled != snap.installed) {
+            if (forceCatalogRefresh || changed || telemetryChanged || store.runtime.entropicLinuxInstalled != snap.installed) {
                 mainHandler.post {
-                    if (destroyed || !linuxProviderPool.isCurrent(token)) return@post
+                    if (destroyed || !linuxProviderPool.isTokenValid(token)) return@post
                     if (changed) {
                         VectorMaskHelper.clearCache()
                     }
+                    lastLinuxTelemetrySig = snap.telemetrySignature
                     store.updateRuntime {
                         it.copy(
                             appCatalogVersion = if (forceCatalogRefresh || changed) it.appCatalogVersion + 1 else it.appCatalogVersion,
@@ -973,7 +985,7 @@ class HardwareBridge(
             // the round-5 Linux-side fix).
             val prevSig = store.runtime.castSignature
             val snap = EntropicCastBridge.probeSnapshot(appCtx)
-            if (!castProviderPool.isCurrent(token)) return
+            if (!castProviderPool.isTokenValid(token)) return
             // Round-13 L-5: a failed provider read must not be published — the synthetic
             // IDLE would flip the rail from "Cast · <device>" + Stop to a bare "Cast"
             // on a transient failure. Keep the last GOOD store state; the next pulse
@@ -994,7 +1006,7 @@ class HardwareBridge(
             }
             if (changed || store.runtime.entropicCastInstalled != snap.installed) {
                 mainHandler.post {
-                    if (destroyed || !castProviderPool.isCurrent(token)) return@post
+                    if (destroyed || !castProviderPool.isTokenValid(token)) return@post
                     store.updateRuntime {
                         it.copy(
                             entropicCastInstalled = snap.installed,
@@ -1487,7 +1499,7 @@ class HardwareBridge(
                 if (destroyed) return@post
                 // Only publish & drain if no newer probe has superseded this generation,
                 // so a stale queued post can't overwrite newer state or consume its callbacks.
-                if (token == activePrivilegeProbeGen) {
+                if (token == activePrivilegeProbeGen && shizukuProbePool.isTokenValid(token)) {
                     store.updateRuntime {
                         it.copy(
                             userAudioGranted = granted,
@@ -1667,7 +1679,7 @@ class HardwareBridge(
             val a11yAlive = EntropicAccessibilityService.isConnected()
             mainHandler.post {
                 if (destroyed) return@post
-                if (token != activePrivilegeProbeGen) return@post
+                if (token != activePrivilegeProbeGen || !shizukuProbePool.isTokenValid(token)) return@post
                 store.updateRuntime {
                     it.copy(
                         userAudioGranted = granted,
@@ -1958,9 +1970,9 @@ class HardwareBridge(
                 }
             }.getOrDefault(Triple("", "", 0L))
 
-            if (!dropScanPool.isCurrent(token)) return@execute
+            if (!dropScanPool.isTokenValid(token)) return@execute
             mainHandler.post {
-                if (destroyed || !dropScanPool.isCurrent(token) || store.layout.dropFolderUri != uriStr) return@post
+                if (destroyed || !dropScanPool.isTokenValid(token) || store.layout.dropFolderUri != uriStr) return@post
                 // Suppression is decided on the main thread against the live dismissed
                 // state so a dismissal racing this scan can't resurrect the chip: the
                 // same DOCUMENT (name + URI) with an mtime not newer than the dismissal

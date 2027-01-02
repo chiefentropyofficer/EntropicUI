@@ -97,10 +97,19 @@ data class EntropicLinuxSnapshot(
                 append(d.id).append(':').append(d.isRunning).append(':')
                     .append(d.guiTier).append(':').append(d.effectiveLabel)
                     .append(':').append(d.customIconUri)
-                    .append(':').append(d.rssMb)
                     .append(':').append(d.gpuBackend)
                     .append(':').append(d.deFlavor)
                     .append(':').append(d.launchComponent).append(';')
+            }
+        }
+
+    /** Includes volatile live-session metrics (e.g. rssMb) that update the Systems
+     *  popover without requiring an AppCatalog reload or VectorMaskHelper flush. */
+    val telemetrySignature: String
+        get() = buildString {
+            append(signature)
+            deployedDistros.forEach { d ->
+                append(d.id).append('=').append(d.rssMb).append(';')
             }
         }
 }

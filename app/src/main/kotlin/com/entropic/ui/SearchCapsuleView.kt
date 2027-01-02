@@ -229,8 +229,10 @@ class SearchCapsuleOverlay(
 
     fun focusAndOpen() {
         if (!store.layout.searchEnabled) return
-        if (!isIconModeExpanded) {
-            isIconModeExpanded = true
+        val needsSync = !isIconModeExpanded || !isResultsVisible
+        isIconModeExpanded = true
+        isResultsVisible = true
+        if (needsSync) {
             lastBuildSignature = ""
             syncWithState(topBarRect, dockRect)
         }
@@ -253,7 +255,6 @@ class SearchCapsuleOverlay(
             }
         }
         runQuery(currentQuery)
-        syncWithState(topBarRect, dockRect)
     }
 
     fun collapseAndClear() {

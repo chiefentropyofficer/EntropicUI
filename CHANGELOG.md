@@ -2,6 +2,21 @@
 
 Session history moved out of `README.md`, which describes only what the system is today.
 
+## Unreleased — Audit Round 22
+
+| # | Severity | Issue | Resolution |
+|---|----------|-------|------------|
+| H-1 | High | Round-21 inverted `top`/`bottom` inset condition in `HairlineBorderDrawable.draw` clipped 1dp notches off vertical-only dividers and double-blended L-shaped corners | Flipped `if (top) st else 0f` and `if (bottom) st else 0f` on left/right seams |
+| H-2 | High | Round-21 trailing `syncWithState()` in `SearchCapsuleOverlay.focusAndOpen()` triggered a synchronous second `rebuildCapsuleView()` after `et1.post { showSoftInput }`, detaching `et1` and suppressing the IME on touch-only devices | Set `isResultsVisible = true` before the initial `syncWithState()` in `focusAndOpen()` and removed the duplicate trailing call |
+| H-3 | High | Round-21 `d.rssMb` in `EntropicLinuxSnapshot.signature` triggered full `AppCatalog.invalidate()` + `loadLaunchableApps` + `VectorMaskHelper.clearCache()` on every 4 s pulse while a distro ran | Split volatile `rssMb` into `telemetrySignature` so `doLinuxBridgeRefresh` updates `store.runtime.entropicDistros` without catalog or icon cache invalidation |
+| M-1 | Medium | Round-21 `targetHighlightOverlay` in `rootFrame` painted above the open `settingsOverlay` drawer panel | Added `excludeRect` (`canvas.clipOutRect`) to `TargetHighlightOverlay` and excluded `settingsOverlay.getDrawerShellView()` while open |
+| M-2 | Medium | Round-21 `GuardedDaemonPool.isCurrent(token)` inside `mainHandler.post` could drop healthy completed probe posts if a subsequent `tryBegin()` incremented `generation` first | Replaced `isCurrent` with `isTokenValid(token)` (`token > lastPoisonedGen`), rejecting only watchdog-poisoned tokens |
+| M-3 | Medium | Round-21 `lastCallbackWifiInfo` survived `unregisterSensors()` (pause) and non-Wi-Fi network transitions, showing stale SSID/RSSI after resume | Cleared `lastCallbackWifiInfo` in `unregisterSensors()` and on non-Wi-Fi `onCapabilitiesChanged` events |
+| M-4 | Medium | `SettingsDrawerOverlay` async `Clear Cache` `onDone` callback and `onSizeChanged` called `rebuildDrawer()` without the `isSliderDragging` guard | Applied the `isSliderDragging` defer guard in both callbacks |
+| M-5 | Medium | `AssetRepository.fetchIconifyBatch` kept unswapped `viewBox` dimensions for 90°/270° rotated non-square icons, clipping geometry | Swapped `viewBox` width/height and centered `(vbX, vbY)` for odd quarter-turn rotations |
+| M-6 | Medium | `VectorMaskHelper.pickBestMatch` scored all candidates before filtering, letting non-matching `simple-icons` (32 pts) beat valid 30-pt matches and return `null` | Filtered matching candidates before `maxByOrNull` |
+| L-1..L-7 | Low | `shizukuProbePool` watchdog didn't invalidate `activePrivilegeProbeGen`; `EntropicStore.undo()` rewound external-display telemetry flags; `pickBestMatch` used `Locale.getDefault()`; `IconifyBrowserModal` cards and `renderGradientTab` swatches lacked DPAD focus visuals; zero-alpha hex/rgba (`#0000`/`rgba(0,0,0,0)`) rendered opaque when tinted; `FloatingDockView` RTL shift/tick and `appsBtn` focus/hover interplay; `SkeletonHomePreviewView` pre-attach cold-cache wallpaper race | Gated privilege posts with `shizukuProbePool.isTokenValid(token)`, preserved display telemetry in `undo()`, switched `pickBestMatch` to `Locale.ROOT`, added modal focus visuals, treated `Color.alpha == 0` as unpainted, mirrored `FloatingDockView` tick/shift in RTL and preserved `appsBtn` focus, and added `onAttachedToWindow` wallpaper retry in `SkeletonHomePreviewView` |
+
 ## Unreleased — Audit Round 21
 
 | # | Severity | Issue | Resolution |

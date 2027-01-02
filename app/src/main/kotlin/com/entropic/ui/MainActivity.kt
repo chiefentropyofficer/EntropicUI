@@ -1822,7 +1822,10 @@ class MainActivity : Activity() {
             HighlightTarget.WORKSPACE_FRAME -> listOfNotNull(viewRectInRoot(workspaceContainer))
             HighlightTarget.NONE -> emptyList()
         }
-        targetHighlightOverlay.updateHighlight(rects, store.runtime.highlightBadgeText, store.theme)
+        val exclude = if (settingsOverlay.isDrawerOpen) {
+            viewRectInRoot(settingsOverlay.getDrawerShellView())
+        } else null
+        targetHighlightOverlay.updateHighlight(rects, store.runtime.highlightBadgeText, store.theme, exclude)
     }
 
     private fun viewRectInRoot(view: View): RectF? {

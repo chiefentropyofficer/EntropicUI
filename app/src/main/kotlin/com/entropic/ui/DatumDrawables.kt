@@ -286,16 +286,16 @@ private class HairlineBorderDrawable(
         // each non-zero rounded corner arc individually so a large radius on one
         // corner never expands the clip band into a perpendicular disabled edge.
         if (left) {
-            val topInset = if (radii[1] > 0f) radii[1] else if (top) 0f else st
-            val botInset = if (radii[7] > 0f) radii[7] else if (bottom) 0f else st
+            val topInset = if (radii[1] > 0f) radii[1] else if (top) st else 0f
+            val botInset = if (radii[7] > 0f) radii[7] else if (bottom) st else 0f
             if (bb - botInset > by + topInset) {
                 bandRect.set(bx, by + topInset, bx + st, bb - botInset)
                 drawSeam(canvas)
             }
         }
         if (right) {
-            val topInset = if (radii[3] > 0f) radii[3] else if (top) 0f else st
-            val botInset = if (radii[5] > 0f) radii[5] else if (bottom) 0f else st
+            val topInset = if (radii[3] > 0f) radii[3] else if (top) st else 0f
+            val botInset = if (radii[5] > 0f) radii[5] else if (bottom) st else 0f
             if (bb - botInset > by + topInset) {
                 bandRect.set(br - st, by + topInset, br, bb - botInset)
                 drawSeam(canvas)

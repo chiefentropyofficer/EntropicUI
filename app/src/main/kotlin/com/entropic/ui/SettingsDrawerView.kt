@@ -38,6 +38,8 @@ class SettingsDrawerOverlay(
     var isDrawerOpen: Boolean = false
         private set
 
+    fun getDrawerShellView(): View = drawerShell
+
     private var isSliderDragging = false
     private var pendingRebuildAfterDrag = false
     private var lastStructuralSignature = ""
@@ -279,6 +281,11 @@ class SettingsDrawerOverlay(
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         if (!isDrawerOpen || (w == oldw && h == oldh)) return
+        if (isSliderDragging) {
+            pendingRebuildAfterDrag = true
+            lastStructuralSignature = ""
+            return
+        }
         val sig = computeStructuralSignature()
         if (sig != lastStructuralSignature) {
             lastStructuralSignature = sig
@@ -1584,7 +1591,11 @@ class SettingsDrawerOverlay(
                     confirmLabel = "Clear", destructive = true
                 ) {
                     AssetRepository.clearAllCaches(context) {
-                        if (isDrawerOpen) {
+                        if (!isDrawerOpen) return@clearAllCaches
+                        if (isSliderDragging) {
+                            pendingRebuildAfterDrag = true
+                            lastStructuralSignature = ""
+                        } else {
                             rebuildDrawer(preserveScroll = true)
                         }
                     }

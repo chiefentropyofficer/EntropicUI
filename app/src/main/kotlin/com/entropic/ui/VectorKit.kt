@@ -1059,14 +1059,21 @@ object MiniSvgParser {
                 rawFill.equals("none", ignoreCase = true) || rawFill.equals("transparent", ignoreCase = true) -> null
                 rawFill.equals("currentColor", ignoreCase = true) -> Color.BLACK
                 isUrlFill -> null
-                else -> parseSvgColor(rawFill) ?: Color.BLACK
+                else -> {
+                    val parsed = parseSvgColor(rawFill)
+                    when {
+                        parsed == null -> Color.BLACK
+                        Color.alpha(parsed) == 0 -> null
+                        else -> parsed
+                    }
+                }
             }
             val strokeInt = when {
                 rawStroke == null -> null
                 rawStroke.equals("none", ignoreCase = true) || rawStroke.equals("transparent", ignoreCase = true) -> null
                 rawStroke.equals("currentColor", ignoreCase = true) -> Color.BLACK
                 isUrlStroke -> null
-                else -> parseSvgColor(rawStroke)
+                else -> parseSvgColor(rawStroke)?.takeIf { Color.alpha(it) != 0 }
             }
 
             // Round-18 M-6: a url()-filled shape is always added (fillIsUrl) — the

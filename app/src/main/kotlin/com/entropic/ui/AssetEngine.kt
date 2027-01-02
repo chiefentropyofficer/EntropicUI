@@ -521,7 +521,12 @@ object AssetRepository {
                             val wrappedBody = if (transformParts.isNotEmpty()) {
                                 """<g transform="${transformParts.joinToString(" ")}">$body</g>"""
                             } else body
-                            val xml = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="$left $top $w $h">$wrappedBody</svg>"""
+                            val oddRotate = (rotate and 1) == 1
+                            val vbX = if (oddRotate) left + (w - h) * 0.5f else left
+                            val vbY = if (oddRotate) top + (h - w) * 0.5f else top
+                            val vbW = if (oddRotate) h else w
+                            val vbH = if (oddRotate) w else h
+                            val xml = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="$vbX $vbY $vbW $vbH">$wrappedBody</svg>"""
                             val parsed = MiniSvgParser.parse(xml)
                             if (parsed != null) {
                                 chunk["$prefix:$name"] = xml to parsed
@@ -946,6 +951,7 @@ object IconifyBrowserModal {
                             val card = LinearLayout(context).apply {
                                 orientation = LinearLayout.VERTICAL
                                 gravity = Gravity.CENTER
+                                isFocusable = true
                                 setPadding(context.dp(8), context.dp(10), context.dp(8), context.dp(8))
                                 val idleBg = GradientDrawable().apply {
                                     setColor(DatumTokens.wellColor(theme))
@@ -965,9 +971,12 @@ object IconifyBrowserModal {
                                 setOnHoverListener { _, e ->
                                     when (e.actionMasked) {
                                         MotionEvent.ACTION_HOVER_ENTER -> background = hoverBg
-                                        MotionEvent.ACTION_HOVER_EXIT -> background = idleBg
+                                        MotionEvent.ACTION_HOVER_EXIT -> if (!isFocused) background = idleBg
                                     }
                                     false
+                                }
+                                setOnFocusChangeListener { _, hasFocus ->
+                                    background = if (hasFocus) hoverBg else idleBg
                                 }
                                 setOnClickListener {
                                     val ready = cachedXmlMap[key]
@@ -1364,6 +1373,7 @@ object BackdropBrowserModal {
                         continue
                     }
                     val card = TextView(context).apply {
+                        isFocusable = true
                         text = gp.name
                         textSize = 12f
                         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
@@ -1377,12 +1387,23 @@ object BackdropBrowserModal {
                         )
                         setTextColor(if (isLightColor(blColor)) DatumTokens.GROUND else Color.WHITE)
                         setPadding(context.dp(10), context.dp(10), context.dp(10), context.dp(8))
-                        background = GradientDrawable(
+                        val idleBg = GradientDrawable(
                             GradientDrawable.Orientation.TL_BR,
                             intArrayOf(startC, safeColor(gp.endHex))
                         ).apply {
                             cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                             setStroke(context.dp(1), safeColor(theme.border))
+                        }
+                        val focusedBg = GradientDrawable(
+                            GradientDrawable.Orientation.TL_BR,
+                            intArrayOf(startC, safeColor(gp.endHex))
+                        ).apply {
+                            cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
+                            setStroke(context.dp(2), safeColor(theme.accent))
+                        }
+                        background = idleBg
+                        setOnFocusChangeListener { _, hasFocus ->
+                            background = if (hasFocus) focusedBg else idleBg
                         }
                         setOnClickListener {
                             dialog.dismiss()
@@ -1421,14 +1442,24 @@ object BackdropBrowserModal {
                     }
                     val colInt = safeColor(pair.second)
                     val swatch = TextView(context).apply {
+                        isFocusable = true
                         text = pair.first
                         textSize = 12f
                         gravity = Gravity.CENTER
                         setTextColor(if (isLightColor(colInt)) DatumTokens.GROUND else Color.WHITE)
-                        background = GradientDrawable().apply {
+                        val idleBg = GradientDrawable().apply {
                             setColor(colInt)
                             cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                             setStroke(context.dp(1), safeColor(theme.border))
+                        }
+                        val focusedBg = GradientDrawable().apply {
+                            setColor(colInt)
+                            cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
+                            setStroke(context.dp(2), safeColor(theme.accent))
+                        }
+                        background = idleBg
+                        setOnFocusChangeListener { _, hasFocus ->
+                            background = if (hasFocus) focusedBg else idleBg
                         }
                         setOnClickListener {
                             dialog.dismiss()
@@ -1838,12 +1869,16 @@ object VectorMaskHelper {
 
     private fun pickBestMatch(label: String, candidates: List<String>): String? {
         if (candidates.isEmpty()) return null
-        val norm = label.lowercase(java.util.Locale.getDefault()).replace(Regex("[^a-z0-9]"), "")
+        val norm = label.lowercase(java.util.Locale.ROOT).replace(Regex("[^a-z0-9]"), "")
         if (norm.isBlank()) return null
 
-        return candidates.maxByOrNull { key ->
+        val matching = candidates.filter { key ->
+            val name = key.substringAfter(':', "").lowercase(java.util.Locale.ROOT).replace(Regex("[^a-z0-9]"), "")
+            name == norm || name.startsWith(norm) || name.contains(norm) || (norm.contains(name) && name.length >= 3)
+        }
+        return matching.maxByOrNull { key ->
             val prefix = key.substringBefore(':', "")
-            val name = key.substringAfter(':', "").lowercase(java.util.Locale.getDefault()).replace(Regex("[^a-z0-9]"), "")
+            val name = key.substringAfter(':', "").lowercase(java.util.Locale.ROOT).replace(Regex("[^a-z0-9]"), "")
             var score = 0
             when {
                 name == norm -> score += 100
@@ -1854,9 +1889,6 @@ object VectorMaskHelper {
             val prefIdx = preferredPrefixes.indexOf(prefix)
             if (prefIdx >= 0) score += (preferredPrefixes.size - prefIdx) * 4
             score
-        }?.takeIf { key ->
-            val name = key.substringAfter(':', "").lowercase(java.util.Locale.getDefault()).replace(Regex("[^a-z0-9]"), "")
-            name == norm || name.startsWith(norm) || name.contains(norm) || (norm.contains(name) && name.length >= 3)
         }
     }
 }

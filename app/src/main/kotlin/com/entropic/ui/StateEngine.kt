@@ -1006,8 +1006,14 @@ class EntropicStore(context: Context) {
             if (undoStack.isEmpty()) return
             undoStack.removeLast()
         }
+        val cur = layout
         theme = prev.first
-        publishLayout(prev.second)
+        publishLayout(
+            prev.second.copy(
+                externalDisplayPresent = cur.externalDisplayPresent,
+                externalDisplaySeenProjecting = cur.externalDisplaySeenProjecting
+            )
+        )
         notifyListeners()
         scheduleSave()
     }

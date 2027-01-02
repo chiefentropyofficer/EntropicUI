@@ -161,6 +161,14 @@ class SkeletonHomePreviewView(
         syncWallpaper()
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (wallpaperBmp == null && draftTheme.canvasImageFile.isNotBlank()) {
+            loadedWallpaperName = ""
+            syncWallpaper()
+        }
+    }
+
     fun updateDraft(next: ThemeState) {
         draftTheme = next
         syncWallpaper()

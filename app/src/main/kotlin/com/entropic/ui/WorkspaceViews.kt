@@ -506,14 +506,14 @@ class FloatingDockView(
                         if (dockConfig.dockShowLabelsOnHover) onHoverAppLabel("Apps")
                     }
                     MotionEvent.ACTION_HOVER_EXIT -> {
-                        background = idleBg
+                        if (!isFocused) background = idleBg
                         onHoverAppLabel(null)
                     }
                 }
                 false
             }
             setOnFocusChangeListener { _, hasFocus ->
-                background = if (hasFocus) hovBg else idleBg
+                background = if (hasFocus || isHovered) hovBg else idleBg
                 if (hasFocus && dockConfig.dockShowLabelsOnHover) onHoverAppLabel("Apps") else if (!hasFocus) onHoverAppLabel(null)
             }
             setOnClickListener { onOpenApps() }
@@ -588,10 +588,16 @@ class FloatingDockView(
                 alpha = if (isLiveDistro) 1f else 0f
                 setBackgroundColor(if (isLiveDistro) DatumTokens.provenColor(theme) else accentCol)
             }
-            val dotGravity = when (dockConfig.dockPosition) {
-                DockPosition.BOTTOM -> Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-                DockPosition.LEFT -> Gravity.LEFT or Gravity.CENTER_VERTICAL
-                DockPosition.RIGHT -> Gravity.RIGHT or Gravity.CENTER_VERTICAL
+            val isRtl = context.resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
+            val physicallyLeft = when (dockConfig.dockPosition) {
+                DockPosition.LEFT -> !isRtl
+                DockPosition.RIGHT -> isRtl
+                DockPosition.BOTTOM -> false
+            }
+            val dotGravity = when {
+                dockConfig.dockPosition == DockPosition.BOTTOM -> Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                physicallyLeft -> Gravity.LEFT or Gravity.CENTER_VERTICAL
+                else -> Gravity.RIGHT or Gravity.CENTER_VERTICAL
             }
             itemContainer.addView(tickView, FrameLayout.LayoutParams(tickW, tickH, dotGravity))
 
@@ -605,10 +611,10 @@ class FloatingDockView(
             itemContainer.setOnHoverListener { v, event ->
                 when (event.actionMasked) {
                     MotionEvent.ACTION_HOVER_ENTER -> {
-                        val tx = when (dockConfig.dockPosition) {
-                            DockPosition.LEFT -> inwardShiftPx
-                            DockPosition.RIGHT -> -inwardShiftPx
-                            DockPosition.BOTTOM -> 0f
+                        val tx = when {
+                            dockConfig.dockPosition == DockPosition.BOTTOM -> 0f
+                            physicallyLeft -> inwardShiftPx
+                            else -> -inwardShiftPx
                         }
                         val ty = if (dockConfig.dockPosition == DockPosition.BOTTOM) -inwardShiftPx else 0f
                         // Draw-order promotion via translationZ: ViewGroup z-sorts
@@ -779,9 +785,12 @@ class TargetHighlightOverlay(context: Context) : View(context) {
         isFocusable = false
     }
 
-    fun updateHighlight(rects: List<RectF>, label: String, theme: ThemeState) {
+    private var exclusionRect: RectF? = null
+
+    fun updateHighlight(rects: List<RectF>, label: String, theme: ThemeState, excludeRect: RectF? = null) {
         targetRects = rects
         badgeText = label
+        exclusionRect = excludeRect
         accentColor = safeColor(theme.accent)
         badgeBgColor = safeColor(theme.surfaceBg)
         badgeTextColor = safeColor(theme.textPrimary)
@@ -791,6 +800,9 @@ class TargetHighlightOverlay(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         if (targetRects.isEmpty()) return
+
+        val saved = canvas.save()
+        exclusionRect?.let { canvas.clipOutRect(it) }
 
         val corner = context.dpF(2f)
         val inset = context.dpF(2f)
@@ -836,5 +848,6 @@ class TargetHighlightOverlay(context: Context) : View(context) {
             textPaint.color = badgeTextColor
             canvas.drawText(badgeText, left + padH, top + padV - fm.ascent, textPaint)
         }
+        canvas.restoreToCount(saved)
     }
 }
