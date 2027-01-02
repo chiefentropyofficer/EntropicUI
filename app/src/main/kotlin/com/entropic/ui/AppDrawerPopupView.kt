@@ -657,7 +657,10 @@ class AppDrawerOverlay(
         }
         slot.visibility = VISIBLE
         val accent = safeColor(theme.accent)
-        val green = DatumTokens.PROVEN
+        // Round-20 L-7: polarity-aware, like every other live-distro surface
+        // (dock strip, tiles, floating dock) — the raw constant is the dark
+        // palette's green and washed out on light themes.
+        val green = DatumTokens.provenColor(theme)
         val distros = rt.entropicDistros
 
         val strip = LinearLayout(context).apply {
@@ -1016,7 +1019,7 @@ class AppDrawerOverlay(
 
         val accent = safeColor(theme.accent)
         val fg = safeColor(theme.textPrimary)
-        val green = DatumTokens.PROVEN
+        val green = DatumTokens.provenColor(theme)
         val iconPx = context.dp(iconDp)
         val gap = context.dp(6)
 
@@ -1293,7 +1296,8 @@ class AppDrawerOverlay(
                     background = GradientDrawable().apply {
                         shape = GradientDrawable.RECTANGLE
                         cornerRadius = context.dpF(1f)
-                        setColor(DatumTokens.PROVEN)
+                        // Round-20 L-7: polarity-aware — see the Linux strip above.
+                        setColor(DatumTokens.provenColor(theme))
                     }
                     layoutParams = LinearLayout.LayoutParams(context.dp(6), context.dp(6)).apply {
                         marginStart = context.dp(4)
