@@ -416,6 +416,13 @@ class SettingsDrawerOverlay(
             return
         }
         lastSearchBarThemeSig = sig
+        // Round-20 L-2: a theme edit while the drawer is open (preset rows keep
+        // the editor focused, so the IME stays up) used to kill the typing
+        // session here — the rebuild created a fresh EditText with the text and
+        // cursor restored but no focus, dropping the IME mid-keystroke. Capture
+        // focus BEFORE the teardown and restore it after (the capsule received
+        // this treatment in round-14 L-6 / R7 / R8; the drawer's field never did).
+        val hadFocus = activeSearchInput?.hasFocus() == true
         searchBarHost.removeAllViews()
 
         val padH = context.dp(16)
@@ -522,6 +529,18 @@ class SettingsDrawerOverlay(
         well.addView(input)
         well.addView(clearBtn)
         searchBarHost.addView(well)
+        if (hadFocus && input.requestFocus()) {
+            // r12 L-5 gate: while a hardware keyboard is attached, focus alone
+            // restores the typing session — never raise the software keyboard
+            // beside it.
+            if (!store.runtime.hasKeyboard) {
+                input.post {
+                    val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as?
+                        android.view.inputmethod.InputMethodManager
+                    imm?.showSoftInput(input, 0)
+                }
+            }
+        }
     }
 
     private fun sectionMatchesQuery(q: String, title: String, subtitle: String, keywords: String): Boolean {
