@@ -282,21 +282,27 @@ private class HairlineBorderDrawable(
             return
         }
         val st = strokePx.toFloat().coerceAtLeast(1f)
+        val leftW = if (left) maxOf(st, radii[0], radii[6]) else 0f
+        val rightW = if (right) maxOf(st, radii[2], radii[4]) else 0f
         if (left) {
-            bandRect.set(bx, by, bx + maxOf(st, radii[0], radii[6]), bb)
-            drawSeam(canvas)
-        }
-        if (top) {
-            bandRect.set(bx, by, br, by + maxOf(st, radii[1], radii[3]))
+            bandRect.set(bx, by, bx + leftW, bb)
             drawSeam(canvas)
         }
         if (right) {
-            bandRect.set(br - maxOf(st, radii[2], radii[4]), by, br, bb)
+            bandRect.set(br - rightW, by, br, bb)
             drawSeam(canvas)
         }
-        if (bottom) {
-            bandRect.set(bx, bb - maxOf(st, radii[5], radii[7]), br, bb)
-            drawSeam(canvas)
+        val hLeft = bx + leftW
+        val hRight = br - rightW
+        if (hRight > hLeft) {
+            if (top) {
+                bandRect.set(hLeft, by, hRight, by + maxOf(st, radii[1], radii[3]))
+                drawSeam(canvas)
+            }
+            if (bottom) {
+                bandRect.set(hLeft, bb - maxOf(st, radii[5], radii[7]), hRight, bb)
+                drawSeam(canvas)
+            }
         }
     }
 

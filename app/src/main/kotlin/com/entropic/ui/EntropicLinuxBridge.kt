@@ -470,7 +470,9 @@ object EntropicLinuxBridge {
         iconWarmPool.execute {
             distros.forEach { d ->
                 if (d.customIconUri.isNotBlank()) decodeCustomIconIntoCache(appCtx, d.customIconUri)
-                val aliasClass = d.launchComponent.ifBlank { knownDistroIdToAlias[d.id].orEmpty() }
+                val aliasClass = d.launchComponent.ifBlank {
+                    if (d.launchPackage == PACKAGE_NAME) knownDistroIdToAlias[d.id].orEmpty() else ""
+                }
                 if (aliasClass.isNotBlank()) decodeAliasIconIntoCache(appCtx, d.launchPackage, aliasClass)
             }
         }
@@ -514,7 +516,9 @@ object EntropicLinuxBridge {
         //    Round-8 M-2: getActivityIcon is a binder round-trip — the main-thread path is
         //    cache-only (a miss schedules a warm and falls through to the monogram for
         //    this render; the next catalog bump picks the warmed icon up).
-        val aliasClass = distro.launchComponent.ifBlank { knownDistroIdToAlias[distro.id].orEmpty() }
+        val aliasClass = distro.launchComponent.ifBlank {
+            if (distro.launchPackage == PACKAGE_NAME) knownDistroIdToAlias[distro.id].orEmpty() else ""
+        }
         if (aliasClass.isNotBlank()) {
             if (allowBlockingDecode) {
                 decodeAliasIconIntoCache(context.applicationContext, distro.launchPackage, aliasClass)?.let {
