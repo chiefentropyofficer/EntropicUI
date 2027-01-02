@@ -180,6 +180,7 @@ object AppCatalog {
                 return emptyList()
             }
         }
+        val loadGen = catalogGen.get()
         val appCtx = context.applicationContext
         val pm = appCtx.packageManager
         val rawEntries = ArrayList<RawActivityEntry>()
@@ -1027,6 +1028,27 @@ object DesktopPopovers {
         muteBtn = makeChipBtn(context, theme, if (rt.isMuted) "Unmute" else "Mute", accent = rt.isMuted) {
             hardware.toggleMute()
             styleMuteBtn(store.runtime.isMuted)
+        }.apply {
+            setOnHoverListener { v, event ->
+                val th = store.theme
+                val accentCol = safeColor(th.accent)
+                val muted = store.runtime.isMuted
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_HOVER_ENTER -> {
+                        v.background = DatumDrawables.flatPlate(
+                            context = context,
+                            bgColor = if (muted) DatumTokens.signalWashFor(accentCol, DatumTokens.isLightTheme(th)) else DatumTokens.hoverPlateColor(th),
+                            strokeColor = if (muted) accentCol else DatumTokens.ruleActiveColor(th),
+                            strokeDp = DatumTokens.RULE_STROKE_DP,
+                            radiusDp = DatumTokens.RADIUS_BUTTON_DP
+                        )
+                    }
+                    MotionEvent.ACTION_HOVER_EXIT -> {
+                        styleMuteBtn(muted)
+                    }
+                }
+                false
+            }
         }
         header.addView(muteBtn)
         box.addView(header)
@@ -1806,7 +1828,6 @@ object AudioSetupWizardModal {
         ).apply {
             setOnClickListener {
                 dialog.dismiss()
-                onDone()
             }
         })
         root.addView(header)

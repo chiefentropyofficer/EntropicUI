@@ -227,7 +227,6 @@ class GlyphDrawable(
             applyColor(fillPaint, baseColor)
             c.drawCircle(4.4f * u, 12f * u, 1.2f * u, fillPaint)
             c.drawCircle(19.6f * u, 12f * u, 1.2f * u, fillPaint)
-            applyColor(fillPaint, baseColor)
         }
     }
 

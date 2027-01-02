@@ -1542,6 +1542,7 @@ class HardwareBridge(
             val shizukuAlive = isShizukuServiceAlive(shizukuPkg)
             val a11yAlive = EntropicAccessibilityService.isConnected()
             mainHandler.post {
+                if (destroyed) return@post
                 store.updateRuntime {
                     it.copy(
                         userAudioGranted = granted,
@@ -1833,6 +1834,7 @@ class HardwareBridge(
             }.getOrDefault(Triple("", "", 0L))
 
             mainHandler.post {
+                if (destroyed) return@post
                 // Suppression is decided on the main thread against the live dismissed
                 // state so a dismissal racing this scan can't resurrect the chip: the
                 // same DOCUMENT (name + URI) with an mtime not newer than the dismissal

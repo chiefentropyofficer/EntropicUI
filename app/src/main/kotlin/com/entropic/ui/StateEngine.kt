@@ -1280,10 +1280,16 @@ class EntropicStore(context: Context) {
             "Expected schema 'entropic_theme_v1', got '${schema.ifBlank { "<missing>" }}'"
         }
         val parsed = ThemeState.fromJson(obj)
+        val prev = theme
+        theme = parsed
+        if (!writeAtomicNow()) {
+            theme = prev
+            error("Failed to persist imported theme to disk")
+        }
+        theme = prev
         pushUndoSnapshot()
         theme = parsed
         notifyListeners()
-        check(writeAtomicNow()) { "Failed to persist imported theme to disk" }
         parsed
     }
 
@@ -1294,10 +1300,16 @@ class EntropicStore(context: Context) {
             "Expected schema 'entropic_layout_v2', got '${schema.ifBlank { "<missing>" }}'"
         }
         val parsed = LayoutState.fromJson(obj)
+        val prev = layout
+        publishLayout(parsed)
+        if (!writeAtomicNow()) {
+            publishLayout(prev)
+            error("Failed to persist imported layout to disk")
+        }
+        publishLayout(prev)
         pushUndoSnapshot()
         publishLayout(parsed)
         notifyListeners()
-        check(writeAtomicNow()) { "Failed to persist imported layout to disk" }
         parsed
     }
 
@@ -1365,7 +1377,7 @@ fun safeColor(hex: String, fallback: Int = Color.DKGRAY): Int {
     return runCatching { Color.parseColor(trimmed) }.getOrDefault(fallback)
 }
 
-fun colorToHex(color: Int): String = String.format("#%06X", 0xFFFFFF and color)
+fun colorToHex(color: Int): String = String.format(java.util.Locale.ROOT, "#%06X", 0xFFFFFF and color)
 
 fun withAlpha(color: Int, alpha: Int): Int =
     Color.argb(alpha.coerceIn(0, 255), Color.red(color), Color.green(color), Color.blue(color))

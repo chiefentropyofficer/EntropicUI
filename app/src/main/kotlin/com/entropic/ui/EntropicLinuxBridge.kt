@@ -401,7 +401,7 @@ object EntropicLinuxBridge {
         else -> key
     }
 
-    private val iconDecodeLocks = java.util.concurrent.ConcurrentHashMap<String, Any>()
+    private val iconDecodeLocks = Array(16) { Any() }
 
     /**
      * Decodes [uriStr] into [customIconCache] unless already cached. Returns the
@@ -411,7 +411,7 @@ object EntropicLinuxBridge {
      */
     private fun decodeCustomIconIntoCache(appCtx: Context, uriStr: String): Bitmap? {
         customIconCache.get(uriStr)?.let { if (!it.isRecycled) return it }
-        val lock = iconDecodeLocks.computeIfAbsent(uriStr) { Any() }
+        val lock = iconDecodeLocks[(uriStr.hashCode() and 0x7FFFFFFF) % iconDecodeLocks.size]
         synchronized(lock) {
             customIconCache.get(uriStr)?.let { if (!it.isRecycled) return it }
             val uri = runCatching { Uri.parse(uriStr) }.getOrNull() ?: return null

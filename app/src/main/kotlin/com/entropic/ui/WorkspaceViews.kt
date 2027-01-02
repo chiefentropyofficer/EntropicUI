@@ -374,6 +374,7 @@ class TileCardView(
         val alpha = theme.surfaceAlpha.coerceIn(0, 255)
 
         return when (spec.backdropType) {
+            // Unreachable (callers guard !isTransparent); kept for exhaustive when.
             BackdropType.TRANSPARENT -> GradientDrawable().apply {
                 setColor(Color.TRANSPARENT)
                 cornerRadius = radiusPx
@@ -474,7 +475,7 @@ class FloatingDockView(
         // Apps button for left/right (and floating) docks
         val appsBtn = TextView(context).apply {
             text = "Apps"
-            textSize = if (dockConfig.dockIconDp < 32) 8.5f else 11f
+            textSize = if (dockConfig.scales.dockIconDp < 32) 8.5f else 11f
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
@@ -589,7 +590,7 @@ class FloatingDockView(
             itemContainer.addView(tickView, FrameLayout.LayoutParams(tickW, tickH, dotGravity))
 
             itemContainer.setOnFocusChangeListener { _, hasFocus ->
-                tickView.alpha = if (hasFocus || isLiveDistro) 1f else 0f
+                tickView.alpha = if (hasFocus || itemContainer.isHovered || isLiveDistro) 1f else 0f
                 itemContainer.background = if (hasFocus) {
                     DatumDrawables.flatPlate(context, DatumTokens.hoverPlateColor(theme), accentCol, 1f, DatumTokens.RADIUS_WELL_DP)
                 } else null

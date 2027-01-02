@@ -110,24 +110,27 @@ object CastDropdownPopover {
         val stopCol = DatumTokens.stopColor(theme)
 
         var popoverExecutor = newPopoverExecutor()
-        var popoverBgStartMs = 0L
-        var popoverBgPoisonMs = POISON_MS
+        val popoverBgStartMs = java.util.concurrent.atomic.AtomicLong(0L)
+        val popoverBgPoisonMs = java.util.concurrent.atomic.AtomicLong(POISON_MS)
         fun bgExecute(poisonMs: Long, task: () -> Unit) {
-            val runningSinceMs = popoverBgStartMs
-            val runningPoisonMs = popoverBgPoisonMs
+            val runningSinceMs = popoverBgStartMs.get()
+            val runningPoisonMs = popoverBgPoisonMs.get()
             if (runningSinceMs != 0L && SystemClock.elapsedRealtime() - runningSinceMs > runningPoisonMs) {
-                popoverBgStartMs = 0L
+                popoverBgStartMs.set(0L)
+                val dead = popoverExecutor
+                popoverExecutor = newPopoverExecutor()
+                dead.shutdownNow()
             }
             if (!popoverExecutor.isShutdown) {
                 runCatching {
                     popoverExecutor.execute {
-                        popoverBgPoisonMs = poisonMs
+                        popoverBgPoisonMs.set(poisonMs)
                         val startMs = SystemClock.elapsedRealtime()
-                        popoverBgStartMs = startMs
+                        popoverBgStartMs.set(startMs)
                         try {
                             task()
                         } finally {
-                            if (popoverBgStartMs == startMs) popoverBgStartMs = 0L
+                            popoverBgStartMs.compareAndSet(startMs, 0L)
                         }
                     }
                 }
@@ -275,7 +278,7 @@ object CastDropdownPopover {
             stopPolling()
             val drained = runCatching { popoverExecutor.shutdownNow() }.getOrDefault(emptyList<Runnable>())
             popoverExecutor = newPopoverExecutor()
-            popoverBgStartMs = 0L
+            popoverBgStartMs.set(0L)
             drained.forEach { runCatching { popoverExecutor.execute(it) } }
             render()
         }

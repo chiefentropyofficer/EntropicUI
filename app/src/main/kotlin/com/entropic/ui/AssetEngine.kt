@@ -610,7 +610,15 @@ object AssetRepository {
             ?.filter { it.name.startsWith("wh_") }
             ?.sumOf { it.length() } ?: 0L
         val totalKb = (iconBytes + bgBytes) / 1024L
-        return if (totalKb >= 1024L) String.format("%.1f MB", totalKb / 1024f) else "$totalKb KB"
+        return if (totalKb >= 1024L) String.format(java.util.Locale.ROOT, "%.1f MB", totalKb / 1024f) else "$totalKb KB"
+    }
+
+    fun cacheSizeLabelAsync(context: Context, onDone: (String) -> Unit) {
+        val appCtx = context.applicationContext
+        ioPool.execute {
+            val label = runCatching { cacheSizeLabel(appCtx) }.getOrDefault("0 KB")
+            mainHandler.post { onDone(label) }
+        }
     }
 
     fun clearAllCaches(context: Context) {
@@ -1618,8 +1626,11 @@ object VectorMaskHelper {
             val shared = adaptive?.foreground ?: drawable
             val savedBounds = Rect(shared.bounds)
             shared.setBounds(0, 0, sizePx, sizePx)
-            shared.draw(canvas)
-            shared.bounds = savedBounds
+            try {
+                shared.draw(canvas)
+            } finally {
+                shared.bounds = savedBounds
+            }
         }
 
         val pixels = IntArray(sizePx * sizePx)

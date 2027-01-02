@@ -1570,7 +1570,7 @@ class SettingsDrawerOverlay(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply { bottomMargin = context.dp(6) }
             })
-            sub.addView(makeChipBtn(context, theme, "Clear Cache (${AssetRepository.cacheSizeLabel(context)})", accent = false) {
+            val clearCacheBtn = makeChipBtn(context, theme, "Clear Cache (…)", accent = false) {
                 DesktopDialogs.showConfirmModal(
                     context = context, theme = store.theme, title = "Clear Asset Cache",
                     message = "Remove cached Iconify SVGs and Wallhaven backdrops from disk?",
@@ -1580,7 +1580,13 @@ class SettingsDrawerOverlay(
                     Toast.makeText(context, "Asset cache cleared", Toast.LENGTH_SHORT).show()
                     rebuildDrawer(preserveScroll = true)
                 }
-            }.apply { gravity = Gravity.CENTER })
+            }.apply { gravity = Gravity.CENTER }
+            sub.addView(clearCacheBtn)
+            AssetRepository.cacheSizeLabelAsync(context) { label ->
+                if (clearCacheBtn.isAttachedToWindow) {
+                    clearCacheBtn.text = "Clear Cache ($label)"
+                }
+            }
         }
     }
 
