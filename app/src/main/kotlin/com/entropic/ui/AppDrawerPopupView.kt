@@ -155,7 +155,10 @@ class AppDrawerOverlay(
         // re-anchors across a display/density change (HDMI/cast swap, fold; the
         // activity handles those configChanges in place) instead of keeping stale
         // chrome until a close/reopen.
-        return "${th.surfaceBg}|${th.canvasBg}|${th.accent}|${th.border}|${th.textPrimary}|" +
+        // Round-20 L-6: textMuted joins the members — the category pills,
+        // quick-place rows, and section headers derive from it, and a
+        // textMuted-only edit changed no drawer member at all.
+        return "${th.surfaceBg}|${th.canvasBg}|${th.accent}|${th.border}|${th.textPrimary}|${th.textMuted}|" +
             "${ls.appDrawerStyle.name}|${ls.dockPackages.joinToString(",")}|" +
             "${ls.dockEnabled}|${ls.dockPosition.name}|${ls.activeProfile.name}|" +
             "${ins.first}|${ins.second}|${ins.third}|" +
@@ -233,7 +236,14 @@ class AppDrawerOverlay(
         // strip (data signature) but left the footer's link stale in both
         // directions: missing after install, dead after uninstall.
         val elInstalled = store.runtime.entropicLinuxInstalled
+        // Round-20 L-6: the chrome's plate/well/ink/secondary-ink colors derive
+        // from canvasBg POLARITY and textPrimary/textMuted/border (via
+        // DatumTokens' paper palette), but the tag carried only surfaceBg and
+        // accent of the theme — a canvasBg-only edit (round-19 M-2's class) or a
+        // textPrimary/border edit refreshed the DATA pane while the card kept its
+        // old plate/well/search-well until close/reopen.
         return "${ls.appDrawerStyle.name}|${th.surfaceBg}|${th.accent}|" +
+            "${th.canvasBg}|${th.border}|${th.textPrimary}|${th.textMuted}|" +
             "${ls.activeProfile.name}|${ins.first}|${ins.second}|${ins.third}|${dm.densityDpi}|$elInstalled"
     }
 
