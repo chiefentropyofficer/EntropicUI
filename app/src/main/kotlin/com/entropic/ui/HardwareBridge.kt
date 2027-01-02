@@ -273,6 +273,7 @@ class HardwareBridge(
     private val mediaRouter2: MediaRouter2? = runCatching { MediaRouter2.getInstance(appCtx) }.getOrNull()
 
     private var started = false
+    private var destroyed = false
     private var skipNextResumeRefresh = false
     private var foregroundActive = false
     private var pulseTickCount = 0
@@ -514,7 +515,7 @@ class HardwareBridge(
     }
 
     fun start() {
-        if (started) return
+        if (destroyed || started) return
         started = true
 
         EntropicAccessibilityService.onConnectionChanged = accessibilityCallback
@@ -606,6 +607,7 @@ class HardwareBridge(
     }
 
     fun onForegroundResume() {
+        if (destroyed) return
         if (!started) {
             start()
             skipNextResumeRefresh = false
@@ -632,6 +634,8 @@ class HardwareBridge(
     }
 
     fun stop() {
+        if (destroyed) return
+        destroyed = true
         if (!started) return
         started = false
         skipNextResumeRefresh = false

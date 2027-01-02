@@ -231,7 +231,9 @@ class MainActivity : Activity() {
             }
             preDrawSyncListener = null
         }
-        backInvokedCallback?.let { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it) }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            backInvokedCallback?.let { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it) }
+        }
         backInvokedCallback = null
         store.removeListener(storeListener)
         // Round-8 L-2: a non-config destroy with a modal open tears the dialog window

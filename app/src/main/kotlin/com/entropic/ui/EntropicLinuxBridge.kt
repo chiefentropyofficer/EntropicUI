@@ -212,7 +212,7 @@ object EntropicLinuxBridge {
         latestSnapshot.distros.firstOrNull { d ->
             (packageName == PACKAGE_NAME || d.launchPackage == packageName) &&
                 d.launchComponent.isNotBlank() &&
-                (d.launchComponent == normalized || normalized.endsWith(d.launchComponent))
+                (d.launchComponent == normalized || (d.launchComponent.startsWith(".") && normalized.endsWith(d.launchComponent)))
         }?.let { return it.id }
 
         if (packageName != PACKAGE_NAME) return null
@@ -652,7 +652,7 @@ class DistroMonogramDrawable(
     private val isRunning: Boolean = false
 ) : Drawable() {
 
-    private val palette: Pair<Int, Int> = pickPalette(distroId, label)
+    private val bgColor: Int = pickBgColor(distroId, label)
     private val monogram: String = buildMonogram(distroId, label)
 
     private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
@@ -686,7 +686,7 @@ class DistroMonogramDrawable(
         val pad = size * 0.05f
         rect.set(ox + pad, oy + pad, ox + size - pad, oy + size - pad)
 
-        applyColor(bgPaint, palette.first)
+        applyColor(bgPaint, bgColor)
         val corner = (size * 0.08f).coerceAtMost(6f)
         canvas.drawRoundRect(rect, corner, corner, bgPaint)
 
@@ -740,22 +740,22 @@ class DistroMonogramDrawable(
             }
         }
 
-        private fun pickPalette(id: String, label: String): Pair<Int, Int> {
+        private fun pickBgColor(id: String, label: String): Int {
             val key = "${id}_${label}".lowercase(Locale.getDefault())
             return when {
-                key.contains("ubuntu") -> Color.parseColor("#E95420") to Color.parseColor("#77216F")
-                key.contains("devuan") -> Color.parseColor("#3B5B8A") to Color.parseColor("#1B2D48")
-                key.contains("debian") -> Color.parseColor("#D70A53") to Color.parseColor("#7B1037")
-                key.contains("kali") -> Color.parseColor("#268BEE") to Color.parseColor("#103B6B")
-                key.contains("arch") -> Color.parseColor("#1793D1") to Color.parseColor("#0C4C70")
-                key.contains("fedora") -> Color.parseColor("#3C6EB4") to Color.parseColor("#1F3B68")
-                key.contains("alpine") -> Color.parseColor("#0D597F") to Color.parseColor("#08334A")
-                key.contains("mint") -> Color.parseColor("#69B53E") to Color.parseColor("#2E641A")
-                key.contains("suse") -> Color.parseColor("#73BA25") to Color.parseColor("#2C5E12")
-                key.contains("void") -> Color.parseColor("#478061") to Color.parseColor("#1E3E2D")
-                key.contains("gentoo") -> Color.parseColor("#7A5FA8") to Color.parseColor("#3D2E5C")
-                key.contains("manjaro") -> Color.parseColor("#35BF5C") to Color.parseColor("#186230")
-                else -> Color.parseColor("#00B4D8") to Color.parseColor("#0D4B66")
+                key.contains("ubuntu") -> Color.parseColor("#E95420")
+                key.contains("devuan") -> Color.parseColor("#3B5B8A")
+                key.contains("debian") -> Color.parseColor("#D70A53")
+                key.contains("kali") -> Color.parseColor("#268BEE")
+                key.contains("arch") -> Color.parseColor("#1793D1")
+                key.contains("fedora") -> Color.parseColor("#3C6EB4")
+                key.contains("alpine") -> Color.parseColor("#0D597F")
+                key.contains("mint") -> Color.parseColor("#69B53E")
+                key.contains("suse") -> Color.parseColor("#73BA25")
+                key.contains("void") -> Color.parseColor("#478061")
+                key.contains("gentoo") -> Color.parseColor("#7A5FA8")
+                key.contains("manjaro") -> Color.parseColor("#35BF5C")
+                else -> Color.parseColor("#00B4D8")
             }
         }
     }

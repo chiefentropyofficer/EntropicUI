@@ -412,7 +412,7 @@ data class WorkspaceGridConfig(
                     )
                 }
             }
-            return WorkspaceGridConfig(rows = 1, cols = cols, cells = map)
+            return WorkspaceGridConfig(rows = 1, cols = cols, cells = map).pruned()
         }
     }
 }
