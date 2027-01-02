@@ -559,7 +559,22 @@ data class LayoutState(
     val tvScales: ScaleConfig = ScaleConfig.defaultTv(),
     val dropFolderUri: String = "",
     val appDrawerEnabled: Boolean = true,
-    val appDrawerStyle: AppDrawerStyle = AppDrawerStyle.START_MENU
+    val appDrawerStyle: AppDrawerStyle = AppDrawerStyle.START_MENU,
+    // Round-20 M-1: persisted external-display memory. The bridge's instance
+    // flags (round-18 L-2's seenProjectingForCurrentDisplay, round-19 M-1's
+    // hadExternalDisplay) died with the process and with the bridge on config
+    // recreation, so both isInitial doors in refreshDisplays re-applied
+    // TV-first/demote over an explicit user choice on every restart — a
+    // dongle-less device's manual TV choice reset on every process start, and a
+    // manual PHONE choice made while projecting was lost to any LMK kill.
+    // Presence: an external display was observed attached (any state — standby
+    // counts as present). SeenProjecting: the current display was observed
+    // actually projecting. Telemetry memory, not a render input — deliberately
+    // absent from every render signature; written via updateLayout(recordUndo =
+    // false), whose equality skip keeps display-event churn (brightness ticks
+    // etc.) from notifying listeners or scheduling saves.
+    val externalDisplayPresent: Boolean = false,
+    val externalDisplaySeenProjecting: Boolean = false
 ) {
     val scales: ScaleConfig
         get() = if (activeProfile == ScaleProfileMode.TV) tvScales else phoneScales
@@ -593,6 +608,8 @@ data class LayoutState(
         put("dropFolderUri", dropFolderUri)
         put("appDrawerEnabled", appDrawerEnabled)
         put("appDrawerStyle", appDrawerStyle.name)
+        put("externalDisplayPresent", externalDisplayPresent)
+        put("externalDisplaySeenProjecting", externalDisplaySeenProjecting)
     }
 
     companion object {
@@ -657,7 +674,9 @@ data class LayoutState(
                 tvScales = tScales,
                 dropFolderUri = o.optString("dropFolderUri", ""),
                 appDrawerEnabled = o.optBoolean("appDrawerEnabled", true),
-                appDrawerStyle = drawerStyle
+                appDrawerStyle = drawerStyle,
+                externalDisplayPresent = o.optBoolean("externalDisplayPresent", false),
+                externalDisplaySeenProjecting = o.optBoolean("externalDisplaySeenProjecting", false)
             )
         }
     }

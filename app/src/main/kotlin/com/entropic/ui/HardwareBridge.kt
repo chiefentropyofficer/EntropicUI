@@ -201,30 +201,13 @@ class HardwareBridge(
     // unregisterSensors(); main-thread only.
     private var sensorsRegistered = false
 
-    // Round-18 M-1/L-2: true once this bridge has seen the external display
-    // actually PROJECTING during its current attachment. The promote-on-power-on
-    // path (round-17 L-2) must fire only for a display never seen projecting
-    // (cold-start standby) — a mid-session standby/wake cycle must NOT re-promote,
-    // or it overrides a manual PHONE choice made while the display was on.
-    // Cleared when the external display is gone entirely (presence falling edge,
-    // which also carries the round-18 M-1 demote for an unplug that happened
-    // while paused). Main-thread only (refreshDisplays callers).
-    private var seenProjectingForCurrentDisplay = false
-
-    // Round-19 M-1: true while this bridge has observed an external display
-    // attached (any state — standby counts as present). The round-18 !present
-    // demote in the refreshDisplays fallthrough was LEVEL-triggered: with no
-    // dongle attached, every refresh that landed there — each onDisplayChanged
-    // (including default-display brightness/state events), every HOME-return
-    // resume, the session popover's "Reload Apps & Linux Sync" — snapped a
-    // manually chosen TV profile back to PHONE. That is the exact
-    // override-your-explicit-choice class round-18 L-2 fixed for the promote
-    // side (manual PHONE vs auto re-promote): the promote got per-display
-    // memory (seenProjectingForCurrentDisplay), the demote got none. The demote
-    // now fires only on the true presence falling edge (observed → gone), which
-    // still carries round-18 M-1's unplug-while-paused resume case. Main-thread
-    // only (refreshDisplays callers).
-    private var hadExternalDisplay = false
+    // Round-20 M-1: the external-display memory (presence + seen-projecting)
+    // lives in LayoutState now, not bridge fields — see refreshDisplays. The
+    // round-18 L-2 / round-19 M-1 instance flags held only within one bridge
+    // lifetime, so every process start or config recreation arrived with blank
+    // memory and the isInitial doors re-applied promote/demote over an explicit
+    // user choice (manual TV reset on every dongle-less start; manual PHONE
+    // lost to any LMK kill while projecting).
 
     // Held so stop() only clears the static hook when THIS bridge still owns it — an
     // unconditional null would wipe a replacement bridge's freshly installed callback
@@ -810,12 +793,19 @@ class HardwareBridge(
         val present = displays.any { it.displayId != Display.DEFAULT_DISPLAY }
         val projecting = external != null
         val displayName = external?.name ?: ""
-        // Round-19 M-1: consume the presence memory BEFORE the early-return
-        // branches below, so every path (attach, detach, cold start, resume)
-        // keeps it current. Set when any external display is observed, cleared
-        // when none is — the demote at the bottom fires only on this edge.
+        // Round-20 M-1: the presence/seen-projecting memory is PERSISTED in
+        // LayoutState (externalDisplayPresent / externalDisplaySeenProjecting) —
+        // the round-18/19 bridge-local flags died with the process and with the
+        // bridge on config recreation, so a fresh bridge always arrived blank and
+        // the isInitial doors below re-applied TV-first/demote over an explicit
+        // user choice on every restart. updateLayout's equality skip keeps this
+        // write silent unless the observed value actually flips, so the
+        // display-event churn (brightness ticks, state changes) notifies nobody.
+        val hadExternalDisplay = store.layout.externalDisplayPresent
         val demoteOnPresenceEdge = hadExternalDisplay && !present
-        hadExternalDisplay = present
+        if (hadExternalDisplay != present) {
+            store.updateLayout(recordUndo = false) { it.copy(externalDisplayPresent = present) }
+        }
 
         if ((justAttached || isInitial) && projecting) {
             // TV-first invariant: yield audio cleanly to Miracast on link-up
@@ -828,16 +818,35 @@ class HardwareBridge(
                     audioFailSafeTriggered = false
                 )
             }
-            if (store.layout.autoSwitchProfiles && store.layout.activeProfile != ScaleProfileMode.TV) {
+            // Round-20 M-1: promote only a FRESH attach or a display the launcher
+            // has NEVER seen projecting (persisted memory). A cold start while
+            // projecting over a display the last session already saw projecting
+            // must NOT re-promote — the user may have manually chosen PHONE
+            // (round-18 L-2's protection, which now survives restarts instead of
+            // holding only within one bridge lifetime).
+            val seenProjecting = store.layout.externalDisplaySeenProjecting
+            if ((justAttached || !seenProjecting) &&
+                store.layout.autoSwitchProfiles &&
+                store.layout.activeProfile != ScaleProfileMode.TV
+            ) {
                 store.updateLayout(recordUndo = false) { it.copy(activeProfile = ScaleProfileMode.TV) }
             }
-            seenProjectingForCurrentDisplay = true
+            if (!seenProjecting) {
+                store.updateLayout(recordUndo = false) { it.copy(externalDisplaySeenProjecting = true) }
+            }
             return
         }
 
-        if ((justDetached || isInitial) && !projecting) {
-            // Clean slate on disconnect (or cold start after unplug) so profile never stays stuck in TV
-            if (justDetached) clearAudioOverridesInternal()
+        if (justDetached && !projecting) {
+            // Clean slate on a LIVE unplug so the profile never stays stuck in TV.
+            // Round-20 M-1: the isInitial sibling of this door is GONE — a cold
+            // start with no projecting display now falls through to the edge
+            // logic below, which demotes only when a display was previously
+            // OBSERVED (persisted presence) instead of unconditionally snapping a
+            // manual TV choice on a dongle-less device. The cold-start-after-
+            // unplug case still demotes: the pre-death refreshes persisted
+            // presence=true, so the edge fires.
+            clearAudioOverridesInternal()
             store.updateRuntime {
                 it.copy(
                     isProjecting = false,
@@ -848,36 +857,43 @@ class HardwareBridge(
             if (store.layout.autoSwitchProfiles && store.layout.activeProfile != ScaleProfileMode.PHONE) {
                 store.updateLayout(recordUndo = false) { it.copy(activeProfile = ScaleProfileMode.PHONE) }
             }
-            if (justDetached) refreshAudioState()
-            seenProjectingForCurrentDisplay = false
+            refreshAudioState()
+            if (store.layout.externalDisplaySeenProjecting) {
+                store.updateLayout(recordUndo = false) { it.copy(externalDisplaySeenProjecting = false) }
+            }
             return
         }
 
-        // Round-17 L-2 + Round-18 M-1/L-2: a display powered on from standby only
-        // fires onDisplayChanged — no attach event — so the profile switches cannot
-        // rely on the add/remove branches alone. PROMOTE only on the first power-on
-        // of a display this bridge has never seen projecting (the cold-start
-        // standby case); a mid-session standby/wake cycle must NOT re-promote —
-        // the user may have manually chosen PHONE while the display was on
-        // (round-18 L-2). DEMOTE on the presence falling edge — the external
-        // display is GONE entirely — which catches an unplug that happened while
-        // the launcher was paused (round-17 M-4 unregistered the display listener,
-        // so no onDisplayRemoved fired; the resume refresh lands here) while a
-        // standby (present, state OFF) never demotes: no standby/wake flapping.
-        // Round-19 M-1: "falling edge" means EDGE, not LEVEL — the demote below
-        // requires hadExternalDisplay to have been set by an earlier refresh, so
-        // a no-dongle device's display events and resumes leave a manual TV
-        // choice alone (the mirror of the L-2 promote protection above).
-        if (projecting && !seenProjectingForCurrentDisplay &&
+        // Round-17 L-2 + Round-18 M-1/L-2 + Round-20 M-1: a display powered on
+        // from standby only fires onDisplayChanged — no attach event — so the
+        // profile switches cannot rely on the add/remove branches alone. PROMOTE
+        // only on the first power-on of a display never seen projecting (the
+        // cold-start standby case — the memory is persisted now); a mid-session
+        // standby/wake cycle must NOT re-promote — the user may have manually
+        // chosen PHONE while the display was on (round-18 L-2). DEMOTE on the
+        // presence falling edge — the external display is GONE entirely — which
+        // catches an unplug that happened while the launcher was paused
+        // (round-17 M-4 unregistered the display listener, so no onDisplayRemoved
+        // fired; the resume refresh lands here) while a standby (present, state
+        // OFF) never demotes: no standby/wake flapping. The edge keys on the
+        // PERSISTED presence memory (round-19 M-1 made the demote edge-triggered;
+        // round-20 M-1 makes the edge survive restarts), so a no-dongle device's
+        // display events, resumes, AND cold starts leave a manual TV choice alone
+        // — the mirror of the L-2 promote protection above.
+        if (projecting && !store.layout.externalDisplaySeenProjecting &&
             store.layout.autoSwitchProfiles &&
             store.layout.activeProfile != ScaleProfileMode.TV
         ) {
             store.updateLayout(recordUndo = false) { it.copy(activeProfile = ScaleProfileMode.TV) }
         }
         if (projecting) {
-            seenProjectingForCurrentDisplay = true
+            if (!store.layout.externalDisplaySeenProjecting) {
+                store.updateLayout(recordUndo = false) { it.copy(externalDisplaySeenProjecting = true) }
+            }
         } else if (!present) {
-            seenProjectingForCurrentDisplay = false
+            if (store.layout.externalDisplaySeenProjecting) {
+                store.updateLayout(recordUndo = false) { it.copy(externalDisplaySeenProjecting = false) }
+            }
         }
         if (demoteOnPresenceEdge &&
             store.layout.autoSwitchProfiles &&
