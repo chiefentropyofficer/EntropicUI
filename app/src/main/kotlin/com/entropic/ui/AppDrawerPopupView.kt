@@ -755,7 +755,12 @@ class AppDrawerOverlay(
                 }
                 chip.addView(ImageView(context).apply {
                     val iconPx = context.dp(18)
-                    val rawIcon = EntropicLinuxBridge.loadDistroIcon(context, d)
+                    val rawIcon = EntropicLinuxBridge.loadDistroIcon(
+                        context,
+                        d,
+                        groundColor = DatumTokens.groundColor(theme),
+                        provenColor = DatumTokens.provenColor(theme)
+                    )
                     val tint = if (d.isRunning) DatumTokens.provenColor(theme) else DatumTokens.inkColor(theme)
                     setImageDrawable(
                         VectorMaskHelper.createMaskedDrawable(

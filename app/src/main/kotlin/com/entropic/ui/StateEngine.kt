@@ -1352,8 +1352,17 @@ class EntropicStore(context: Context) {
         val tmp = File(target.parentFile, "${target.name}.tmp")
         tmp.writeText(content)
         if (!tmp.renameTo(target)) {
-            target.writeText(content)
-            tmp.delete()
+            runCatching {
+                java.nio.file.Files.move(
+                    tmp.toPath(),
+                    target.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE
+                )
+            }.getOrElse {
+                tmp.delete()
+                throw it
+            }
         }
         true
     }.onFailure { err ->

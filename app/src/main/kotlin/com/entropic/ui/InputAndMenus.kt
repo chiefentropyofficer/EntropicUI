@@ -1309,7 +1309,14 @@ object DesktopPopovers {
                 }
 
                 row.addView(ImageView(context).apply {
-                    setImageDrawable(EntropicLinuxBridge.loadDistroIcon(context, d))
+                    setImageDrawable(
+                        EntropicLinuxBridge.loadDistroIcon(
+                            context,
+                            d,
+                            groundColor = DatumTokens.groundColor(theme),
+                            provenColor = DatumTokens.provenColor(theme)
+                        )
+                    )
                     scaleType = ImageView.ScaleType.FIT_CENTER
                     layoutParams = LinearLayout.LayoutParams(context.dp(30), context.dp(30)).apply {
                         marginEnd = context.dp(10)
