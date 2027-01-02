@@ -173,6 +173,7 @@ class SearchCapsuleOverlay(
         val expectedExpandLeft = computeExpandedLeftForCurrentAxis()
 
         val sig = buildString {
+            append(theme.canvasBg).append('|').append(theme.surfaceBg).append('|')
             append(theme.capsuleBg).append('|').append(theme.capsuleAlpha).append('|')
             append(theme.capsuleCornerDp).append('|').append(theme.accent).append('|')
             append(theme.border).append('|').append(theme.textPrimary).append('|').append(theme.textMuted).append('|')
@@ -223,15 +224,12 @@ class SearchCapsuleOverlay(
         capsuleContainer.visibility = VISIBLE
         dismissScrim.visibility = VISIBLE
         searchInput?.let { et ->
+            suppressFocusRunQuery = true
             et.requestFocus()
+            suppressFocusRunQuery = false
             // Round-11 IME discipline: the software keyboard is summoned ONLY for this
             // deliberate user action (a tap on the capsule — the input itself — or an
             // explicit open shortcut), and NEVER while a hardware keyboard is attached
-            // (hasKeyboard tracks every external alphabetic input device, Bluetooth
-            // included; with hardware keys present the field accepts that input instead).
-            // Flag 0 marks the request as a DIRECT user action: SHOW_IMPLICIT is, by
-            // its own contract, the assumption-based summon ("user action indirectly
-            // requesting the keyboard") this app must not make.
             if (!store.runtime.hasKeyboard) {
                 val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
                 imm?.showSoftInput(et, 0)
@@ -478,6 +476,12 @@ class SearchCapsuleOverlay(
             et.setOnFocusChangeListener { _, hasFocus ->
                 if (hasFocus) {
                     dismissScrim.visibility = VISIBLE
+                    if (store.runtime.hasKeyboard) {
+                        et.post {
+                            val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                            imm?.hideSoftInputFromWindow(et.windowToken, 0)
+                        }
+                    }
                     // Round-15 R8: skip runQuery for the programmatic L-6 restore focus
                     // (see rebuildCapsuleView) — only a genuine user focus runs the query.
                     if (suppressFocusRunQuery) return@setOnFocusChangeListener

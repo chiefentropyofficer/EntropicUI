@@ -540,8 +540,9 @@ class SettingsDrawerOverlay(
         if (hadFocus && input.requestFocus()) {
             // r12 L-5 gate: while a hardware keyboard is attached, focus alone
             // restores the typing session — never raise the software keyboard
-            // beside it.
-            if (!store.runtime.hasKeyboard) {
+            // beside it. Also only re-show if the IME was actually visible.
+            val imeWasUp = rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime()) == true
+            if (imeWasUp && !store.runtime.hasKeyboard) {
                 input.post {
                     val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as?
                         android.view.inputmethod.InputMethodManager
@@ -648,7 +649,7 @@ class SettingsDrawerOverlay(
         }
         if (sectionMatchesQuery(
                 q, "Search", "Band 1 search sheet toggle and shortcut",
-                "top rail spine shortcut slash spacebar find"
+                "top rail spine shortcut slash spacebar find pill width icon"
             )
         ) {
             matchedCount++
@@ -1312,7 +1313,7 @@ class SettingsDrawerOverlay(
         // Built-in presets first, then the most recent custom themes; the full saved
         // library (with delete) stays in Theme Studio → Library.
         store.allAvailableThemes().take(8).forEach { preset ->
-            val active = preset == theme
+            val active = preset.copy(canvasImageFile = theme.canvasImageFile) == theme
             val row = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL

@@ -62,10 +62,6 @@ object CastDropdownPopover {
     // comment documents healthy rich TVs probing 18-28 s — far past the old flat
     // 12 s line, which reclassified a healthy solve as a hung read and tore the
     // executor down mid-probe). Short calls keep the 12 s line.
-    private var bgExecutor: ExecutorService = newPopoverExecutor()
-    @Volatile private var bgTaskStartMs = 0L
-    @Volatile private var bgTaskPoisonMs = POISON_MS
-
     /** Short-call poison line: a non-solve/scan task still running after this is a hung read. */
     private const val POISON_MS = 12_000L
 
@@ -90,65 +86,6 @@ object CastDropdownPopover {
             Thread(r, "entropic-cast-ui").apply { isDaemon = true }
         }
 
-    /**
-     * Round-19 M-6: the poison swap, factored out of bgExecute so the live
-     * poll's hang watchdog (round-19 M-7) can trigger it too. shutdownNow()
-     * DRAINS the executor's queue — its return list is every task still
-     * waiting behind the hung read. Round-18 L-5 discarded that list, so a
-     * queued USER action (a Save Cast tapped while the live poll's read hung
-     * at t0) vanished with no toast and no dismiss — its whole result post
-     * lived inside the dropped task. The drained wrappers are re-dispatched
-     * on the fresh executor, in order; a drained task is by definition
-     * unstarted, so its wrapper body (budget + stamp publish, task, guarded
-     * finally) runs exactly once — just later, on a healthy thread. The
-     * marker is zeroed here because the abandoned read no longer owns it;
-     * its own finally is round-19 M-5's compare-and-clear, so it can never
-     * zero a live task's stamp either way. Main-thread only (every dispatch
-     * site and the hang watchdog are main-thread).
-     */
-    private fun swapPoisonedExecutor() {
-        val drained = runCatching { bgExecutor.shutdownNow() }.getOrDefault(emptyList<Runnable>())
-        bgExecutor = newPopoverExecutor()
-        bgTaskStartMs = 0L
-        drained.forEach { bgExecutor.execute(it) }
-    }
-
-    private fun bgExecute(task: () -> Unit) = bgExecute(POISON_MS, task)
-
-    private fun bgExecute(poisonMs: Long, task: () -> Unit) {
-        val runningSinceMs = bgTaskStartMs
-        val runningPoisonMs = bgTaskPoisonMs
-        if (runningSinceMs != 0L && SystemClock.elapsedRealtime() - runningSinceMs > runningPoisonMs) {
-            swapPoisonedExecutor()
-        }
-        bgExecutor.execute {
-            // Publish the budget BEFORE the start stamp so the poison check never
-            // reads the previous task's line for a running one.
-            bgTaskPoisonMs = poisonMs
-            val startMs = SystemClock.elapsedRealtime()
-            bgTaskStartMs = startMs
-            try {
-                task()
-            } finally {
-                // Round-19 M-5: compare-and-clear — only the task that still owns
-                // the PUBLISHED stamp may zero it. The old unconditional clear was
-                // self-defeating after one swap: the abandoned task kept running on
-                // the poisoned executor with its finally intact, so when its binder
-                // call eventually returned it zeroed the marker under a live task
-                // on the fresh executor — every later bgExecute then read "idle"
-                // and the poison detection was blind for the rest of the process
-                // (the exact process-lifetime wedge round-18 L-5 was written to
-                // eliminate, reintroduced through its own back door). Value
-                // ownership is unambiguous: a stamp is published once, by the
-                // current executor's single thread, and that thread runs a task's
-                // finally before the next task's publish — while a post-swap task's
-                // stamp is always ≥ one poison budget newer than the abandoned
-                // task's, so the values can never collide.
-                if (bgTaskStartMs == startMs) bgTaskStartMs = 0L
-            }
-        }
-    }
-
     private val mainHandler = Handler(Looper.getMainLooper())
 
     fun show(
@@ -172,6 +109,31 @@ object CastDropdownPopover {
         val wellCol = DatumTokens.wellColor(theme)
         val stopCol = DatumTokens.stopColor(theme)
 
+        var popoverExecutor = newPopoverExecutor()
+        var popoverBgStartMs = 0L
+        var popoverBgPoisonMs = POISON_MS
+        fun bgExecute(poisonMs: Long, task: () -> Unit) {
+            val runningSinceMs = popoverBgStartMs
+            val runningPoisonMs = popoverBgPoisonMs
+            if (runningSinceMs != 0L && SystemClock.elapsedRealtime() - runningSinceMs > runningPoisonMs) {
+                popoverBgStartMs = 0L
+            }
+            if (!popoverExecutor.isShutdown) {
+                runCatching {
+                    popoverExecutor.execute {
+                        popoverBgPoisonMs = poisonMs
+                        val startMs = SystemClock.elapsedRealtime()
+                        popoverBgStartMs = startMs
+                        try {
+                            task()
+                        } finally {
+                            if (popoverBgStartMs == startMs) popoverBgStartMs = 0L
+                        }
+                    }
+                }
+            }
+        }
+        fun bgExecute(task: () -> Unit) = bgExecute(POISON_MS, task)
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
         }
@@ -217,10 +179,15 @@ object CastDropdownPopover {
         // after the watchdog escalated (or after a stop/restart) must not
         // resurrect the dead chain or double-schedule beside a new one.
         var pollGeneration = 0
+        val activeHangGuards = ArrayList<Runnable>()
 
         fun stopPolling() {
             pollRunnable?.let { mainHandler.removeCallbacks(it) }
             pollRunnable = null
+            for (g in activeHangGuards) {
+                mainHandler.removeCallbacks(g)
+            }
+            activeHangGuards.clear()
             // Invalidate any in-flight read's result post and any armed hang
             // guard (round-19 M-7).
             pollGeneration++
@@ -306,7 +273,10 @@ object CastDropdownPopover {
             )
             currentStep = Step.ERROR
             stopPolling()
-            swapPoisonedExecutor()
+            val drained = runCatching { popoverExecutor.shutdownNow() }.getOrDefault(emptyList<Runnable>())
+            popoverExecutor = newPopoverExecutor()
+            popoverBgStartMs = 0L
+            drained.forEach { runCatching { popoverExecutor.execute(it) } }
             render()
         }
 
@@ -335,6 +305,7 @@ object CastDropdownPopover {
                         if (closed || gen != pollGeneration) return@Runnable
                         escalateHungRead()
                     }
+                    activeHangGuards.add(hangGuard)
                     mainHandler.postDelayed(hangGuard, POISON_MS)
                     bgExecute {
                         val snap = EntropicCastBridge.probeSnapshot(context)
@@ -469,6 +440,7 @@ object CastDropdownPopover {
                 if (closed || gen != pollGeneration) return@Runnable
                 escalateHungRead()
             }
+            activeHangGuards.add(hangGuard)
             mainHandler.postDelayed(hangGuard, SOLVE_POISON_MS)
             bgExecute(SOLVE_POISON_MS) {
                 val res = EntropicCastBridge.probeAndSolve(context, hostIp, airPlayPort)
@@ -513,6 +485,7 @@ object CastDropdownPopover {
                 if (closed || gen != pollGeneration) return@Runnable
                 escalateHungRead()
             }
+            activeHangGuards.add(hangGuard)
             mainHandler.postDelayed(hangGuard, SCAN_POISON_MS)
             bgExecute(SCAN_POISON_MS) {
                 val res = EntropicCastBridge.scanDevices(context)
@@ -562,6 +535,7 @@ object CastDropdownPopover {
                 if (closed || gen != pollGeneration) return@Runnable
                 escalateHungRead()
             }
+            activeHangGuards.add(hangGuard)
             mainHandler.postDelayed(hangGuard, POISON_MS)
             bgExecute {
                 val snap = EntropicCastBridge.probeSnapshot(context)
@@ -591,7 +565,9 @@ object CastDropdownPopover {
                             currentStep = Step.ERROR
                             render()
                         } else {
-                            mainHandler.postDelayed({ if (!closed) runWifiCheck() }, 1200L)
+                            val retry = Runnable { if (!closed) runWifiCheck() }
+                            activeHangGuards.add(retry)
+                            mainHandler.postDelayed(retry, 1200L)
                         }
                     }
                     return@bgExecute
@@ -622,7 +598,9 @@ object CastDropdownPopover {
                         // the old error==null gate wrongly discarded them.
                         if (wifi.callFailed && checkWifiRetries < 3) {
                             checkWifiRetries++
-                            mainHandler.postDelayed({ if (!closed) runWifiCheck() }, 1200L)
+                            val retry = Runnable { if (!closed) runWifiCheck() }
+                            activeHangGuards.add(retry)
+                            mainHandler.postDelayed(retry, 1200L)
                             return@post
                         }
                         if (wifi.callFailed) {
@@ -735,7 +713,13 @@ object CastDropdownPopover {
             ).apply { bottomMargin = context.dp(10) }
         })
 
-        root.addView(body)
+        val bodyScroll = android.widget.ScrollView(context).apply {
+            isVerticalScrollBarEnabled = true
+            addView(body)
+        }
+        root.addView(bodyScroll, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ))
 
         render = {
             body.removeAllViews()
@@ -976,10 +960,19 @@ object CastDropdownPopover {
                             pendingLabel = chosen
                             currentStep = Step.CASTING
                             render()
+                            val gen = ++pollGeneration
+                            val hangGuard = Runnable {
+                                if (closed || gen != pollGeneration) return@Runnable
+                                escalateHungRead()
+                            }
+                            activeHangGuards.add(hangGuard)
+                            mainHandler.postDelayed(hangGuard, POISON_MS)
                             bgExecute {
                                 val res = EntropicCastBridge.startCast(context, chosen)
                                 mainHandler.post {
-                                    if (closed) return@post
+                                    activeHangGuards.remove(hangGuard)
+                                    mainHandler.removeCallbacks(hangGuard)
+                                    if (closed || gen != pollGeneration) return@post
                                     if (!res.ok) {
                                         currentError = if (res.needsPermission) {
                                             // The provider's needs_permission failure: a retry
@@ -1105,7 +1098,10 @@ object CastDropdownPopover {
                             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
                         ).apply { marginEnd = context.dp(8) }
                     })
+                    var savingCast = false
                     row.addView(makeActionBtn("Save Cast", primary = true) {
+                        if (savingCast) return@makeActionBtn
+                        savingCast = true
                         val snap = EntropicCastBridge.latestSnapshot
                         val w = winner
                         val ssid = currentSsid.ifBlank { snap.activeSsid }
@@ -1116,6 +1112,7 @@ object CastDropdownPopover {
                         bgExecute {
                             val ok = EntropicCastBridge.saveCast(context, ssid, fp, key, label, host)
                             mainHandler.post {
+                                savingCast = false
                                 if (!closed) {
                                     Toast.makeText(
                                         context,
@@ -1167,6 +1164,7 @@ object CastDropdownPopover {
         popup.setOnDismissListener {
             closed = true
             stopPolling()
+            runCatching { popoverExecutor.shutdownNow() }
         }
         runWifiCheck()
     }

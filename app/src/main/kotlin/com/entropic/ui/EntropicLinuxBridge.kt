@@ -295,7 +295,7 @@ object EntropicLinuxBridge {
                     val launchPkg = c.optStr(idxPkg).ifBlank { PACKAGE_NAME }
                     val rawComp = c.optStr(idxComp)
                     val fullComp = when {
-                        rawComp.isBlank() -> knownDistroIdToAlias[id].orEmpty()
+                        rawComp.isBlank() -> if (launchPkg == PACKAGE_NAME) knownDistroIdToAlias[id].orEmpty() else ""
                         rawComp.startsWith(".") -> "$launchPkg$rawComp"
                         else -> rawComp
                     }
@@ -366,20 +366,22 @@ object EntropicLinuxBridge {
         if (isDistroLaunchKey(key)) return key
         if (!key.contains("/")) return key
         val cn = ComponentName.unflattenFromString(key) ?: return key
+        val fullClass = if (cn.className.startsWith(".")) "${cn.packageName}${cn.className}" else cn.className
         if (cn.packageName != PACKAGE_NAME) {
             // Forward-compat providers may host aliases in another package; the
             // snapshot match is in-memory (no binder) and covers those.
             latestSnapshot.distros.firstOrNull { d ->
                 d.launchPackage == cn.packageName &&
                     d.launchComponent.isNotBlank() &&
-                    d.launchComponent == cn.className
+                    d.launchComponent == fullClass
             }?.let { return DISTRO_KEY_PREFIX + it.id }
             return key
         }
         val distroId = latestSnapshot.distros.firstOrNull { d ->
-            d.launchComponent.isNotBlank() &&
-                d.launchComponent == cn.className
-        }?.id ?: knownAliasToDistroId[cn.className] ?: return key
+            d.launchPackage == PACKAGE_NAME &&
+                d.launchComponent.isNotBlank() &&
+                d.launchComponent == fullClass
+        }?.id ?: knownAliasToDistroId[fullClass] ?: return key
         return DISTRO_KEY_PREFIX + distroId
     }
 
@@ -399,6 +401,8 @@ object EntropicLinuxBridge {
         else -> key
     }
 
+    private val iconDecodeLocks = java.util.concurrent.ConcurrentHashMap<String, Any>()
+
     /**
      * Decodes [uriStr] into [customIconCache] unless already cached. Returns the
      * (cached or freshly decoded) bitmap, or null when the provider read/decode fails.
@@ -407,26 +411,40 @@ object EntropicLinuxBridge {
      */
     private fun decodeCustomIconIntoCache(appCtx: Context, uriStr: String): Bitmap? {
         customIconCache.get(uriStr)?.let { if (!it.isRecycled) return it }
-        val uri = runCatching { Uri.parse(uriStr) }.getOrNull() ?: return null
-        if (uri.scheme != "content") return null
-        val decoded = runCatching {
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            appCtx.contentResolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, bounds)
-            } ?: return@runCatching null
-            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
-            var sample = 1
-            while (maxOf(bounds.outWidth / sample, bounds.outHeight / sample) > 256) {
-                sample *= 2
-            }
-            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-            appCtx.contentResolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, opts)
-            }
-        }.getOrNull() ?: return null
-        if (decoded.isRecycled) return null
-        customIconCache.put(uriStr, decoded)
-        return decoded
+        val lock = iconDecodeLocks.computeIfAbsent(uriStr) { Any() }
+        synchronized(lock) {
+            customIconCache.get(uriStr)?.let { if (!it.isRecycled) return it }
+            val uri = runCatching { Uri.parse(uriStr) }.getOrNull() ?: return null
+            if (uri.scheme != "content") return null
+            val maxBytes = 4 * 1024 * 1024
+            val decoded = runCatching {
+                val bytes = appCtx.contentResolver.openInputStream(uri)?.use { stream ->
+                    val out = java.io.ByteArrayOutputStream()
+                    val buf = ByteArray(8192)
+                    var total = 0
+                    while (true) {
+                        val n = stream.read(buf)
+                        if (n <= 0) break
+                        total += n
+                        if (total > maxBytes) return@runCatching null
+                        out.write(buf, 0, n)
+                    }
+                    out.toByteArray()
+                } ?: return@runCatching null
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+                var sample = 1
+                while (maxOf(bounds.outWidth / sample, bounds.outHeight / sample) > 256) {
+                    sample *= 2
+                }
+                val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+            }.getOrNull() ?: return null
+            if (decoded.isRecycled) return null
+            customIconCache.put(uriStr, decoded)
+            return decoded
+        }
     }
 
     private fun scheduleCustomIconWarm(appCtx: Context, uriStr: String) {
@@ -561,9 +579,10 @@ object EntropicLinuxBridge {
         // degradation sendDistroAction's doctrine prescribes.
         if (!safe2d) {
             val distro = findDistro(distroId)
-            val aliasClass = distro?.launchComponent?.ifBlank { knownDistroIdToAlias[distroId].orEmpty() }
-                ?: knownDistroIdToAlias[distroId].orEmpty()
             val aliasPackage = distro?.launchPackage?.ifBlank { null } ?: PACKAGE_NAME
+            val aliasClass = distro?.launchComponent?.ifBlank {
+                if (aliasPackage == PACKAGE_NAME) knownDistroIdToAlias[distroId].orEmpty() else ""
+            } ?: if (aliasPackage == PACKAGE_NAME) knownDistroIdToAlias[distroId].orEmpty() else ""
             if (aliasClass.isNotBlank()) {
                 val aliasIntent = Intent(Intent.ACTION_MAIN).apply {
                     addCategory(Intent.CATEGORY_LAUNCHER)
@@ -743,15 +762,15 @@ class DistroMonogramDrawable(
             val clean = label.trim()
             val words = clean.split(Regex("[\\s_-]+")).filter { it.isNotBlank() }
             return when {
-                words.size >= 2 -> "${words[0].first()}${words[1].first()}".uppercase(Locale.getDefault())
-                clean.length >= 2 -> clean.take(2).uppercase(Locale.getDefault())
-                id.length >= 2 -> id.take(2).uppercase(Locale.getDefault())
+                words.size >= 2 -> "${words[0].first()}${words[1].first()}".uppercase(Locale.ROOT)
+                clean.length >= 2 -> clean.take(2).uppercase(Locale.ROOT)
+                id.length >= 2 -> id.take(2).uppercase(Locale.ROOT)
                 else -> "LX"
             }
         }
 
         private fun pickBgColor(id: String, label: String): Int {
-            val key = "${id}_${label}".lowercase(Locale.getDefault())
+            val key = "${id}_${label}".lowercase(Locale.ROOT)
             return when {
                 key.contains("ubuntu") -> Color.parseColor("#E95420")
                 key.contains("devuan") -> Color.parseColor("#3B5B8A")

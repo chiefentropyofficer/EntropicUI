@@ -244,7 +244,8 @@ class AppDrawerOverlay(
         // old plate/well/search-well until close/reopen.
         return "${ls.appDrawerStyle.name}|${th.surfaceBg}|${th.accent}|" +
             "${th.canvasBg}|${th.border}|${th.textPrimary}|${th.textMuted}|" +
-            "${ls.activeProfile.name}|${ins.first}|${ins.second}|${ins.third}|${dm.densityDpi}|$elInstalled"
+            "${ls.activeProfile.name}|${ins.first}|${ins.second}|${ins.third}|" +
+            "${width}|${height}|${dm.densityDpi}|$elInstalled"
     }
 
     // Round-15 P7: an open sheet re-anchors in the frame its own size changes —
@@ -265,6 +266,7 @@ class AppDrawerOverlay(
     fun close() {
         if (!isOpen) return
         isOpen = false
+        popupCard.animate().cancel()
         hideKeyboard()
         // Round-15 R4: hiding the PARENT card does not clear a child's focus (only a
         // view's own visibility change clears its own focus) — the old EditText stayed
@@ -732,6 +734,7 @@ class AppDrawerOverlay(
                         bottomRuleColor = ruleCol
                     )
                     background = idle
+                    isFocusable = true
                     setOnHoverListener { _, e ->
                         when (e.actionMasked) {
                             MotionEvent.ACTION_HOVER_ENTER -> background = hover
@@ -751,8 +754,19 @@ class AppDrawerOverlay(
                     ).apply { if (idx > 0) marginStart = context.dp(6) }
                 }
                 chip.addView(ImageView(context).apply {
-                    setImageDrawable(EntropicLinuxBridge.loadDistroIcon(context, d))
-                    layoutParams = LinearLayout.LayoutParams(context.dp(18), context.dp(18)).apply {
+                    val iconPx = context.dp(18)
+                    val rawIcon = EntropicLinuxBridge.loadDistroIcon(context, d)
+                    val tint = if (d.isRunning) DatumTokens.provenColor(theme) else DatumTokens.inkColor(theme)
+                    setImageDrawable(
+                        VectorMaskHelper.createMaskedDrawable(
+                            context = context,
+                            cacheKey = "strip_${d.launchKey}_${tint}",
+                            drawable = rawIcon,
+                            sizePx = iconPx,
+                            tintColor = tint
+                        )
+                    )
+                    layoutParams = LinearLayout.LayoutParams(iconPx, iconPx).apply {
                         marginEnd = context.dp(6)
                     }
                 })
@@ -993,7 +1007,8 @@ class AppDrawerOverlay(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
             )
         }
-        val cols = if (resources.displayMetrics.widthPixels >= context.dp(620)) 5 else 4
+        val effW = if (popupCard.width > 0) popupCard.width else (resources.displayMetrics.widthPixels * 2 / 3)
+        val cols = if (effW >= context.dp(620)) 5 else 4
         populateGridTiles(gridContainer, theme, filteredApps, columns = cols, iconDp = 44)
         parent.addView(scroll)
     }
@@ -1142,16 +1157,28 @@ class AppDrawerOverlay(
             store.resolvedDockIdentity(it) == appCanon
         }
         val actions = buildList {
-            add(ContextAction("Launch ${app.label}") {
+            add(ContextAction(
+                if (app.isEntropicDistro && app.isRunning) "Resume ${app.label}" else "Launch ${app.label}"
+            ) {
                 close()
                 AppCatalog.launch(context, app.launchKey)
             })
             if (app.isEntropicDistro && app.distroId.isNotBlank()) {
-                add(ContextAction("Launch in Safe 2D") {
+                add(ContextAction("Launch in Safe 2D Mode") {
                     close()
                     EntropicLinuxBridge.launchDistro(context, app.distroId, safe2d = true)
                 })
-                add(ContextAction("Manage in EntropicLinux Console") {
+                if (app.isRunning) {
+                    add(ContextAction("Suspend Session", dividerAbove = true) {
+                        close()
+                        EntropicLinuxBridge.sendDistroAction(context, app.distroId, EntropicLinuxBridge.UI_ACTION_SUSPEND)
+                    })
+                    add(ContextAction("Stop Session", destructive = true) {
+                        close()
+                        EntropicLinuxBridge.sendDistroAction(context, app.distroId, EntropicLinuxBridge.UI_ACTION_STOP)
+                    })
+                }
+                add(ContextAction("Open EntropicLinux Console") {
                     close()
                     EntropicLinuxBridge.openConsole(context, focusDistroId = app.distroId)
                 })
@@ -1163,7 +1190,7 @@ class AppDrawerOverlay(
                 val added = store.toggleDockPin(app.launchKey)
                 Toast.makeText(
                     context,
-                    if (added) "${app.label} pinned to Dock" else "${app.label} removed from Dock",
+                    if (added) "${app.label} pinned to Dock" else "${app.label} unpinned",
                     Toast.LENGTH_SHORT
                 ).show()
             })
@@ -1171,7 +1198,7 @@ class AppDrawerOverlay(
                 val assigned = store.assignToFirstEmptySlot(app.launchKey, app.label)
                 Toast.makeText(
                     context,
-                    if (assigned) "Assigned ${app.label} to workspace" else "All workspace tiles are occupied — right-click a tile to replace",
+                    if (assigned) "Pinned ${app.label} to workspace" else "All workspace tiles are occupied — right-click a tile to replace",
                     Toast.LENGTH_SHORT
                 ).show()
             })

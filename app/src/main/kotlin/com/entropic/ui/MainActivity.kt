@@ -147,13 +147,18 @@ class MainActivity : Activity() {
 
         if (!store.layout.firstLaunchDone && !firstLaunchChecked) {
             firstLaunchChecked = true
-            mainHandler.postDelayed({
-                if (!isFinishing && !isDestroyed && !store.layout.firstLaunchDone) {
-                    openAudioWizard(isFirstLaunch = true)
-                }
-            }, 350L)
+            firstLaunchWizardPending = true
         }
     }
+
+    private var firstLaunchWizardPending = false
+    private val firstLaunchWizardRunnable = Runnable {
+        if (!isFinishing && !isDestroyed && isActivityResumed && !store.layout.firstLaunchDone) {
+            firstLaunchWizardPending = false
+            openAudioWizard(isFirstLaunch = true)
+        }
+    }
+    private var isActivityResumed = false
 
     private fun requestRuntimePermissionsIfNeeded() {
         val needed = ArrayList<String>()
@@ -187,6 +192,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        isActivityResumed = true
         applyImmersiveMode()
         hardware.onForegroundResume()
         // The notification-bridge grant may have changed while another activity
@@ -195,10 +201,16 @@ class MainActivity : Activity() {
         updateClockText()
         scheduleNextClockTick()
         syncGeometryOverlays()
+        if (firstLaunchWizardPending && !store.layout.firstLaunchDone) {
+            mainHandler.removeCallbacks(firstLaunchWizardRunnable)
+            mainHandler.postDelayed(firstLaunchWizardRunnable, 350L)
+        }
     }
 
     override fun onPause() {
         super.onPause()
+        isActivityResumed = false
+        mainHandler.removeCallbacks(firstLaunchWizardRunnable)
         mainHandler.removeCallbacks(clockTick)
         hardware.onForegroundPause()
         DesktopContextMenu.dismiss()
@@ -224,6 +236,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        isActivityResumed = false
         mainHandler.removeCallbacksAndMessages(null)
         preDrawSyncListener?.let { listener ->
             if (::rootFrame.isInitialized && rootFrame.viewTreeObserver.isAlive) {
@@ -240,12 +253,12 @@ class MainActivity : Activity() {
         // down WITHOUT running its dismiss listener — leaking the window and, worse,
         // the pickers' process-global AppCatalog listeners / the wizard's store
         // listener / the Theme Studio's live-preview revert. Dismissing here runs all
-        // of that cleanup; flushNow() below then persists whatever the revert wrote.
+        // of that cleanup; shutdown() below persists whatever the revert wrote and stops ioWriter.
         DesktopContextMenu.dismiss()
         DesktopPopovers.dismiss()
         ModalDialogRegistry.dismissAll()
         hardware.stop()
-        store.flushNow()
+        store.shutdown()
         super.onDestroy()
     }
 
@@ -357,15 +370,19 @@ class MainActivity : Activity() {
 
     private fun launchByShortcutSlot(slotIndex: Int) {
         val grid = store.layout.grid
+        val rows = grid.rows.coerceIn(1, 4)
+        val cols = grid.cols.coerceIn(1, 8)
         val flatTiles = ArrayList<TileSpec>()
-        for (r in 0 until grid.rows) {
-            for (c in 0 until grid.cols) {
+        for (r in 0 until rows) {
+            for (c in 0 until cols) {
                 val cell = grid.cellAt(r, c)
                 if (!cell.isSubdivided) {
                     flatTiles.add(cell.hero)
                 } else {
-                    for (sr in 0 until cell.subRows) {
-                        for (sc in 0 until cell.subCols) {
+                    val subRows = cell.subRows.coerceIn(1, 4)
+                    val subCols = cell.subCols.coerceIn(1, 4)
+                    for (sr in 0 until subRows) {
+                        for (sc in 0 until subCols) {
                             flatTiles.add(cell.tileAt(sr, sc))
                         }
                     }
@@ -545,7 +562,7 @@ class MainActivity : Activity() {
             val cutout = insets.getInsets(WindowInsets.Type.displayCutout())
             cachedShellInsets = Insets.max(bars, cutout)
             applyShellInsets()
-            WindowInsets.CONSUMED
+            insets
         }
     }
 
@@ -1258,6 +1275,7 @@ class MainActivity : Activity() {
                 fontFeatureSettings = "tnum"
                 setTextColor(fgColor)
                 gravity = Gravity.CENTER_VERTICAL
+                isFocusable = true
                 setPadding(dp(12), 0, dp(12), 0)
                 val idleBg = DatumTokens.flatRect(this@MainActivity, Color.TRANSPARENT, radiusDp = 0f)
                 val hoverBg = DatumTokens.flatRect(this@MainActivity, DatumTokens.hoverPlateColor(theme), radiusDp = 0f)
@@ -1478,9 +1496,12 @@ class MainActivity : Activity() {
                 setOnHoverListener { _, e ->
                     when (e.actionMasked) {
                         MotionEvent.ACTION_HOVER_ENTER -> background = hovBg
-                        MotionEvent.ACTION_HOVER_EXIT -> background = idleBg
+                        MotionEvent.ACTION_HOVER_EXIT -> background = if (isFocused) hovBg else idleBg
                     }
                     false
+                }
+                setOnFocusChangeListener { _, hasFocus ->
+                    background = if (hasFocus || isHovered) hovBg else idleBg
                 }
                 setOnClickListener {
                     dismissOtherSheets("apps")
@@ -1525,11 +1546,14 @@ class MainActivity : Activity() {
                                 if (layoutState.dockShowLabelsOnHover) updateDockHoverLabel(label)
                             }
                             MotionEvent.ACTION_HOVER_EXIT -> {
-                                background = idle
+                                background = if (isFocused) hov else idle
                                 updateDockHoverLabel(null)
                             }
                         }
                         false
+                    }
+                    setOnFocusChangeListener { _, hasFocus ->
+                        background = if (hasFocus || isHovered) hov else idle
                     }
                     setOnClickListener {
                         // r12 M-1: Touch Edit Mode opens the pin's menu instead of
@@ -1599,9 +1623,12 @@ class MainActivity : Activity() {
                 setOnHoverListener { _, e ->
                     when (e.actionMasked) {
                         MotionEvent.ACTION_HOVER_ENTER -> background = hov
-                        MotionEvent.ACTION_HOVER_EXIT -> background = idle
+                        MotionEvent.ACTION_HOVER_EXIT -> background = if (isFocused) hov else idle
                     }
                     false
+                }
+                setOnFocusChangeListener { _, hasFocus ->
+                    background = if (hasFocus || isHovered) hov else idle
                 }
                 setOnClickListener { openDockPicker() }
             }
@@ -1633,6 +1660,7 @@ class MainActivity : Activity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT
             ))
 
+            band3.attachDesktopContextMenu { x, y -> showDockBarMenu(x, y) }
             activeDockView = band3
             dockHolder.addView(band3, FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dockStripH
@@ -2083,12 +2111,11 @@ class MainActivity : Activity() {
         raw.startsWith("tile|") -> {
             val p = raw.split('|')
             if (p.size == 5) {
-                PendingImageTarget.Tile(
-                    r = p[1].toInt(),
-                    c = p[2].toInt(),
-                    sr = p[3].toInt().takeIf { it >= 0 },
-                    sc = p[4].toInt().takeIf { it >= 0 }
-                )
+                val r = p[1].toIntOrNull() ?: return null
+                val c = p[2].toIntOrNull() ?: return null
+                val sr = p[3].toIntOrNull()?.takeIf { it >= 0 }
+                val sc = p[4].toIntOrNull()?.takeIf { it >= 0 }
+                PendingImageTarget.Tile(r = r, c = c, sr = sr, sc = sc)
             } else {
                 null
             }

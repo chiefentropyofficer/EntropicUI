@@ -362,7 +362,13 @@ object AssetRepository {
                 // (length>0, not .tmp), undecodable, un-removable by the wh_-only sweep.
                 val tmp = File(outFile.parentFile, "${outFile.name}.tmp")
                 var wroteOk = false
-                FileOutputStream(tmp).use { fos -> wroteOk = bmp.compress(Bitmap.CompressFormat.JPEG, 90, fos) }
+                try {
+                    FileOutputStream(tmp).use { fos -> wroteOk = bmp.compress(Bitmap.CompressFormat.JPEG, 90, fos) }
+                } catch (e: Exception) {
+                    tmp.delete()
+                    bmp.recycle()
+                    throw e
+                }
                 if (wroteOk && tmp.renameTo(outFile)) {
                     // Round-16 F2: the full-width entry — the key loadBackdropBitmap
                     // reads and getCachedBitmap serves (the bare fileName was written
@@ -461,8 +467,8 @@ object AssetRepository {
         grouped.forEach { (prefix, names) ->
             ioPool.execute {
                 val chunk = HashMap<String, Pair<String, ParsedSvg>>()
-                val encPrefix = java.net.URLEncoder.encode(prefix, "UTF-8")
-                val joined = names.joinToString(",") { java.net.URLEncoder.encode(it, "UTF-8") }
+                val encPrefix = java.net.URLEncoder.encode(prefix, "UTF-8").replace("+", "%20")
+                val joined = names.joinToString(",") { java.net.URLEncoder.encode(it, "UTF-8").replace("+", "%20") }
                 val raw = httpGetString("https://api.iconify.design/$encPrefix.json?icons=$joined")
                 if (!raw.isNullOrBlank()) {
                     runCatching {
@@ -540,9 +546,22 @@ object AssetRepository {
     }
 
     fun downloadWallhavenBackdrop(context: Context, item: WallhavenItem, onDone: (String?) -> Unit) {
-        val fileName = "wh_${item.id}.jpg"
+        val safeId = item.id.replace(Regex("[^A-Za-z0-9_-]"), "")
+        if (safeId.isBlank()) {
+            onDone(null)
+            return
+        }
+        val fileName = "wh_${safeId}.jpg"
         val appCtx = context.applicationContext
-        val destFile = File(backdropsDir(appCtx), fileName)
+        val dir = backdropsDir(appCtx)
+        val destFile = File(dir, fileName)
+        val validPath = runCatching {
+            destFile.canonicalPath.startsWith(dir.canonicalPath + File.separator)
+        }.getOrDefault(false)
+        if (!validPath) {
+            onDone(null)
+            return
+        }
         if (destFile.exists() && destFile.length() > 0L) {
             onDone(fileName)
             return
@@ -550,15 +569,15 @@ object AssetRepository {
         ioPool.execute {
             val saved = runCatching {
                 val bmp = httpGetBitmap(item.fullUrl, maxWidthPx = FULL_BACKDROP_WIDTH_PX) ?: return@runCatching null
-                // Compress into a tmp file + rename so an interrupted download can never
-                // leave a truncated JPEG that the exists() fast path then reports as done.
-                // Round-14 M-5+L-1+L-2: the compress RESULT is checked (false = stream
-                // write failed, e.g. storage filling) and the rename-failure fallback write
-                // is itself checked — a double failure reports null instead of stranding
-                // a truncated wh_*.jpg the fast path would forever treat as done.
                 val tmp = File(destFile.parentFile, "${destFile.name}.tmp")
                 var wroteOk = false
-                FileOutputStream(tmp).use { fos -> wroteOk = bmp.compress(Bitmap.CompressFormat.JPEG, 90, fos) }
+                try {
+                    FileOutputStream(tmp).use { fos -> wroteOk = bmp.compress(Bitmap.CompressFormat.JPEG, 90, fos) }
+                } catch (e: Exception) {
+                    tmp.delete()
+                    bmp.recycle()
+                    throw e
+                }
                 if (wroteOk && tmp.renameTo(destFile)) {
                     // Round-16 F2: the full-width entry (see importLocalImage's twin).
                     bitmapMemCache.put(backdropCacheKey(fileName, FULL_BACKDROP_WIDTH_PX), bmp)
@@ -603,20 +622,23 @@ object AssetRepository {
         unparseableIconKeys.clear()
         svgMemCache.evictAll()
         bitmapMemCache.evictAll()
-        iconsDir(context).listFiles()?.forEach { runCatching { it.delete() } }
-        // Round-13 M-10/L-2 + Round-14 L-3: alongside the Wallhaven backdrops, sweep
-        // interrupted-write artifacts (*.tmp) from both download paths — but only tmp
-        // files older than 5 minutes, so the sweep can never unlink the tmp of a
-        // download that is STILL being written (its renameTo would then fail and the
-        // fallback arm would resurrect the wh_ file the user just asked to clear).
-        // Local user imports (local_*) are personal files and stay untouched.
-        val now = System.currentTimeMillis()
-        backdropsDir(context).listFiles()
-            ?.filter {
-                it.name.startsWith("wh_") ||
-                    (it.name.endsWith(".tmp") && now - it.lastModified() > 5 * 60_000L)
-            }
-            ?.forEach { runCatching { it.delete() } }
+        VectorMaskHelper.clearCache()
+        val appCtx = context.applicationContext
+        // Run disk deletions on ioPool so they serialize behind already-queued
+        // downloads and never block the main thread.
+        ioPool.execute {
+            unparseableIconKeys.clear()
+            svgMemCache.evictAll()
+            bitmapMemCache.evictAll()
+            iconsDir(appCtx).listFiles()?.forEach { runCatching { it.delete() } }
+            val now = System.currentTimeMillis()
+            backdropsDir(appCtx).listFiles()
+                ?.filter {
+                    it.name.startsWith("wh_") ||
+                        (it.name.endsWith(".tmp") && now - it.lastModified() > 5 * 60_000L)
+                }
+                ?.forEach { runCatching { it.delete() } }
+        }
     }
 
     private fun httpGetString(urlStr: String): String? = runCatching {
@@ -629,7 +651,20 @@ object AssetRepository {
         }
         try {
             if (conn.responseCode in 200..299) {
-                conn.inputStream.bufferedReader().use { it.readText() }
+                val maxBytes = 4 * 1024 * 1024
+                conn.inputStream.use { stream ->
+                    val out = java.io.ByteArrayOutputStream()
+                    val buf = ByteArray(16 * 1024)
+                    var total = 0
+                    while (true) {
+                        val n = stream.read(buf)
+                        if (n <= 0) break
+                        total += n
+                        if (total > maxBytes) return@runCatching null
+                        out.write(buf, 0, n)
+                    }
+                    out.toString("UTF-8")
+                }
             } else null
         } finally {
             conn.disconnect()
@@ -646,25 +681,30 @@ object AssetRepository {
         try {
             if (conn.responseCode !in 200..299) return@runCatching null
             val maxBytes = 20 * 1024 * 1024
-            val bytes = conn.inputStream.use { stream ->
-                val out = java.io.ByteArrayOutputStream()
-                val buf = ByteArray(16 * 1024)
+            val out = object : java.io.ByteArrayOutputStream() {
+                fun rawBuf(): ByteArray = buf
+                fun byteCount(): Int = count
+            }
+            conn.inputStream.use { stream ->
+                val chunk = ByteArray(16 * 1024)
                 var total = 0
                 while (true) {
-                    val n = stream.read(buf)
+                    val n = stream.read(chunk)
                     if (n <= 0) break
                     total += n
                     if (total > maxBytes) return@runCatching null
-                    out.write(buf, 0, n)
+                    out.write(chunk, 0, n)
                 }
-                out.toByteArray()
             }
+            val raw = out.rawBuf()
+            val len = out.byteCount()
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            BitmapFactory.decodeByteArray(raw, 0, len, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
             val opts = BitmapFactory.Options().apply {
                 inSampleSize = calculateSampleSize(bounds.outWidth, bounds.outHeight, maxWidthPx)
             }
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+            BitmapFactory.decodeByteArray(raw, 0, len, opts)
         } finally {
             conn.disconnect()
         }
@@ -673,6 +713,7 @@ object AssetRepository {
     private fun decodeSampledFile(file: File, maxWidthPx: Int): Bitmap? = runCatching {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.absolutePath, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
         val opts = BitmapFactory.Options().apply {
             inSampleSize = calculateSampleSize(bounds.outWidth, bounds.outHeight, maxWidthPx)
         }
@@ -680,7 +721,7 @@ object AssetRepository {
     }.getOrNull()
 
     private fun calculateSampleSize(rawW: Int, rawH: Int, maxW: Int): Int {
-        if (rawW <= 0 || rawH <= 0) return 1
+        if (rawW <= 0 || rawH <= 0 || maxW <= 0) return 1
         var sample = 1
         // Sample against BOTH axes: a width-only check let tall portrait backdrops
         // through at full height, blowing past the decode budget.
@@ -1197,7 +1238,7 @@ object BackdropBrowserModal {
                                 ).apply { setMargins(0, 0, context.dp(6), context.dp(6)) })
 
                                 AssetRepository.fetchThumbnailBitmap(item.thumbUrl) { bmp ->
-                                    if (gen == searchGen.get() && bmp != null) iv.setImageBitmap(bmp)
+                                    if (dialog.isShowing && gen == searchGen.get() && bmp != null) iv.setImageBitmap(bmp)
                                 }
 
                                 row.addView(tileFrame, LinearLayout.LayoutParams(0, context.dp(106), 1f).apply {
@@ -1401,7 +1442,7 @@ object BackdropBrowserModal {
                             }
                         }
                         AssetRepository.loadBackdropBitmap(context, file.name, maxWidthPx = 480) { bmp ->
-                            if (bmp != null) iv.setImageBitmap(bmp)
+                            if (dialog.isShowing && activeTab == 2 && bmp != null) iv.setImageBitmap(bmp)
                         }
                         row.addView(iv, LinearLayout.LayoutParams(0, context.dp(104), 1f).apply {
                             if (i > 0) marginStart = gap
@@ -1420,6 +1461,9 @@ object BackdropBrowserModal {
             tabs.forEachIndexed { idx, label ->
                 val selected = idx == activeTab
                 val btn = makeModalActionBtn(context, theme, label, accent = selected) {
+                    if (activeTab != idx) {
+                        searchGen.incrementAndGet()
+                    }
                     activeTab = idx
                     rebuildTabs()
                     when (idx) {
@@ -1478,6 +1522,10 @@ object VectorMaskHelper {
 
     private val maskCache = object : LruCache<String, Bitmap>(8 * 1024) {
         override fun sizeOf(key: String, value: Bitmap): Int = max(1, value.byteCount / 1024)
+    }
+
+    fun clearCache() {
+        maskCache.evictAll()
     }
     private val inFlightLookups = java.util.Collections.newSetFromMap(
         java.util.concurrent.ConcurrentHashMap<String, Boolean>()

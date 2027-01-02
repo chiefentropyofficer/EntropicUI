@@ -103,14 +103,18 @@ data class DatumAnchors(
             gravityHorizontal: Int = android.view.Gravity.CENTER_HORIZONTAL,
             wrapHeight: Boolean = false
         ) {
+            val wm = context.getSystemService(android.view.WindowManager::class.java)
+            val bounds = runCatching { wm?.currentWindowMetrics?.bounds }.getOrNull()
             val dm = context.resources.displayMetrics
-            val anchors = compute(context, dm.widthPixels, dm.heightPixels, isTv)
+            val winW = if (bounds != null && bounds.width() > 0) bounds.width() else dm.widthPixels
+            val winH = if (bounds != null && bounds.height() > 0) bounds.height() else dm.heightPixels
+            val anchors = compute(context, winW, winH, isTv)
             val targetW = when (widthMode) {
                 0 -> anchors.oneThirdWidthPx
                 1 -> anchors.twoThirdWidthPx
                 else -> android.view.ViewGroup.LayoutParams.MATCH_PARENT
             }
-            val maxH = (dm.heightPixels - anchors.topRailHeightPx - context.dp(1)).coerceAtLeast(context.dp(240))
+            val maxH = (winH - anchors.topRailHeightPx - context.dp(1)).coerceAtLeast(context.dp(240))
             dialog.window?.let { win ->
                 win.setGravity(android.view.Gravity.BOTTOM or gravityHorizontal)
                 win.setDimAmount(0f)

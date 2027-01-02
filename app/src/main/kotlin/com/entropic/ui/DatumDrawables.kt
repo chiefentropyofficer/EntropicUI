@@ -228,6 +228,7 @@ private class HairlineBorderDrawable(
     private val boundsRect = RectF()
     private val bandRect = RectF()
     private val bgPath = Path()
+    private val seamPath = Path()
     private var pathDirty = true
 
     private fun applyColor(color: Int) {
@@ -242,6 +243,17 @@ private class HairlineBorderDrawable(
         boundsRect.set(bounds)
         bgPath.rewind()
         bgPath.addRoundRect(boundsRect, radii, Path.Direction.CW)
+        // Build the outer-minus-inner seam ring using EVEN_ODD fill so rounded corners
+        // with radius > strokePx paint continuously around the full arc with no diagonal gap.
+        val inset = strokePx.toFloat().coerceAtLeast(1f)
+        seamPath.rewind()
+        seamPath.fillType = Path.FillType.EVEN_ODD
+        seamPath.addRoundRect(boundsRect, radii, Path.Direction.CW)
+        if (boundsRect.width() > inset * 2f && boundsRect.height() > inset * 2f) {
+            bandRect.set(boundsRect.left + inset, boundsRect.top + inset, boundsRect.right - inset, boundsRect.bottom - inset)
+            val innerRadii = FloatArray(8) { i -> (radii[i] - inset).coerceAtLeast(0f) }
+            seamPath.addRoundRect(bandRect, innerRadii, Path.Direction.CW)
+        }
         pathDirty = false
     }
 
@@ -265,23 +277,25 @@ private class HairlineBorderDrawable(
         }
         if (!top && !bottom && !left && !right) return
         applyColor(ruleColor)
-        // Each seam band gets its own save/clip/restore: successive clipRect calls
-        // INTERSECT, so combining bands in one clip would cancel them out. Clipping
-        // the same rounded-rect path to a band makes the seam follow the corner arcs.
+        if (top && bottom && left && right) {
+            canvas.drawPath(seamPath, paint)
+            return
+        }
+        val st = strokePx.toFloat().coerceAtLeast(1f)
         if (left) {
-            bandRect.set(bx, by, bx + strokePx.toFloat(), bb)
+            bandRect.set(bx, by, bx + maxOf(st, radii[0], radii[6]), bb)
             drawSeam(canvas)
         }
         if (top) {
-            bandRect.set(bx, by, br, by + strokePx.toFloat())
+            bandRect.set(bx, by, br, by + maxOf(st, radii[1], radii[3]))
             drawSeam(canvas)
         }
         if (right) {
-            bandRect.set(br - strokePx, by, br, bb)
+            bandRect.set(br - maxOf(st, radii[2], radii[4]), by, br, bb)
             drawSeam(canvas)
         }
         if (bottom) {
-            bandRect.set(bx, bb - strokePx, br, bb)
+            bandRect.set(bx, bb - maxOf(st, radii[5], radii[7]), br, bb)
             drawSeam(canvas)
         }
     }
@@ -289,7 +303,7 @@ private class HairlineBorderDrawable(
     private fun drawSeam(canvas: android.graphics.Canvas) {
         val saved = canvas.save()
         canvas.clipRect(bandRect)
-        canvas.drawPath(bgPath, paint)
+        canvas.drawPath(seamPath, paint)
         canvas.restoreToCount(saved)
     }
 

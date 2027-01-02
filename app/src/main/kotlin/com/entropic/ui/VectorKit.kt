@@ -762,10 +762,17 @@ object MiniSvgParser {
      * ancestor's dash — a "solid" path inside a dashed group rendered dashed.
      */
     private fun parseDashArray(raw: String?): List<Float>? {
-        if (raw.isNullOrBlank()) return null
-        if (raw.equals("none", ignoreCase = true)) return emptyList()
-        val vals = raw.split(Regex("[\\s,]+")).mapNotNull { it.toFloatOrNull() }
-        if (vals.isEmpty() || vals.any { !it.isFinite() || it < 0f }) return null
+        val trimmed = raw?.trim()
+        if (trimmed.isNullOrEmpty()) return null
+        if (trimmed.equals("none", ignoreCase = true)) return emptyList()
+        val tokens = trimmed.split(Regex("[\\s,]+")).filter { it.isNotEmpty() }
+        val vals = ArrayList<Float>(tokens.size)
+        for (tok in tokens) {
+            val f = tok.toFloatOrNull()
+            if (f == null || !f.isFinite() || f < 0f) return null
+            vals.add(f)
+        }
+        if (vals.isEmpty()) return null
         if (vals.none { it > 0f }) return emptyList()
         return if (vals.size % 2 == 1) vals + vals else vals
     }
@@ -906,6 +913,11 @@ object MiniSvgParser {
                         rootTransform = parseTransform(attrs["transform"])
                     } else {
                         pushTransform(matrixStack, attrs["transform"])
+                        val nx = parseFiniteFloat(attrs["x"]) ?: 0f
+                        val ny = parseFiniteFloat(attrs["y"]) ?: 0f
+                        if (nx != 0f || ny != 0f) {
+                            matrixStack.last().preTranslate(nx, ny)
+                        }
                     }
                 }
                 sawRootSvg = true
@@ -938,21 +950,23 @@ object MiniSvgParser {
                     } else null
                 }
                 "rect" -> {
-                    val x = attrs["x"]?.toFloatOrNull()?.takeIf { it.isFinite() } ?: 0f
-                    val y = attrs["y"]?.toFloatOrNull()?.takeIf { it.isFinite() } ?: 0f
-                    val w = attrs["width"]?.toFloatOrNull()?.takeIf { it.isFinite() } ?: 0f
-                    val h = attrs["height"]?.toFloatOrNull()?.takeIf { it.isFinite() } ?: 0f
-                    val rx = (attrs["rx"]?.toFloatOrNull()?.takeIf { it.isFinite() } ?: 0f).coerceAtLeast(0f)
-                    val ry = (attrs["ry"]?.toFloatOrNull()?.takeIf { it.isFinite() } ?: rx).coerceAtLeast(0f)
+                    val x = parseFiniteFloat(attrs["x"]) ?: 0f
+                    val y = parseFiniteFloat(attrs["y"]) ?: 0f
+                    val w = parseFiniteFloat(attrs["width"]) ?: 0f
+                    val h = parseFiniteFloat(attrs["height"]) ?: 0f
+                    val rawRx = parseFiniteFloat(attrs["rx"])?.coerceAtLeast(0f)
+                    val rawRy = parseFiniteFloat(attrs["ry"])?.coerceAtLeast(0f)
+                    val rx = rawRx ?: rawRy ?: 0f
+                    val ry = rawRy ?: rawRx ?: 0f
                     if (w > 0f && h > 0f) {
                         Path().apply { addRoundRect(RectF(x, y, x + w, y + h), rx, ry, Path.Direction.CW) }
                     } else null
                 }
                 "line" -> {
-                    val x1 = attrs["x1"]?.toFloatOrNull()?.takeIf { it.isFinite() } ?: 0f
-                    val y1 = attrs["y1"]?.toFloatOrNull()?.takeIf { it.isFinite() } ?: 0f
-                    val x2 = attrs["x2"]?.toFloatOrNull()?.takeIf { it.isFinite() } ?: 0f
-                    val y2 = attrs["y2"]?.toFloatOrNull()?.takeIf { it.isFinite() } ?: 0f
+                    val x1 = parseFiniteFloat(attrs["x1"]) ?: 0f
+                    val y1 = parseFiniteFloat(attrs["y1"]) ?: 0f
+                    val x2 = parseFiniteFloat(attrs["x2"]) ?: 0f
+                    val y2 = parseFiniteFloat(attrs["y2"]) ?: 0f
                     Path().apply { moveTo(x1, y1); lineTo(x2, y2) }
                 }
                 "polygon", "polyline" -> {
@@ -974,7 +988,7 @@ object MiniSvgParser {
                 else -> null
             } ?: continue
 
-            if (attrs["fill-rule"]?.equals("evenodd", ignoreCase = true) == true) {
+            if (attrs["fill-rule"]?.trim()?.equals("evenodd", ignoreCase = true) == true) {
                 path.fillType = Path.FillType.EVEN_ODD
             }
 
@@ -987,8 +1001,8 @@ object MiniSvgParser {
             }
 
             val inherited = styleStack.last()
-            val rawFill = attrs["fill"] ?: inherited.fill
-            val rawStroke = attrs["stroke"] ?: inherited.stroke
+            val rawFill = (attrs["fill"] ?: inherited.fill)?.trim()
+            val rawStroke = (attrs["stroke"] ?: inherited.stroke)?.trim()
             val rawStrokeW = parseFiniteFloat(attrs["stroke-width"]) ?: inherited.strokeW
             // Round-20 M-8: absent/unparseable inherits; explicit none/all-zero
             // overrides to solid (emptyList) — see parseDashArray.
@@ -1081,13 +1095,15 @@ object MiniSvgParser {
     private fun extractAttrs(raw: String): Map<String, String> {
         val map = HashMap<String, String>()
         for (m in attrRegex.findAll(raw)) {
-            map[m.groupValues[1]] = m.groupValues[2]
+            map[m.groupValues[1].lowercase(java.util.Locale.ROOT)] = m.groupValues[2].trim()
         }
         map["style"]?.split(";")?.forEach { decl ->
             val idx = decl.indexOf(':')
             if (idx > 0) {
-                val k = decl.substring(0, idx).trim()
+                val k = decl.substring(0, idx).trim().lowercase(java.util.Locale.ROOT)
                 val v = decl.substring(idx + 1).trim()
+                    .replace(Regex("""\s*!important\s*$""", RegexOption.IGNORE_CASE), "")
+                    .trim()
                 if (k.isNotEmpty() && v.isNotEmpty()) map[k] = v
             }
         }
@@ -1125,7 +1141,7 @@ object MiniSvgParser {
         if (raw.isNullOrBlank()) return null
         val m = Matrix()
         var any = false
-        val fnRegex = Regex("""(translate|scale|rotate|matrix|skewX|skewY)\s*\(([^)]*)\)""")
+        val fnRegex = Regex("""\b(translate|scale|rotate|matrix|skewX|skewY)\s*\(([^)]*)\)""")
         for (fnMatch in fnRegex.findAll(raw)) {
             val fn = fnMatch.groupValues[1]
             // Round-20 L-1: toFloatOrNull() accepts "NaN"/"Infinity", and a
@@ -1133,9 +1149,13 @@ object MiniSvgParser {
             // the shape vanishes). Per the SVG error rule an invalid transform
             // list is ignored entirely (identity), so one non-finite argument
             // invalidates the whole attribute rather than the single function.
-            val args = fnMatch.groupValues[2].split(Regex("""[\s,]+"""))
-                .mapNotNull { it.toFloatOrNull() }
-            if (args.any { !it.isFinite() }) return null
+            val tokens = fnMatch.groupValues[2].trim().split(Regex("""[\s,]+""")).filter { it.isNotEmpty() }
+            val args = ArrayList<Float>(tokens.size)
+            for (tok in tokens) {
+                val f = tok.toFloatOrNull()
+                if (f == null || !f.isFinite()) return null
+                args.add(f)
+            }
             val step = Matrix()
             when (fn) {
                 "translate" -> step.setTranslate(args.getOrElse(0) { 0f }, args.getOrElse(1) { 0f })
@@ -1706,7 +1726,9 @@ class EntropicSwitch(
     // announced only the label with no on/off. The description carries the state
     // and refreshes (with a spoken announcement) on every toggle.
     private fun updateA11yDescription() {
-        contentDescription = "$label, ${if (isChecked) "on" else "off"}"
+        val state = if (isChecked) "on" else "off"
+        contentDescription = "$label, $state"
+        stateDescription = state
     }
 
     private var thumbAnimator: ValueAnimator? = null
@@ -1715,7 +1737,6 @@ class EntropicSwitch(
         if (isChecked == checked) return
         isChecked = checked
         updateA11yDescription()
-        announceForAccessibility("$label ${if (checked) "on" else "off"}")
         // Cancel the previous toggle's animator so rapid taps can't run two concurrent
         // 120ms animations writing thumbProgress to conflicting values each frame.
         thumbAnimator?.cancel()

@@ -71,6 +71,22 @@ object DatumTokens {
     val STOP: Int = Color.parseColor(HEX_STOP)
     val SCRIM: Int = Color.parseColor(HEX_SCRIM)
 
+    val PAPER_GROUND: Int = Color.parseColor(HEX_PAPER_GROUND)
+    val PAPER_WELL: Int = Color.parseColor(HEX_PAPER_WELL)
+    val PAPER_PLATE: Int = Color.parseColor(HEX_PAPER_PLATE)
+    val PAPER_PLATE_HOVER: Int = Color.parseColor(HEX_PAPER_PLATE_HOVER)
+    val PAPER_RULE: Int = Color.parseColor(HEX_PAPER_RULE)
+    val PAPER_RULE_ACTIVE: Int = Color.parseColor(HEX_PAPER_RULE_ACTIVE)
+    val PAPER_INK: Int = Color.parseColor(HEX_PAPER_INK)
+    val PAPER_INK_SECONDARY: Int = Color.parseColor(HEX_PAPER_INK_SECONDARY)
+    val PAPER_INK_MUTED: Int = Color.parseColor(HEX_PAPER_INK_MUTED)
+    val PAPER_SIGNAL: Int = Color.parseColor(HEX_PAPER_SIGNAL)
+    val PAPER_SIGNAL_WASH: Int = Color.parseColor(HEX_PAPER_SIGNAL_WASH)
+    val PAPER_PROVEN: Int = Color.parseColor(HEX_PAPER_PROVEN)
+    val PAPER_CAUTION: Int = Color.parseColor(HEX_PAPER_CAUTION)
+    val PAPER_STOP: Int = Color.parseColor(HEX_PAPER_STOP)
+    val PAPER_SCRIM: Int = Color.parseColor(HEX_PAPER_SCRIM)
+
     // Spatial constants (dp)
     const val RAIL_HEIGHT_PHONE_DP = 40
     const val RAIL_HEIGHT_TV_DP = 54
@@ -98,14 +114,7 @@ object DatumTokens {
         strokeColor: Int = Color.TRANSPARENT,
         strokeDp: Float = 0f,
         radiusDp: Float = RADIUS_SEAM_DP
-    ): GradientDrawable = GradientDrawable().apply {
-        shape = GradientDrawable.RECTANGLE
-        setColor(fillColor)
-        cornerRadius = context.dpF(radiusDp.coerceIn(RADIUS_SEAM_DP, RADIUS_BUTTON_DP))
-        if (strokeDp > 0f && strokeColor != Color.TRANSPARENT) {
-            setStroke(context.dpF(strokeDp).toInt().coerceAtLeast(1), strokeColor)
-        }
-    }
+    ): GradientDrawable = DatumDrawables.flatPlate(context, fillColor, strokeColor, strokeDp, radiusDp)
 
     /**
      * Computes a flat tint wash matching the active signal accent (zero glow),
@@ -116,33 +125,33 @@ object DatumTokens {
         return Color.argb(alpha, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor))
     }
 
-    fun isLightTheme(theme: ThemeState): Boolean = isLightColor(safeColor(theme.canvasBg))
+    fun isLightTheme(theme: ThemeState): Boolean = isLightColor(safeColor(theme.canvasBg, GROUND))
 
     fun groundColor(theme: ThemeState): Int = safeColor(theme.canvasBg, GROUND)
 
     fun wellColor(theme: ThemeState): Int =
-        safeColor(theme.capsuleBg, if (isLightTheme(theme)) Color.parseColor(HEX_PAPER_WELL) else WELL)
+        safeColor(theme.capsuleBg, if (isLightTheme(theme)) PAPER_WELL else WELL)
 
     fun plateColor(theme: ThemeState): Int =
-        safeColor(theme.surfaceBg, if (isLightTheme(theme)) Color.parseColor(HEX_PAPER_PLATE) else PLATE)
+        safeColor(theme.surfaceBg, if (isLightTheme(theme)) PAPER_PLATE else PLATE)
 
     fun ruleColor(theme: ThemeState): Int =
-        safeColor(theme.border, if (isLightTheme(theme)) Color.parseColor(HEX_PAPER_RULE) else RULE)
+        safeColor(theme.border, if (isLightTheme(theme)) PAPER_RULE else RULE)
 
     fun ruleActiveColor(theme: ThemeState): Int =
-        if (isLightTheme(theme)) Color.parseColor(HEX_PAPER_RULE_ACTIVE) else RULE_ACTIVE
+        if (isLightTheme(theme)) PAPER_RULE_ACTIVE else RULE_ACTIVE
 
     fun inkColor(theme: ThemeState): Int =
-        safeColor(theme.textPrimary, if (isLightTheme(theme)) Color.parseColor(HEX_PAPER_INK) else INK)
+        safeColor(theme.textPrimary, if (isLightTheme(theme)) PAPER_INK else INK)
 
     fun inkSecondaryColor(theme: ThemeState): Int =
-        safeColor(theme.textMuted, if (isLightTheme(theme)) Color.parseColor(HEX_PAPER_INK_SECONDARY) else INK_SECONDARY)
+        safeColor(theme.textMuted, if (isLightTheme(theme)) PAPER_INK_SECONDARY else INK_SECONDARY)
 
     fun inkMutedColor(theme: ThemeState): Int =
-        if (isLightTheme(theme)) Color.parseColor(HEX_PAPER_INK_MUTED) else INK_MUTED
+        if (isLightTheme(theme)) PAPER_INK_MUTED else INK_MUTED
 
     fun signalColor(theme: ThemeState): Int =
-        safeColor(theme.accent, if (isLightTheme(theme)) Color.parseColor(HEX_PAPER_SIGNAL) else SIGNAL)
+        safeColor(theme.accent, if (isLightTheme(theme)) PAPER_SIGNAL else SIGNAL)
 
     fun signalWashColor(theme: ThemeState): Int =
         signalWashFor(signalColor(theme), isLightTheme(theme))
@@ -151,17 +160,19 @@ object DatumTokens {
      * Resolves a semantic status color that respects light ("Drafting Paper") vs dark polarity.
      */
     fun provenColor(theme: ThemeState): Int =
-        if (isLightTheme(theme)) Color.parseColor(HEX_PAPER_PROVEN) else PROVEN
+        if (isLightTheme(theme)) PAPER_PROVEN else PROVEN
 
     fun cautionColor(theme: ThemeState): Int =
-        if (isLightTheme(theme)) Color.parseColor(HEX_PAPER_CAUTION) else CAUTION
+        safeColor(theme.accentSecondary, if (isLightTheme(theme)) PAPER_CAUTION else CAUTION)
 
     fun stopColor(theme: ThemeState): Int =
-        if (isLightTheme(theme)) Color.parseColor(HEX_PAPER_STOP) else STOP
+        if (isLightTheme(theme)) PAPER_STOP else STOP
 
     fun hoverPlateColor(theme: ThemeState): Int =
-        if (isLightTheme(theme)) Color.parseColor(HEX_PAPER_PLATE_HOVER) else PLATE_HOVER
+        if (isLightTheme(theme)) PAPER_PLATE_HOVER else PLATE_HOVER
 
-    fun scrimColor(theme: ThemeState): Int =
-        if (isLightTheme(theme)) Color.argb(0x66, 0x17, 0x18, 0x1A) else Color.argb(0x8A, 0x00, 0x00, 0x00)
+    fun scrimColor(theme: ThemeState): Int {
+        val base = if (isLightTheme(theme)) PAPER_INK else Color.BLACK
+        return withAlpha(base, theme.scrimStrength)
+    }
 }

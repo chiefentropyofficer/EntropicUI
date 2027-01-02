@@ -115,7 +115,8 @@ data class CastScanResult(
     val ssid: String,
     val devices: List<CastDiscoveredDevice>,
     val savedCasts: List<CastSavedProfile>,
-    val error: CastUiError? = null
+    val error: CastUiError? = null,
+    val callFailed: Boolean = false
 )
 
 data class CastWinnerLink(
@@ -139,14 +140,16 @@ data class CastSolveResult(
     val ok: Boolean,
     val ssid: String,
     val winner: CastWinnerLink? = null,
-    val error: CastUiError? = null
+    val error: CastUiError? = null,
+    val callFailed: Boolean = false
 )
 
 data class CastStartResult(
     val ok: Boolean,
     val needsPermission: Boolean = false,
     val permissionPendingIntent: android.app.PendingIntent? = null,
-    val error: CastUiError? = null
+    val error: CastUiError? = null,
+    val callFailed: Boolean = false
 )
 
 object EntropicCastBridge {
@@ -321,7 +324,8 @@ object EntropicCastBridge {
                     explanation = "EntropicCast could not scan your local Wi-Fi network.",
                     fixAction = FIX_RETRY,
                     fixLabel = "Retry"
-                )
+                ),
+                callFailed = true
             )
         val devices = parseDevices(bundle.getString("devices_json"))
         return CastScanResult(
@@ -348,7 +352,8 @@ object EntropicCastBridge {
                     explanation = "EntropicCast did not finish probing this display.",
                     fixAction = FIX_RETRY,
                     fixLabel = "Retry"
-                )
+                ),
+                callFailed = true
             )
         val winnerStr = bundle.getString("winner_json").orEmpty()
         val winner = if (winnerStr.isNotBlank()) parseWinner(winnerStr) else null
@@ -371,7 +376,8 @@ object EntropicCastBridge {
                     explanation = "EntropicCast could not start mirroring right now.",
                     fixAction = FIX_RETRY,
                     fixLabel = "Retry"
-                )
+                ),
+                callFailed = true
             )
         // EntropicCast P-2 contract: a first-time headless start returns ok=true with
         // needs_permission=true plus a permission_pending_intent that the FOREGROUND

@@ -123,7 +123,7 @@ data class ThemeState(
 
     companion object {
         fun fromJson(o: JSONObject): ThemeState = ThemeState(
-            name = o.optString("name", "Datum Graphite").take(40).ifBlank { "Custom" },
+            name = o.optString("name", "Datum Graphite").trim().take(40).ifBlank { "Custom" },
             canvasBg = validHexOr(o.optString("canvasBg"), DatumTokens.HEX_GROUND),
             canvasBgEnd = validHexOr(o.optString("canvasBgEnd"), DatumTokens.HEX_GROUND),
             canvasImageFile = o.optString("canvasImageFile", ""),
@@ -355,12 +355,18 @@ data class WorkspaceGridConfig(
     fun pruned(): WorkspaceGridConfig {
         if (cells.isEmpty()) return this
         val kept = LinkedHashMap<String, GridCellSpec>()
+        var changed = false
         for (r in 0 until rows) {
             for (c in 0 until cols) {
-                cells["$r,$c"]?.let { kept["$r,$c"] = it }
+                cells["$r,$c"]?.let { cell ->
+                    val prunedCell = cell.pruned()
+                    if (prunedCell !== cell) changed = true
+                    kept["$r,$c"] = prunedCell
+                }
             }
         }
-        return if (kept.size == cells.size) this else copy(cells = kept)
+        if (kept.size != cells.size) changed = true
+        return if (!changed) this else copy(cells = kept)
     }
 
     fun toJson(): JSONObject = JSONObject().apply {
@@ -742,11 +748,12 @@ object ActiveProfileCache {
     var active: ScaleProfileMode = ScaleProfileMode.PHONE
 }
 
-class EntropicStore(private val context: Context) {
-    private val themeFile = File(context.filesDir, "ThemeState.json")
-    private val layoutFile = File(context.filesDir, "LayoutState.json")
-    private val customThemesFile = File(context.filesDir, "CustomThemes.json")
-    private val studioRevertFile = File(context.filesDir, "ThemeStudioRevert.json")
+class EntropicStore(context: Context) {
+    private val context: Context = context.applicationContext
+    private val themeFile = File(this.context.filesDir, "ThemeState.json")
+    private val layoutFile = File(this.context.filesDir, "LayoutState.json")
+    private val customThemesFile = File(this.context.filesDir, "CustomThemes.json")
+    private val studioRevertFile = File(this.context.filesDir, "ThemeStudioRevert.json")
     private val handler = Handler(Looper.getMainLooper())
     private val undoStack = ArrayDeque<Pair<ThemeState, LayoutState>>()
     private val listeners = java.util.concurrent.CopyOnWriteArraySet<() -> Unit>()
@@ -780,15 +787,24 @@ class EntropicStore(private val context: Context) {
     private val ioWriter = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
         Thread(r, "entropic-store-io").apply { isDaemon = true }
     }
+    @Volatile
+    private var writerShutdown = false
     private val saveSeq = java.util.concurrent.atomic.AtomicLong(0L)
 
     private val saveRunnable = Runnable { saveAsync() }
 
     private fun saveAsync() {
+        if (writerShutdown) return
         val seq = saveSeq.incrementAndGet()
         val themeJson = theme.toJson().toString(2)
         val layoutJson = layout.toJson().toString(2)
-        ioWriter.execute { writeIfCurrent(seq, themeJson, layoutJson) }
+        runCatching { ioWriter.execute { writeIfCurrent(seq, themeJson, layoutJson) } }
+    }
+
+    fun shutdown() {
+        writerShutdown = true
+        flushNow()
+        ioWriter.shutdown()
     }
 
     @Synchronized
@@ -1153,14 +1169,16 @@ class EntropicStore(private val context: Context) {
         // form for both flavors (pkg/activity for plain apps, the canonical
         // entropic-distro:<id> for distros).
         val canon = resolvedDockIdentity(launchKey)
-        val identities = layout.dockPackages.map { resolvedDockIdentity(it) }
-        val currentlyPinned = identities.contains(canon)
+        var pinnedNow = false
         updateLayout(recordUndo = true) { st ->
+            val identities = st.dockPackages.map { resolvedDockIdentity(it) }
+            val currentlyPinned = identities.contains(canon)
             val next = st.dockPackages.filterIndexed { idx, _ -> identities[idx] != canon }.toMutableList()
             if (!currentlyPinned) next.add(canon)
-            st.copy(dockPackages = next, dockEnabled = true)
+            pinnedNow = !currentlyPinned
+            st.copy(dockPackages = next, dockEnabled = if (pinnedNow) true else st.dockEnabled)
         }
-        return !currentlyPinned
+        return pinnedNow
     }
 
     /**
@@ -1234,7 +1252,11 @@ class EntropicStore(private val context: Context) {
             // (v/2) — the reset must restore it or sub-grid tiles keep their rounding
             // while hero tiles go sharp (a visibly half-reset section with no other
             // control able to fix the remainder).
-            "grid" -> th.copy(heroCornerDp = 0, quadrantCornerDp = 0, scrimStrength = 128)
+            "grid" -> th.copy(
+                heroCornerDp = 0,
+                quadrantCornerDp = 0,
+                scrimStrength = if (DatumTokens.isLightTheme(th)) 96 else 128
+            )
             "dock" -> th.copy(dockAlpha = 255, dockCornerDp = 0)
             "system" -> th.copy(canvasDimAlpha = 110, surfaceAlpha = 255)
             else -> th
@@ -1252,20 +1274,30 @@ class EntropicStore(private val context: Context) {
     fun exportLayoutJson(): String = layout.toJson().toString(2)
 
     fun importThemeJson(raw: String): Result<ThemeState> = runCatching {
-        val parsed = ThemeState.fromJson(JSONObject(raw.trim()))
+        val obj = JSONObject(raw.trim())
+        val schema = obj.optString("schema", "")
+        require(schema == "entropic_theme_v1") {
+            "Expected schema 'entropic_theme_v1', got '${schema.ifBlank { "<missing>" }}'"
+        }
+        val parsed = ThemeState.fromJson(obj)
         pushUndoSnapshot()
         theme = parsed
         notifyListeners()
-        writeAtomicNow()
+        check(writeAtomicNow()) { "Failed to persist imported theme to disk" }
         parsed
     }
 
     fun importLayoutJson(raw: String): Result<LayoutState> = runCatching {
-        val parsed = LayoutState.fromJson(JSONObject(raw.trim()))
+        val obj = JSONObject(raw.trim())
+        val schema = obj.optString("schema", "")
+        require(schema == "entropic_layout_v2") {
+            "Expected schema 'entropic_layout_v2', got '${schema.ifBlank { "<missing>" }}'"
+        }
+        val parsed = LayoutState.fromJson(obj)
         pushUndoSnapshot()
         publishLayout(parsed)
         notifyListeners()
-        writeAtomicNow()
+        check(writeAtomicNow()) { "Failed to persist imported layout to disk" }
         parsed
     }
 
@@ -1282,17 +1314,18 @@ class EntropicStore(private val context: Context) {
         writeAtomicNow()
     }
 
-    private fun writeAtomicNow() {
+    @Synchronized
+    private fun writeAtomicNow(): Boolean {
         // Round-9 M-1: bump FIRST so EVERY synchronous write — JSON imports, teardown
         // flushes, the studio-revert restore — invalidates queued async saves: a task
         // enqueued before this write fails its seq re-check in writeIfCurrent and
-        // aborts instead of regressing the just-persisted state. A task already past
-        // its check holds the store monitor across its whole document pair (and each
-        // atomicWrite below serializes on the same monitor), so this write lands
-        // after it and the newest state wins on disk.
+        // aborts instead of regressing the just-persisted state. Holding the store
+        // monitor across the whole document pair ensures ThemeState.json and
+        // LayoutState.json never interleave with another writer.
         saveSeq.incrementAndGet()
-        atomicWrite(themeFile, theme.toJson().toString(2))
-        atomicWrite(layoutFile, layout.toJson().toString(2))
+        val okTheme = atomicWrite(themeFile, theme.toJson().toString(2))
+        val okLayout = atomicWrite(layoutFile, layout.toJson().toString(2))
+        return okTheme && okLayout
     }
 
     private fun writeCustomThemesNow() {
@@ -1301,26 +1334,29 @@ class EntropicStore(private val context: Context) {
     }
 
     @Synchronized
-    private fun atomicWrite(target: File, content: String) {
-        runCatching {
-            val tmp = File(target.parentFile, "${target.name}.tmp")
-            tmp.writeText(content)
-            if (!tmp.renameTo(target)) {
-                target.writeText(content)
-                tmp.delete()
-            }
+    private fun atomicWrite(target: File, content: String): Boolean = runCatching {
+        val tmp = File(target.parentFile, "${target.name}.tmp")
+        tmp.writeText(content)
+        if (!tmp.renameTo(target)) {
+            target.writeText(content)
+            tmp.delete()
         }
-    }
+        true
+    }.onFailure { err ->
+        android.util.Log.w("EntropicStore", "atomicWrite failed for ${target.name}: ${err.message}")
+    }.getOrDefault(false)
 }
 
 private fun validHexOr(raw: String?, fallback: String): String {
     if (raw.isNullOrBlank()) return fallback
-    return if (runCatching { Color.parseColor(raw.trim()) }.isSuccess) raw.trim() else fallback
+    val parsed = runCatching { Color.parseColor(raw.trim()) }.getOrNull() ?: return fallback
+    return colorToHex(parsed)
 }
 
 private fun validOptionalHex(raw: String?): String {
     if (raw.isNullOrBlank()) return ""
-    return if (runCatching { Color.parseColor(raw.trim()) }.isSuccess) raw.trim() else ""
+    val parsed = runCatching { Color.parseColor(raw.trim()) }.getOrNull() ?: return ""
+    return colorToHex(parsed)
 }
 
 fun safeColor(hex: String, fallback: Int = Color.DKGRAY): Int {
@@ -1349,7 +1385,7 @@ fun isLightColor(color: Int): Boolean {
     return lum > 150.0
 }
 
-fun Context.dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+fun Context.dp(value: Int): Int = kotlin.math.round(value * resources.displayMetrics.density).toInt()
 fun Context.dpF(value: Float): Float = value * resources.displayMetrics.density
 fun Context.spF(value: Float): Float =
     TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, value, resources.displayMetrics)

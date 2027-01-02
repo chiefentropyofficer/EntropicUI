@@ -248,7 +248,7 @@ class TileCardView(
                 textSize = 10f
                 typeface = Typeface.MONOSPACE
                 fontFeatureSettings = "tnum"
-                setTextColor(mutedFg)
+                setTextColor(DatumTokens.inkSecondaryColor(theme))
                 setPadding(context.dp(5), context.dp(1), context.dp(5), context.dp(1))
                 background = DatumDrawables.flatPlate(
                     context = context,
@@ -474,7 +474,9 @@ class FloatingDockView(
         // Apps button for left/right (and floating) docks
         val appsBtn = TextView(context).apply {
             text = "Apps"
-            textSize = 11f
+            textSize = if (dockConfig.dockIconDp < 32) 8.5f else 11f
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             setTextColor(DatumTokens.inkColor(theme))
             gravity = Gravity.CENTER
@@ -581,8 +583,8 @@ class FloatingDockView(
             }
             val dotGravity = when (dockConfig.dockPosition) {
                 DockPosition.BOTTOM -> Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-                DockPosition.LEFT -> Gravity.START or Gravity.CENTER_VERTICAL
-                DockPosition.RIGHT -> Gravity.END or Gravity.CENTER_VERTICAL
+                DockPosition.LEFT -> Gravity.LEFT or Gravity.CENTER_VERTICAL
+                DockPosition.RIGHT -> Gravity.RIGHT or Gravity.CENTER_VERTICAL
             }
             itemContainer.addView(tickView, FrameLayout.LayoutParams(tickW, tickH, dotGravity))
 

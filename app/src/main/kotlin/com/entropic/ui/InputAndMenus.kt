@@ -111,7 +111,10 @@ object AppCatalog {
         }
     }
 
+    private val catalogGen = java.util.concurrent.atomic.AtomicInteger(0)
+
     fun invalidate() {
+        catalogGen.incrementAndGet()
         snapshot = null
     }
 
@@ -136,13 +139,18 @@ object AppCatalog {
      * matter which of the two concurrent cold-start loads lands last.
      */
     fun prewarm(context: Context) {
-        if (snapshot != null) return
+        if (snapshot != null || backgroundLoadInFlight) return
+        backgroundLoadInFlight = true
         val appCtx = context.applicationContext
         prewarmPool.execute {
-            if (snapshot == null) {
-                EntropicLinuxBridge.probeSnapshot(appCtx)
-                loadLaunchableApps(appCtx, forceReload = true)
-                notifyCatalogLoaded()
+            try {
+                if (snapshot == null) {
+                    EntropicLinuxBridge.probeSnapshot(appCtx)
+                    loadLaunchableApps(appCtx, forceReload = true)
+                    notifyCatalogLoaded()
+                }
+            } finally {
+                backgroundLoadInFlight = false
             }
         }
     }
@@ -329,11 +337,13 @@ object AppCatalog {
                 .thenBy { it.label.lowercase(Locale.getDefault()) }
         )
 
-        val nextSnapshot = CatalogSnapshot(result, ConcurrentHashMap(keyMap))
-        snapshot = nextSnapshot
-        // A fresh enumeration is the one point where a previously-absent key can have
-        // come back (install/enable/alias change) — drop the definitive-miss marks.
-        knownMissingKeys.clear()
+        if (loadGen == catalogGen.get()) {
+            val nextSnapshot = CatalogSnapshot(result, ConcurrentHashMap(keyMap))
+            snapshot = nextSnapshot
+            // A fresh enumeration is the one point where a previously-absent key can have
+            // come back (install/enable/alias change) — drop the definitive-miss marks.
+            knownMissingKeys.clear()
+        }
         return result
     }
 
@@ -380,8 +390,11 @@ object AppCatalog {
                     }
                 }.getOrElse { err ->
                     // Round-14 L-11 twin: a definitively dead component marks itself so
-                    // repeated renders of the same dead alias stop re-querying.
-                    if (err is PackageManager.NameNotFoundException) knownMissingKeys.add(key)
+                    // repeated renders of the same dead alias stop re-querying — EXCEPT
+                    // when it maps to a deployed EntropicLinux distro (which falls back below).
+                    if (err is PackageManager.NameNotFoundException && resolvedDistroId.isBlank()) {
+                        knownMissingKeys.add(key)
+                    }
                     null
                 }
                 if (ai != null) {
@@ -443,10 +456,10 @@ object AppCatalog {
 
     fun launch(context: Context, launchKey: String) {
         if (launchKey.isBlank()) return
-        recordRecent(context, launchKey)
 
         // 1. Direct EntropicLinux distro launch key
         if (EntropicLinuxBridge.isDistroLaunchKey(launchKey)) {
+            recordRecent(context, launchKey)
             EntropicLinuxBridge.launchDistro(context, EntropicLinuxBridge.extractDistroId(launchKey))
             return
         }
@@ -461,13 +474,17 @@ object AppCatalog {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
                 }
                 val launched = runCatching { context.startActivity(explicit); true }.getOrDefault(false)
-                if (launched) return
+                if (launched) {
+                    recordRecent(context, launchKey)
+                    return
+                }
 
                 // If an EntropicLinux alias was toggled off, still launch via trampoline seamlessly
                 val distroId = EntropicLinuxBridge.resolveDistroIdForComponent(
                     context, cn.packageName, cn.className
                 )
                 if (!distroId.isNullOrBlank()) {
+                    recordRecent(context, launchKey)
                     EntropicLinuxBridge.launchDistro(context, distroId)
                     return
                 }
@@ -479,9 +496,11 @@ object AppCatalog {
         val launchIntent = context.packageManager.getLaunchIntentForPackage(pkg)
         if (launchIntent != null) {
             launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            runCatching { context.startActivity(launchIntent) }.onFailure {
-                Toast.makeText(context, "Unable to launch $pkg", Toast.LENGTH_SHORT).show()
-            }
+            runCatching { context.startActivity(launchIntent) }
+                .onSuccess { recordRecent(context, launchKey) }
+                .onFailure {
+                    Toast.makeText(context, "Unable to launch $pkg", Toast.LENGTH_SHORT).show()
+                }
         } else {
             Toast.makeText(context, "App unavailable: $pkg", Toast.LENGTH_SHORT).show()
         }
@@ -571,10 +590,15 @@ fun View.attachDesktopContextMenu(onRightClick: (rawX: Float, rawY: Float) -> Un
 
     isLongClickable = true
     setOnTouchListener { _, event ->
-        if (event.actionMasked == MotionEvent.ACTION_DOWN || event.actionMasked == MotionEvent.ACTION_MOVE) {
-            lastTouchX = event.rawX
-            lastTouchY = event.rawY
-            hasTouchPoint = true
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+                lastTouchX = event.rawX
+                lastTouchY = event.rawY
+                hasTouchPoint = true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                hasTouchPoint = false
+            }
         }
         false
     }
@@ -839,6 +863,7 @@ object DesktopContextMenu {
         popup.contentView = escDismissibleContainer(popup, scrollWrapper)
         popup.isOutsideTouchable = true
         popup.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        popup.setOnDismissListener { if (activePopup === popup) activePopup = null }
         popup.showAtLocation(anchorRoot, Gravity.NO_GRAVITY, x, y)
         activePopup = popup
     }
@@ -932,6 +957,7 @@ object DesktopPopovers {
         popup.contentView = escDismissibleContainer(popup, card)
         popup.isOutsideTouchable = true
         popup.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        popup.setOnDismissListener { if (activePopup === popup) activePopup = null }
         popup.showAtLocation(anchorRoot, Gravity.NO_GRAVITY, clampedX, clampedY)
         activePopup = popup
         return popup
@@ -985,10 +1011,22 @@ object DesktopPopovers {
         titleStack.addView(badgeSubtitle)
         header.addView(titleStack)
         var muteBtn: TextView? = null
+        fun styleMuteBtn(muted: Boolean) {
+            val th = store.theme
+            val accentCol = safeColor(th.accent)
+            muteBtn?.text = if (muted) "Unmute" else "Mute"
+            muteBtn?.setTextColor(if (muted) accentCol else safeColor(th.textPrimary))
+            muteBtn?.background = DatumDrawables.flatPlate(
+                context = context,
+                bgColor = if (muted) DatumTokens.signalWashFor(accentCol, DatumTokens.isLightTheme(th)) else DatumTokens.wellColor(th),
+                strokeColor = if (muted) accentCol else DatumTokens.ruleColor(th),
+                strokeDp = DatumTokens.RULE_STROKE_DP,
+                radiusDp = DatumTokens.RADIUS_BUTTON_DP
+            )
+        }
         muteBtn = makeChipBtn(context, theme, if (rt.isMuted) "Unmute" else "Mute", accent = rt.isMuted) {
             hardware.toggleMute()
-            val muted = store.runtime.isMuted
-            muteBtn?.text = if (muted) "Unmute" else "Mute"
+            styleMuteBtn(store.runtime.isMuted)
         }
         header.addView(muteBtn)
         box.addView(header)
@@ -1132,10 +1170,11 @@ object DesktopPopovers {
             // The chip styling mirrors makeChipBtn's idle appearance for both states.
             val chipTheme = store.theme
             val chipAccentCol = safeColor(chipTheme.accent)
+            styleMuteBtn(liveRt.isMuted)
             sinkButtons.forEach { (btn, sink) ->
                 val activeSink = liveRt.activeAudioSink == sink
                 btn.alpha = if (canRouteNow || activeSink) 1f else 0.55f
-                btn.background = sinkChipBackground(sink, hovered = false)
+                btn.background = sinkChipBackground(sink, hovered = btn.isHovered)
                 btn.setTextColor(if (activeSink) chipAccentCol else safeColor(chipTheme.textPrimary))
             }
         }
@@ -1144,7 +1183,10 @@ object DesktopPopovers {
         val routeStateListener: () -> Unit = { renderRouteState() }
         store.addListener(routeStateListener)
         val popup = showAnchored(context, anchorRoot, anchorView, theme, widthDp = 300, content = box)
-        popup.setOnDismissListener { store.removeListener(routeStateListener) }
+        popup.setOnDismissListener {
+            if (activePopup === popup) activePopup = null
+            store.removeListener(routeStateListener)
+        }
     }
 
     fun showEntropicLinuxPopover(
@@ -1562,7 +1604,10 @@ object DesktopPopovers {
         })
 
         val popup = showAnchored(context, anchorRoot, anchorView, theme, widthDp = 280, content = box)
-        popup.setOnDismissListener { store.removeListener(btListener) }
+        popup.setOnDismissListener {
+            if (activePopup === popup) activePopup = null
+            store.removeListener(btListener)
+        }
     }
 
     fun showClockPopover(
@@ -1729,6 +1774,7 @@ object AudioSetupWizardModal {
         val dialog = entropicModalDialog(context) // L-2: tracked for teardown
         val theme = store.theme
 
+        var onDoneFired = false
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             val pad = context.dp(18)
@@ -2081,7 +2127,13 @@ object AudioSetupWizardModal {
             }
         }
         store.addListener(privilegesListener)
-        dialog.setOnDismissListener { store.removeListener(privilegesListener) }
+        dialog.setOnDismissListener {
+            store.removeListener(privilegesListener)
+            if (!onDoneFired) {
+                onDoneFired = true
+                onDone()
+            }
+        }
 
         val footer = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -2096,7 +2148,6 @@ object AudioSetupWizardModal {
             hardware.refreshPrivilegesAsync()
             hardware.refreshAudioState()
             dialog.dismiss()
-            onDone()
         })
         root.addView(footer)
 

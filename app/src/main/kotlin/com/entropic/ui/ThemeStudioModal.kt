@@ -92,8 +92,8 @@ object HarmonicThemeGenerator {
         // (DatumTokens.isLightTheme decides by canvasBg, not surfaceBg) or mixed
         // themes can end up with white ink on a light canvas.
         val canvasIsLight = isLightColor(safeColor(canvasBgHex))
-        val textPrimaryHex = if (canvasIsLight) DatumTokens.HEX_GROUND else DatumTokens.HEX_INK
-        val textMutedHex = DatumTokens.HEX_INK_MUTED
+        val textPrimaryHex = if (canvasIsLight) DatumTokens.HEX_PAPER_INK else DatumTokens.HEX_INK
+        val textMutedHex = if (canvasIsLight) DatumTokens.HEX_PAPER_INK_SECONDARY else DatumTokens.HEX_INK_SECONDARY
 
         val surfaceInt = safeColor(surfaceBgHex)
 
@@ -177,12 +177,14 @@ class SkeletonHomePreviewView(
         }
         wallpaperBmp = AssetRepository.getCachedBitmap(file)
         if (wallpaperBmp == null) {
+            val syncCall = arrayOf(true)
             AssetRepository.loadBackdropBitmap(context, file, maxWidthPx = 640) { bmp ->
-                if (loadedWallpaperName == file && isAttachedToWindow) {
+                if (loadedWallpaperName == file && (syncCall[0] || isAttachedToWindow)) {
                     wallpaperBmp = bmp
                     invalidate()
                 }
             }
+            syncCall[0] = false
         }
     }
 
@@ -491,6 +493,15 @@ object ThemeStudioModal {
             liveBtnRef?.setTextColor(
                 if (livePreviewDesktop) safeColor(chromeTheme.accent) else safeColor(chromeTheme.textMuted)
             )
+            val isLight = DatumTokens.isLightTheme(chromeTheme)
+            val sig = DatumTokens.signalColor(chromeTheme)
+            liveBtnRef?.background = DatumDrawables.flatPlate(
+                context = context,
+                bgColor = if (livePreviewDesktop) DatumTokens.signalWashFor(sig, isLight) else DatumTokens.plateColor(chromeTheme),
+                strokeColor = if (livePreviewDesktop) sig else DatumTokens.ruleColor(chromeTheme),
+                strokeDp = DatumTokens.RULE_STROKE_DP,
+                radiusDp = DatumTokens.RADIUS_BUTTON_DP
+            )
             if (livePreviewDesktop) {
                 store.updateTheme(recordUndo = false) { draft }
             } else {
@@ -759,8 +770,8 @@ object ThemeStudioModal {
                                 darkMode = !canvasLight
                                 draft.copy(
                                     canvasBg = clean,
-                                    textPrimary = if (canvasLight) DatumTokens.HEX_GROUND else DatumTokens.HEX_INK,
-                                    textMuted = DatumTokens.HEX_INK_MUTED
+                                    textPrimary = if (canvasLight) DatumTokens.HEX_PAPER_INK else DatumTokens.HEX_INK,
+                                    textMuted = if (canvasLight) DatumTokens.HEX_PAPER_INK_SECONDARY else DatumTokens.HEX_INK_SECONDARY
                                 )
                             }
                             "canvasBgEnd" -> draft.copy(canvasBgEnd = clean)
@@ -768,8 +779,8 @@ object ThemeStudioModal {
                                 val canvasLight = isLightColor(safeColor(draft.canvasBg))
                                 draft.copy(
                                     surfaceBg = clean,
-                                    textPrimary = if (canvasLight) DatumTokens.HEX_GROUND else DatumTokens.HEX_INK,
-                                    textMuted = DatumTokens.HEX_INK_MUTED
+                                    textPrimary = if (canvasLight) DatumTokens.HEX_PAPER_INK else DatumTokens.HEX_INK,
+                                    textMuted = if (canvasLight) DatumTokens.HEX_PAPER_INK_SECONDARY else DatumTokens.HEX_INK_SECONDARY
                                 )
                             }
                             "accent" -> draft.copy(accent = clean)
@@ -800,7 +811,7 @@ object ThemeStudioModal {
                     background = GradientDrawable().apply {
                         setColor(safeColor(hex))
                         cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
-                        setStroke(context.dp(1), Color.argb(90, 255, 255, 255))
+                        setStroke(context.dp(1), DatumTokens.ruleColor(chromeTheme))
                     }
                     layoutParams = LinearLayout.LayoutParams(context.dp(26), context.dp(26)).apply {
                         marginEnd = context.dp(10)
@@ -1045,7 +1056,7 @@ object ThemeStudioModal {
         wallpaperBtn.setOnClickListener {
             BackdropBrowserModal.show(
                 context = context,
-                theme = draft,
+                theme = chromeTheme,
                 titleText = "Home Screen Wallpaper",
                 allowTransparent = false,
                 onPickLocalFile = {
@@ -1069,8 +1080,8 @@ object ThemeStudioModal {
                             canvasImageFile = "",
                             canvasBg = selection.hex,
                             canvasBgEnd = selection.hex,
-                            textPrimary = if (canvasLight) DatumTokens.HEX_GROUND else DatumTokens.HEX_INK,
-                            textMuted = if (canvasLight) DatumTokens.HEX_PAPER_INK_SECONDARY else DatumTokens.HEX_INK_MUTED
+                            textPrimary = if (canvasLight) DatumTokens.HEX_PAPER_INK else DatumTokens.HEX_INK,
+                            textMuted = if (canvasLight) DatumTokens.HEX_PAPER_INK_SECONDARY else DatumTokens.HEX_INK_SECONDARY
                         )
                     }
                     is BackdropSelection.Gradient -> {
@@ -1080,8 +1091,8 @@ object ThemeStudioModal {
                             canvasImageFile = "",
                             canvasBg = selection.startHex,
                             canvasBgEnd = selection.endHex,
-                            textPrimary = if (canvasLight) DatumTokens.HEX_GROUND else DatumTokens.HEX_INK,
-                            textMuted = if (canvasLight) DatumTokens.HEX_PAPER_INK_SECONDARY else DatumTokens.HEX_INK_MUTED
+                            textPrimary = if (canvasLight) DatumTokens.HEX_PAPER_INK else DatumTokens.HEX_INK,
+                            textMuted = if (canvasLight) DatumTokens.HEX_PAPER_INK_SECONDARY else DatumTokens.HEX_INK_SECONDARY
                         )
                     }
                     is BackdropSelection.ImageFile ->
@@ -1100,7 +1111,7 @@ object ThemeStudioModal {
                 initial = draft.name,
                 hint = "Theme name"
             ) { name ->
-                val clean = name.ifBlank { "Custom Theme" }
+                val clean = name.trim().take(40).ifBlank { "Custom Theme" }
                 fun commitSave() {
                     // Adopt the STORE-normalized theme (de-collided "(Custom)" suffix, 40-char
                     // truncation): keeping the pre-rename draft would diverge the active
@@ -1123,7 +1134,7 @@ object ThemeStudioModal {
                 // custom theme's name silently replaced its contents with no undo.
                 // Confirm that case; re-saving this session's own target updates it.
                 val existingOther = store.customThemes.firstOrNull {
-                    it.name.equals(clean, ignoreCase = true) && it.name != savedAsName
+                    it.name.equals(clean, ignoreCase = true) && !it.name.equals(savedAsName, ignoreCase = true)
                 }
                 if (existingOther != null) {
                     DesktopDialogs.showConfirmModal(
@@ -1142,7 +1153,6 @@ object ThemeStudioModal {
 
         applyBtn.setOnClickListener {
             appliedAndKept = true
-            store.updateTheme(recordUndo = false) { originalTheme }
             store.updateTheme(recordUndo = true) { draft }
             dialog.dismiss()
         }
@@ -1232,7 +1242,7 @@ object ThemeStudioModal {
                         cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                         setStroke(
                             context.dp(if (selected) 3 else 1),
-                            if (selected) safeColor(theme.accent) else Color.argb(95, 255, 255, 255)
+                            if (selected) safeColor(theme.accent) else DatumTokens.ruleColor(theme)
                         )
                     }
                     setOnClickListener {
@@ -1257,8 +1267,8 @@ object ThemeStudioModal {
             ).apply { topMargin = context.dp(14) }
         }
         val hexInput = android.widget.EditText(context).apply {
-            setText(currentHex.uppercase())
-            setSelection(currentHex.length)
+            setText(currentHex.uppercase(java.util.Locale.ROOT))
+            setSelection(text.length)
             hint = "#RRGGBB"
             textSize = 13.5f
             typeface = Typeface.MONOSPACE

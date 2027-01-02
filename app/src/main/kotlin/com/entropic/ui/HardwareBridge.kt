@@ -78,6 +78,12 @@ class EntropicAccessibilityService : AccessibilityService() {
         return true
     }
 
+    override fun onRebind(intent: Intent?) {
+        super.onRebind(intent)
+        instance = this
+        onConnectionChanged?.invoke(true)
+    }
+
     override fun onDestroy() {
         if (instance === this) instance = null
         onConnectionChanged?.invoke(false)
@@ -195,6 +201,7 @@ class HardwareBridge(
         // Main-thread writers (tryBegin / watchdog), pool-thread reader (finally) —
         // @Volatile for cross-thread visibility.
         @Volatile var busy = false
+        @Volatile private var isShutdown = false
         @Volatile private var generation = 0
         @Volatile private var activeWatchdog: Runnable? = null
 
@@ -205,13 +212,13 @@ class HardwareBridge(
 
         fun tryBegin(): Int? {
             return synchronized(this@GuardedDaemonPool) {
-                if (busy) return null
+                if (isShutdown || busy) return null
                 busy = true
                 val gen = ++generation
                 activeWatchdog?.let { mainHandler.removeCallbacks(it) }
                 val watchdog = Runnable {
                     val poisoned = synchronized(this@GuardedDaemonPool) {
-                        if (busy && generation == gen) {
+                        if (!isShutdown && busy && generation == gen) {
                             // Poisoned: swap the executor and release the guard. The
                             // generation bump invalidates the abandoned task's finally.
                             runCatching { executor.shutdownNow() }
@@ -239,27 +246,44 @@ class HardwareBridge(
         }
 
         fun execute(token: Int, task: () -> Unit) {
-            executor.execute {
-                try {
-                    task()
-                } finally {
-                    synchronized(this@GuardedDaemonPool) {
-                        if (generation == token) {
-                            activeWatchdog?.let { mainHandler.removeCallbacks(it) }
-                            activeWatchdog = null
-                            busy = false
+            val submitted = synchronized(this@GuardedDaemonPool) {
+                if (isShutdown || generation != token) return
+                runCatching {
+                    executor.execute {
+                        try {
+                            task()
+                        } finally {
+                            synchronized(this@GuardedDaemonPool) {
+                                if (generation == token) {
+                                    activeWatchdog?.let { mainHandler.removeCallbacks(it) }
+                                    activeWatchdog = null
+                                    busy = false
+                                }
+                            }
                         }
+                    }
+                }.isSuccess
+            }
+            if (!submitted) {
+                synchronized(this@GuardedDaemonPool) {
+                    if (generation == token) {
+                        activeWatchdog?.let { mainHandler.removeCallbacks(it) }
+                        activeWatchdog = null
+                        busy = false
                     }
                 }
             }
         }
 
         fun shutdown() {
-            activeWatchdog?.let { mainHandler.removeCallbacks(it) }
-            activeWatchdog = null
-            generation++
-            busy = false
-            runCatching { executor.shutdownNow() }
+            synchronized(this@GuardedDaemonPool) {
+                isShutdown = true
+                activeWatchdog?.let { mainHandler.removeCallbacks(it) }
+                activeWatchdog = null
+                generation++
+                busy = false
+                runCatching { executor.shutdownNow() }
+            }
         }
     }
 
@@ -288,6 +312,9 @@ class HardwareBridge(
     @Volatile private var dismissedDropName: String = ""
     @Volatile private var dismissedDropUri: String = ""
     @Volatile private var dismissedDropAtMs: Long = 0L
+    @Volatile private var latestFoundDropMtimeMs: Long = 0L
+    private val pendingAudioRefreshRunnable = Runnable { if (!destroyed) refreshAudioState() }
+    private val pendingCastRefreshRunnable = Runnable { if (!destroyed) refreshCastBridgeAsync() }
     private var linuxObserverRegistered = false
     private var castObserverRegistered = false
     // Round-17 M-4: true while the sensing stack (receivers, listeners, provider
@@ -550,11 +577,14 @@ class HardwareBridge(
             mediaRouter2?.registerRouteCallback({ r -> mainHandler.post(r) }, mediaRouteCallback, pref)
         }
         runCatching {
-            appCtx.contentResolver.registerContentObserver(
-                Settings.System.CONTENT_URI,
-                true,
-                volumeSettingsObserver
-            )
+            val volUri = Settings.System.getUriFor("volume_music")
+            if (volUri != null) {
+                appCtx.contentResolver.registerContentObserver(
+                    volUri,
+                    false,
+                    volumeSettingsObserver
+                )
+            }
         }
 
         val filter = IntentFilter().apply {
@@ -642,6 +672,8 @@ class HardwareBridge(
         foregroundActive = false
         mainHandler.removeCallbacks(foregroundPulseRunnable)
         mainHandler.removeCallbacks(catalogRefreshRunnable)
+        mainHandler.removeCallbacks(pendingAudioRefreshRunnable)
+        mainHandler.removeCallbacks(pendingCastRefreshRunnable)
         AppCatalog.removeOnCatalogLoadedListener(catalogLoadedListener)
         if (EntropicAccessibilityService.onConnectionChanged === accessibilityCallback) {
             EntropicAccessibilityService.onConnectionChanged = null
@@ -674,6 +706,7 @@ class HardwareBridge(
     }
 
     fun refreshCatalogAndLinuxAsync() {
+        if (destroyed) return
         // Round-17 M-5: the Linux probe runs on the dedicated provider pool and is
         // guarded — when one is still in flight, the catalog load still runs:
         // package events must land regardless of provider health. Round-20 M-3:
@@ -682,14 +715,18 @@ class HardwareBridge(
         // fallback path below is a transient state, not a process-lifetime one.
         val linuxToken = linuxProviderPool.tryBegin()
         if (linuxToken == null) {
-            ioPool.execute {
-                // The readFailed tail of the probe path below, minus the probe: the
-                // catalog merges distros from latestSnapshot (last GOOD read) and
-                // bumps the version so open sheets re-render; the store's Linux
-                // fields keep last-good until the in-flight probe completes.
-                AppCatalog.loadLaunchableApps(appCtx, forceReload = true)
-                mainHandler.post {
-                    store.updateRuntime { it.copy(appCatalogVersion = it.appCatalogVersion + 1) }
+            runCatching {
+                ioPool.execute {
+                    // The readFailed tail of the probe path below, minus the probe: the
+                    // catalog merges distros from latestSnapshot (last GOOD read) and
+                    // bumps the version so open sheets re-render; the store's Linux
+                    // fields keep last-good until the in-flight probe completes.
+                    AppCatalog.loadLaunchableApps(appCtx, forceReload = true)
+                    mainHandler.post {
+                        if (!destroyed) {
+                            store.updateRuntime { it.copy(appCatalogVersion = it.appCatalogVersion + 1) }
+                        }
+                    }
                 }
             }
             return
@@ -741,6 +778,7 @@ class HardwareBridge(
     }
 
     fun refreshLinuxBridgeAsync(forceCatalogRefresh: Boolean = false) {
+        if (destroyed) return
         // Round-17 M-5: dedicated provider pool + in-flight guard — the pulse fires
         // this every 4s and a hung provider would otherwise pile tasks behind the
         // blocked read. A skipped probe self-heals on the next pulse (or the
@@ -817,6 +855,7 @@ class HardwareBridge(
     }
 
     fun refreshCastBridgeAsync() {
+        if (destroyed) return
         // Round-17 M-5: dedicated provider pool + in-flight guard, mirroring the
         // Linux side — a hung EntropicCast provider must never stall (or be stalled
         // by) anything else, and the 4s pulse must never queue behind a hang.
@@ -1005,6 +1044,9 @@ class HardwareBridge(
             store.layout.activeProfile == ScaleProfileMode.TV
         ) {
             store.updateLayout(recordUndo = false) { it.copy(activeProfile = ScaleProfileMode.PHONE) }
+            clearAudioOverridesInternal()
+            store.updateRuntime { it.copy(audioFailSafeTriggered = false) }
+            refreshAudioState()
         }
         store.updateRuntime {
             it.copy(isProjecting = projecting, externalDisplayName = displayName)
@@ -1066,9 +1108,14 @@ class HardwareBridge(
         var level = 0
         var ssid = ""
         if (connected) {
-            val rssi = runCatching {
+            val wifiInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                caps?.transportInfo as? android.net.wifi.WifiInfo
+            } else {
                 @Suppress("DEPRECATION")
-                wifiManager?.connectionInfo?.rssi ?: Int.MIN_VALUE
+                runCatching { wifiManager?.connectionInfo }.getOrNull()
+            }
+            val rssi = runCatching {
+                wifiInfo?.rssi ?: @Suppress("DEPRECATION") (wifiManager?.connectionInfo?.rssi ?: Int.MIN_VALUE)
             }.getOrDefault(Int.MIN_VALUE)
             level = when {
                 rssi == Int.MIN_VALUE -> 0
@@ -1078,8 +1125,7 @@ class HardwareBridge(
                 else -> 1
             }
             val rawSsid = runCatching {
-                @Suppress("DEPRECATION")
-                wifiManager?.connectionInfo?.ssid ?: ""
+                wifiInfo?.ssid ?: @Suppress("DEPRECATION") (wifiManager?.connectionInfo?.ssid ?: "")
             }.getOrDefault("")
             if (rawSsid.isNotBlank() && rawSsid != "<unknown ssid>") {
                 ssid = rawSsid.trim('"')
@@ -1139,42 +1185,44 @@ class HardwareBridge(
         // for every BT broadcast, audio-callback path, and tray click; twice per
         // click counting getPairedBluetoothDevices). It now runs on this bridge's
         // ioPool and lands through the store like every other telemetry consumer.
-        ioPool.execute {
-            val bondedPermitted = hasBluetoothConnectPermission()
-            val bondedDevices = if (bondedPermitted) {
-                runCatching {
-                    @Suppress("MissingPermission")
-                    adapter?.bondedDevices.orEmpty()
-                }.getOrDefault(emptySet())
-            } else emptySet()
-            val bondedLowerNames = bondedDevices.mapNotNull { dev ->
-                runCatching {
-                    @Suppress("MissingPermission")
-                    dev.name?.trim()?.lowercase()
-                }.getOrNull()
-            }.toSet()
-            // The paired list the Bluetooth popover renders from the store — a
-            // nameless bonded device falls back to its address so the row stays
-            // visible (the deleted getPairedBluetoothDevices' display contract).
-            val pairedNames = bondedDevices.map { dev ->
-                runCatching {
-                    @Suppress("MissingPermission")
-                    dev.name?.trim()?.takeIf { it.isNotBlank() } ?: dev.address
-                }.getOrDefault(dev.address)
-            }
+        if (destroyed) return
+        runCatching {
+            ioPool.execute {
+                val bondedPermitted = hasBluetoothConnectPermission()
+                val bondedDevices = if (bondedPermitted) {
+                    runCatching {
+                        @Suppress("MissingPermission")
+                        adapter?.bondedDevices.orEmpty()
+                    }.getOrDefault(emptySet())
+                } else emptySet()
+                val bondedLowerNames = bondedDevices.mapNotNull { dev ->
+                    runCatching {
+                        @Suppress("MissingPermission")
+                        dev.name?.trim()?.lowercase(java.util.Locale.ROOT)
+                    }.getOrNull()
+                }.toSet()
+                // The paired list the Bluetooth popover renders from the store — a
+                // nameless bonded device falls back to its address so the row stays
+                // visible (the deleted getPairedBluetoothDevices' display contract).
+                val pairedNames = bondedDevices.mapNotNull { dev ->
+                    runCatching {
+                        @Suppress("MissingPermission")
+                        dev.name?.trim()?.takeIf { it.isNotBlank() } ?: dev.address
+                    }.getOrNull()
+                }
 
-            val connectedNames = audioBtNames.toMutableList()
-            // Pull active Bluetooth HID peripherals (mouse/keyboard) matched against bonded BT devices
-            if (bondedPermitted) {
-                for (id in inputManager.inputDeviceIds) {
-                    val dev = inputManager.getInputDevice(id) ?: continue
-                    if (dev.isVirtual || !dev.isExternal) continue
-                    val n = dev.name?.trim().orEmpty()
-                    if (n.isNotBlank() && bondedLowerNames.contains(n.lowercase()) && !connectedNames.contains(n)) {
-                        connectedNames.add(n)
+                val connectedNames = audioBtNames.toMutableList()
+                // Pull active Bluetooth HID peripherals (mouse/keyboard) matched against bonded BT devices
+                if (bondedPermitted) {
+                    for (id in inputManager.inputDeviceIds) {
+                        val dev = inputManager.getInputDevice(id) ?: continue
+                        if (dev.isVirtual || !dev.isExternal) continue
+                        val n = dev.name?.trim().orEmpty()
+                        if (n.isNotBlank() && bondedLowerNames.contains(n.lowercase(java.util.Locale.ROOT)) && !connectedNames.contains(n)) {
+                            connectedNames.add(n)
+                        }
                     }
                 }
-            }
             // Round-17 L-4: evaluate the adapter state INSIDE the posted lambda —
             // when the post actually runs. Capturing it at ioPool task time (as the
             // r16 F1 comment described) left a window where the BT-off broadcast
@@ -1183,6 +1231,7 @@ class HardwareBridge(
             // main thread per refresh; the heavy bonded-set enumeration stays on
             // the ioPool.
             mainHandler.post {
+                if (destroyed) return@post
                 val stillEnabled = adapter?.isEnabled == true
                 store.updateRuntime {
                     it.copy(
@@ -1191,6 +1240,7 @@ class HardwareBridge(
                         pairedBtDevices = if (stillEnabled) pairedNames else emptyList()
                     )
                 }
+            }
             }
         }
     }
@@ -1292,14 +1342,20 @@ class HardwareBridge(
     // callers are UI taps/renders; the drain runs in the probe's main-thread
     // result post (and on pool poison, with pre-probe state, via onPoisoned).
     private val pendingPrivilegesResults = ArrayList<() -> Unit>()
+    @Volatile private var activePrivilegeProbeGen: Int = 0
 
     private fun drainPrivilegesResultCallbacks() {
-        while (pendingPrivilegesResults.isNotEmpty()) {
-            pendingPrivilegesResults.removeAt(0).invoke()
+        val toRun = synchronized(pendingPrivilegesResults) {
+            if (pendingPrivilegesResults.isEmpty()) return
+            ArrayList(pendingPrivilegesResults).also { pendingPrivilegesResults.clear() }
+        }
+        for (cb in toRun) {
+            runCatching { cb() }
         }
     }
 
     fun refreshPrivilegesAsync(onResult: (() -> Unit)? = null) {
+        if (destroyed) return
         // Round-19 M-3: dedicated guarded pool (see shizukuProbePool) — this used
         // to share ioPool with BT enumeration, the drop shelf, and the catalog
         // load, so a hung Shizuku stalled all of them. A probe arriving while one
@@ -1308,10 +1364,10 @@ class HardwareBridge(
         // the in-flight state is bounded by the pool's watchdog: a probe that
         // never returns releases the guard within PROBE_POISON_MS and the
         // executor is swapped.
-        if (onResult != null) pendingPrivilegesResults.add(onResult)
-        // In flight: this call's callback is drained by the RUNNING probe's
-        // result post below (tryBegin returning null means one is in flight).
-        val token = shizukuProbePool.tryBegin() ?: return
+        val token = synchronized(pendingPrivilegesResults) {
+            if (onResult != null) pendingPrivilegesResults.add(onResult)
+            shizukuProbePool.tryBegin()?.also { activePrivilegeProbeGen = it }
+        } ?: return
         shizukuProbePool.execute(token) {
             val granted = hasMediaRoutingGrant()
             val shizukuPkg = findInstalledShizukuPackage()
@@ -1319,6 +1375,7 @@ class HardwareBridge(
             val shizukuAlive = isShizukuServiceAlive(shizukuPkg)
             val a11yAlive = EntropicAccessibilityService.isConnected()
             mainHandler.post {
+                if (destroyed) return@post
                 store.updateRuntime {
                     it.copy(
                         userAudioGranted = granted,
@@ -1327,10 +1384,11 @@ class HardwareBridge(
                         accessibilityActive = a11yAlive
                     )
                 }
-                // Round-20 M-5: ALWAYS drain — the store write above may have
-                // been an equality no-op (unchanged state), which is precisely
-                // the case the store listener cannot cover.
-                drainPrivilegesResultCallbacks()
+                // Only drain if no newer probe has superseded this generation,
+                // so a stale queued post can't consume a new probe's callbacks.
+                if (token == activePrivilegeProbeGen) {
+                    drainPrivilegesResultCallbacks()
+                }
             }
         }
     }
@@ -1408,15 +1466,13 @@ class HardwareBridge(
         // TV fail-safe forcibly reroute audio away from the user's headphones. Wired/USB
         // tokens are checked first for the same reason against the BT "headset" keyword,
         // and "headphone" must beat the PC tier's "phone" substring the same way.
-        val label = (route.name?.toString().orEmpty() + " " + route.id).lowercase()
+        val label = (route.name?.toString().orEmpty() + " " + route.id).lowercase(java.util.Locale.ROOT)
+        fun hasToken(pattern: String): Boolean = Regex(pattern).containsMatchIn(label)
         return when {
-            label.contains("usb") || label.contains("wired") -> AudioSink.PC
-            label.contains("bluetooth") || label.contains("a2dp") || label.contains("headset") ||
-                label.contains("headphone") || label.contains("buds") || label.contains("earbud") -> AudioSink.BT
-            label.contains("miracast") || label.contains("cast") || label.contains("tv") ||
-                label.contains("hdmi") || label.contains("submix") || label.contains("wireless display") -> AudioSink.TV
-            label.contains("speaker") || label.contains("phone") || label.contains("device") ||
-                label.contains("builtin") || label.contains("default") -> AudioSink.PC
+            hasToken("""\b(usb|wired)\b""") -> AudioSink.PC
+            hasToken("""\b(bluetooth|a2dp|headset|headphones?|buds|earbuds?)\b""") -> AudioSink.BT
+            hasToken("""\b(miracast|cast|tv|hdmi|submix)\b""") || label.contains("wireless display") -> AudioSink.TV
+            hasToken("""\b(speaker|phone|device|builtin|default)\b""") -> AudioSink.PC
             else -> null
         }
     }
@@ -1513,11 +1569,14 @@ class HardwareBridge(
     }
 
     private fun performAudioSinkSwitch(target: AudioSink) {
+        if (destroyed) return
         val mr = mediaRouter2
         val switched = runCatching {
             when (target) {
                 AudioSink.TV -> {
-                    clearAudioOverridesInternal()
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        runCatching { audioManager.clearCommunicationDevice() }
+                    }
                     val tvRoute = mr?.routes?.firstOrNull { classifyRoute(it) == AudioSink.TV }
                         ?: error("No TV / display audio route available")
                     mr.transferTo(tvRoute)
@@ -1557,7 +1616,8 @@ class HardwareBridge(
             store.updateRuntime {
                 it.copy(activeAudioSink = target, audioFailSafeTriggered = false)
             }
-            mainHandler.postDelayed({ refreshAudioState() }, 250L)
+            mainHandler.removeCallbacks(pendingAudioRefreshRunnable)
+            mainHandler.postDelayed(pendingAudioRefreshRunnable, 250L)
         }
     }
 
@@ -1617,8 +1677,10 @@ class HardwareBridge(
     }
 
     fun stopActiveCast() {
+        if (destroyed) return
         EntropicCastBridge.stopActiveCast(appCtx)
-        mainHandler.postDelayed({ refreshCastBridgeAsync() }, 250L)
+        mainHandler.removeCallbacks(pendingCastRefreshRunnable)
+        mainHandler.postDelayed(pendingCastRefreshRunnable, 250L)
     }
 
     fun openCastSettings() {
@@ -1780,6 +1842,9 @@ class HardwareBridge(
                     found.first == dismissedDropName &&
                     found.second == dismissedDropUri &&
                     found.third <= dismissedDropAtMs
+                if (!suppressed && found.first.isNotBlank()) {
+                    latestFoundDropMtimeMs = found.third
+                }
                 val name = if (suppressed) "" else found.first
                 val fileUri = if (suppressed) "" else found.second
                 store.updateRuntime {
@@ -1792,7 +1857,7 @@ class HardwareBridge(
     fun dismissCurrentDrop() {
         dismissedDropName = store.runtime.latestDropApkName
         dismissedDropUri = store.runtime.latestDropApkUri
-        dismissedDropAtMs = System.currentTimeMillis()
+        dismissedDropAtMs = if (latestFoundDropMtimeMs > 0L) latestFoundDropMtimeMs else System.currentTimeMillis()
         store.updateRuntime { it.copy(latestDropApkName = "", latestDropApkUri = "") }
     }
 
