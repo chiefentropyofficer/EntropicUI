@@ -504,11 +504,14 @@ class FloatingDockView(
                         if (dockConfig.dockShowLabelsOnHover) onHoverAppLabel("Apps")
                     }
                     MotionEvent.ACTION_HOVER_EXIT -> {
-                        background = idleBg
+                        background = if (isFocused) hovBg else idleBg
                         onHoverAppLabel(null)
                     }
                 }
                 false
+            }
+            setOnFocusChangeListener { _, hasFocus ->
+                background = if (hasFocus || isHovered) hovBg else idleBg
             }
             setOnClickListener { onOpenApps() }
         }
@@ -731,9 +734,12 @@ class FloatingDockView(
             setOnHoverListener { _, e ->
                 when (e.actionMasked) {
                     MotionEvent.ACTION_HOVER_ENTER -> background = hoverBg
-                    MotionEvent.ACTION_HOVER_EXIT -> background = idleBg
+                    MotionEvent.ACTION_HOVER_EXIT -> background = if (isFocused) hoverBg else idleBg
                 }
                 false
+            }
+            setOnFocusChangeListener { _, hasFocus ->
+                background = if (hasFocus || isHovered) hoverBg else idleBg
             }
             setOnClickListener { onAddApps() }
             attachDesktopContextMenu(onDockContextMenu)
