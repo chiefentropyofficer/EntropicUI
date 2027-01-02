@@ -212,7 +212,7 @@ object EntropicLinuxBridge {
         latestSnapshot.distros.firstOrNull { d ->
             (packageName == PACKAGE_NAME || d.launchPackage == packageName) &&
                 d.launchComponent.isNotBlank() &&
-                (d.launchComponent == normalized || (d.launchComponent.startsWith(".") && normalized.endsWith(d.launchComponent)))
+                d.launchComponent == normalized
         }?.let { return it.id }
 
         if (packageName != PACKAGE_NAME) return null
@@ -372,13 +372,13 @@ object EntropicLinuxBridge {
             latestSnapshot.distros.firstOrNull { d ->
                 d.launchPackage == cn.packageName &&
                     d.launchComponent.isNotBlank() &&
-                    (d.launchComponent == cn.className || (d.launchComponent.startsWith(".") && cn.className.endsWith(d.launchComponent)))
+                    d.launchComponent == cn.className
             }?.let { return DISTRO_KEY_PREFIX + it.id }
             return key
         }
         val distroId = latestSnapshot.distros.firstOrNull { d ->
             d.launchComponent.isNotBlank() &&
-                (d.launchComponent == cn.className || (d.launchComponent.startsWith(".") && cn.className.endsWith(d.launchComponent)))
+                d.launchComponent == cn.className
         }?.id ?: knownAliasToDistroId[cn.className] ?: return key
         return DISTRO_KEY_PREFIX + distroId
     }
@@ -471,7 +471,9 @@ object EntropicLinuxBridge {
     fun loadDistroIcon(
         context: Context,
         distro: EntropicDistroEntry,
-        allowBlockingDecode: Boolean = false
+        allowBlockingDecode: Boolean = false,
+        groundColor: Int = DatumTokens.GROUND,
+        provenColor: Int = DatumTokens.PROVEN
     ): Drawable {
         // 1. Custom icon URI served by EntropicLinux v1.0.0 provider (if configured)
         if (distro.customIconUri.isNotBlank()) {
@@ -507,7 +509,13 @@ object EntropicLinuxBridge {
         }
 
         // 3. Crisp custom monogram badge themed to the Linux distribution family
-        return DistroMonogramDrawable(distro.id, distro.effectiveLabel, distro.isRunning)
+        return DistroMonogramDrawable(
+            distro.id,
+            distro.effectiveLabel,
+            distro.isRunning,
+            groundColor = groundColor,
+            provenColor = provenColor
+        )
     }
 
     fun launchDistro(context: Context, distroId: String, safe2d: Boolean = false) {
@@ -649,7 +657,9 @@ object EntropicLinuxBridge {
 class DistroMonogramDrawable(
     distroId: String,
     label: String,
-    private val isRunning: Boolean = false
+    private val isRunning: Boolean = false,
+    private val groundColor: Int = DatumTokens.GROUND,
+    private val provenColor: Int = DatumTokens.PROVEN
 ) : Drawable() {
 
     private val bgColor: Int = pickBgColor(distroId, label)
@@ -705,9 +715,9 @@ class DistroMonogramDrawable(
             val border = size * 0.045f
             val right = rect.right - border
             val bottom = rect.bottom - border
-            applyColor(badgePaint, DatumTokens.GROUND)
+            applyColor(badgePaint, groundColor)
             canvas.drawRect(right - pip - border, bottom - pip - border, right + border, bottom + border, badgePaint)
-            applyColor(badgePaint, DatumTokens.PROVEN)
+            applyColor(badgePaint, provenColor)
             canvas.drawRect(right - pip, bottom - pip, right, bottom, badgePaint)
         }
     }

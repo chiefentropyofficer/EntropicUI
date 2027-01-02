@@ -1147,12 +1147,20 @@ class HardwareBridge(
                     adapter?.bondedDevices.orEmpty()
                 }.getOrDefault(emptySet())
             } else emptySet()
-            val bondedLowerNames = bondedDevices.mapNotNull { it.name?.trim()?.lowercase() }.toSet()
+            val bondedLowerNames = bondedDevices.mapNotNull { dev ->
+                runCatching {
+                    @Suppress("MissingPermission")
+                    dev.name?.trim()?.lowercase()
+                }.getOrNull()
+            }.toSet()
             // The paired list the Bluetooth popover renders from the store — a
             // nameless bonded device falls back to its address so the row stays
             // visible (the deleted getPairedBluetoothDevices' display contract).
             val pairedNames = bondedDevices.map { dev ->
-                dev.name?.trim()?.takeIf { it.isNotBlank() } ?: dev.address
+                runCatching {
+                    @Suppress("MissingPermission")
+                    dev.name?.trim()?.takeIf { it.isNotBlank() } ?: dev.address
+                }.getOrDefault(dev.address)
             }
 
             val connectedNames = audioBtNames.toMutableList()

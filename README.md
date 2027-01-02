@@ -184,7 +184,7 @@ flowchart TB
 
 **Paired with EntropicLinux** (`com.entropic.linux`) — implemented:
 - **Component-aware catalog:** `<activity-alias>` entries keep their own icon and label (`pkg/cls` dedupe).
-- **Provider sync:** `content://com.entropic.linux.provider/distros`, plus a `ContentObserver` for live updates. Consumed columns: `is_running`, `session_phase`, `gui_tier`, `adapter_score`, `custom_icon_uri`, `pid_count`, `rss_mb`.
+- **Provider sync:** `content://com.entropic.linux.provider/distros`, plus a `ContentObserver` for live updates. Consumed columns: `is_running`, `session_phase`, `gui_tier`, `display_slot`, `adapter_score`, `custom_label`, `custom_icon_uri`, `drawer_pinned`, `pid_count`, `rss_mb`.
 - **Session controls:** `LAUNCH`, `SAFE_2D`, `SUSPEND`, `STOP`, and `OPEN_CONSOLE` via `EXTRA_UI_ACTION` to `DistroLaunchTrampolineActivity` / `DistroControlTrampolineActivity` (signature-gated by `com.entropic.linux.permission.CONTROL_SESSION`).
 <img src="assets/datum-palette.svg" alt="ENTROPIC // DATUM palette" width="880">
 
