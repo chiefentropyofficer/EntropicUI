@@ -158,7 +158,7 @@ class AppDrawerOverlay(
         // Round-20 L-6: textMuted joins the members — the category pills,
         // quick-place rows, and section headers derive from it, and a
         // textMuted-only edit changed no drawer member at all.
-        return "${th.surfaceBg}|${th.canvasBg}|${th.accent}|${th.border}|${th.textPrimary}|${th.textMuted}|" +
+        return "${th.surfaceBg}|${th.canvasBg}|${th.capsuleBg}|${th.accent}|${th.border}|${th.textPrimary}|${th.textMuted}|" +
             "${ls.appDrawerStyle.name}|${ls.dockPackages.joinToString(",")}|" +
             "${ls.dockEnabled}|${ls.dockPosition.name}|${ls.activeProfile.name}|" +
             "${ins.first}|${ins.second}|${ins.third}|" +
@@ -242,7 +242,7 @@ class AppDrawerOverlay(
         // accent of the theme — a canvasBg-only edit (round-19 M-2's class) or a
         // textPrimary/border edit refreshed the DATA pane while the card kept its
         // old plate/well/search-well until close/reopen.
-        return "${ls.appDrawerStyle.name}|${th.surfaceBg}|${th.accent}|" +
+        return "${ls.appDrawerStyle.name}|${th.surfaceBg}|${th.capsuleBg}|${th.accent}|" +
             "${th.canvasBg}|${th.border}|${th.textPrimary}|${th.textMuted}|" +
             "${ls.activeProfile.name}|${ins.first}|${ins.second}|${ins.third}|" +
             "${width}|${height}|${dm.densityDpi}|$elInstalled"
@@ -738,13 +738,22 @@ class AppDrawerOverlay(
                     setOnHoverListener { _, e ->
                         when (e.actionMasked) {
                             MotionEvent.ACTION_HOVER_ENTER -> background = hover
-                            MotionEvent.ACTION_HOVER_EXIT -> background = idle
+                            MotionEvent.ACTION_HOVER_EXIT -> if (!isFocused) background = idle
                         }
                         false
                     }
-                    setOnClickListener {
-                        close()
-                        EntropicLinuxBridge.launchDistro(context, d.id)
+                    setOnFocusChangeListener { _, hasFocus ->
+                        background = if (hasFocus) hover else idle
+                    }
+                    setOnClickListener { v ->
+                        if (store.runtime.touchEditMode) {
+                            val loc = IntArray(2)
+                            v.getLocationOnScreen(loc)
+                            showDistroContextMenu(d, loc[0] + v.width / 2f, loc[1] + v.height / 2f)
+                        } else {
+                            close()
+                            AppCatalog.launch(context, d.launchKey)
+                        }
                     }
                     attachDesktopContextMenu { x, y ->
                         showDistroContextMenu(d, x, y)
@@ -1077,13 +1086,22 @@ class AppDrawerOverlay(
                         setOnHoverListener { _, e ->
                             when (e.actionMasked) {
                                 MotionEvent.ACTION_HOVER_ENTER -> background = hoverBg
-                                MotionEvent.ACTION_HOVER_EXIT -> background = idleBg
+                                MotionEvent.ACTION_HOVER_EXIT -> if (!isFocused) background = idleBg
                             }
                             false
                         }
-                        setOnClickListener {
-                            close()
-                            AppCatalog.launch(context, app.launchKey)
+                        setOnFocusChangeListener { _, hasFocus ->
+                            background = if (hasFocus) hoverBg else idleBg
+                        }
+                        setOnClickListener { v ->
+                            if (store.runtime.touchEditMode) {
+                                val loc = IntArray(2)
+                                v.getLocationOnScreen(loc)
+                                showAppContextMenu(app, loc[0] + v.width / 2f, loc[1] + v.height / 2f)
+                            } else {
+                                close()
+                                AppCatalog.launch(context, app.launchKey)
+                            }
                         }
                         attachDesktopContextMenu { x, y ->
                             showAppContextMenu(app, x, y)
@@ -1171,6 +1189,7 @@ class AppDrawerOverlay(
             if (app.isEntropicDistro && app.distroId.isNotBlank()) {
                 add(ContextAction("Launch in Safe 2D Mode") {
                     close()
+                    AppCatalog.recordRecent(context, app.launchKey)
                     EntropicLinuxBridge.launchDistro(context, app.distroId, safe2d = true)
                 })
                 if (app.isRunning) {
@@ -1224,10 +1243,11 @@ class AppDrawerOverlay(
         val actions = buildList {
             add(ContextAction(if (d.isRunning) "Resume ${d.effectiveLabel}" else "Launch ${d.effectiveLabel}") {
                 close()
-                EntropicLinuxBridge.launchDistro(context, d.id)
+                AppCatalog.launch(context, d.launchKey)
             })
             add(ContextAction("Launch in Safe 2D Mode") {
                 close()
+                AppCatalog.recordRecent(context, d.launchKey)
                 EntropicLinuxBridge.launchDistro(context, d.id, safe2d = true)
             })
             if (d.isRunning) {
@@ -1269,6 +1289,7 @@ class AppDrawerOverlay(
         return LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            isFocusable = true
             setPadding(context.dp(7), context.dp(5), context.dp(7), context.dp(5))
             val idle = GradientDrawable().apply {
                 setColor(Color.TRANSPARENT); cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
@@ -1280,13 +1301,22 @@ class AppDrawerOverlay(
             setOnHoverListener { _, e ->
                 when (e.actionMasked) {
                     MotionEvent.ACTION_HOVER_ENTER -> background = hover
-                    MotionEvent.ACTION_HOVER_EXIT -> background = idle
+                    MotionEvent.ACTION_HOVER_EXIT -> if (!isFocused) background = idle
                 }
                 false
             }
-            setOnClickListener {
-                close()
-                AppCatalog.launch(context, app.launchKey)
+            setOnFocusChangeListener { _, hasFocus ->
+                background = if (hasFocus) hover else idle
+            }
+            setOnClickListener { v ->
+                if (store.runtime.touchEditMode) {
+                    val loc = IntArray(2)
+                    v.getLocationOnScreen(loc)
+                    showAppContextMenu(app, loc[0] + v.width / 2f, loc[1] + v.height / 2f)
+                } else {
+                    close()
+                    AppCatalog.launch(context, app.launchKey)
+                }
             }
             attachDesktopContextMenu { x, y -> showAppContextMenu(app, x, y) }
 
@@ -1350,6 +1380,7 @@ class AppDrawerOverlay(
         return LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            isFocusable = true
             setPadding(context.dp(7), context.dp(6), context.dp(7), context.dp(6))
             val idle = GradientDrawable().apply {
                 setColor(Color.TRANSPARENT); cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
@@ -1361,9 +1392,12 @@ class AppDrawerOverlay(
             setOnHoverListener { _, e ->
                 when (e.actionMasked) {
                     MotionEvent.ACTION_HOVER_ENTER -> background = hover
-                    MotionEvent.ACTION_HOVER_EXIT -> background = idle
+                    MotionEvent.ACTION_HOVER_EXIT -> if (!isFocused) background = idle
                 }
                 false
+            }
+            setOnFocusChangeListener { _, hasFocus ->
+                background = if (hasFocus) hover else idle
             }
             setOnClickListener { onClick() }
             addView(object : View(context) {

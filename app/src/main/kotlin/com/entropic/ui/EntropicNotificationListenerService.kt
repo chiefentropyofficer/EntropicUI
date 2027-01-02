@@ -25,12 +25,14 @@ class EntropicNotificationListenerService : NotificationListenerService() {
         val pkg = sbn.packageName.orEmpty()
         if (pkg.isBlank() || pkg == packageName || pkg == EntropicLinuxBridge.PACKAGE_NAME) return
 
+        if (!EntropicLinuxBridge.isInstalled(this)) return
+
         val notification = sbn.notification ?: return
         val extras = notification.extras ?: return
 
-        val summary = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
+        val summary = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty().take(512)
         val body = (extras.getCharSequence(Notification.EXTRA_BIG_TEXT)
-            ?: extras.getCharSequence(Notification.EXTRA_TEXT))?.toString().orEmpty()
+            ?: extras.getCharSequence(Notification.EXTRA_TEXT))?.toString().orEmpty().take(4096)
         if (summary.isBlank() && body.isBlank()) return
 
         val appLabel = runCatching {
@@ -78,7 +80,9 @@ class EntropicNotificationListenerService : NotificationListenerService() {
             putExtra(EXTRA_URGENCY, urgency)
             putExtra(EXTRA_ANDROID_PKG, pkg)
         }
-        sendBroadcast(intent, "com.entropic.linux.permission.CONTROL_SESSION")
+        runCatching {
+            sendBroadcast(intent, "com.entropic.linux.permission.CONTROL_SESSION")
+        }
     }
 
     companion object {

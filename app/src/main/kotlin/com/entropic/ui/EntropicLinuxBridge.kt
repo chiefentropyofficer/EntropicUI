@@ -96,7 +96,11 @@ data class EntropicLinuxSnapshot(
             deployedDistros.forEach { d ->
                 append(d.id).append(':').append(d.isRunning).append(':')
                     .append(d.guiTier).append(':').append(d.effectiveLabel)
-                    .append(':').append(d.customIconUri).append(';')
+                    .append(':').append(d.customIconUri)
+                    .append(':').append(d.rssMb)
+                    .append(':').append(d.gpuBackend)
+                    .append(':').append(d.deFlavor)
+                    .append(':').append(d.launchComponent).append(';')
             }
         }
 }
@@ -445,6 +449,7 @@ object EntropicLinuxBridge {
             }.getOrNull() ?: return null
             if (decoded.isRecycled) return null
             customIconCache.put(uriStr, decoded)
+            VectorMaskHelper.clearCache()
             return decoded
         }
     }
@@ -776,13 +781,13 @@ class DistroMonogramDrawable(
         }
 
         private fun pickBgColor(id: String, label: String): Int {
-            val key = "${id}_${label}".lowercase(Locale.ROOT)
+            val key = "${id}_${label}".lowercase(Locale.ROOT).replace("aarch64", "")
             return when {
                 key.contains("ubuntu") -> Color.parseColor("#E95420")
                 key.contains("devuan") -> Color.parseColor("#3B5B8A")
                 key.contains("debian") -> Color.parseColor("#D70A53")
                 key.contains("kali") -> Color.parseColor("#268BEE")
-                key.contains("arch") -> Color.parseColor("#1793D1")
+                Regex("""(^|[^a-z])arch([^a-z]|$)""").containsMatchIn(key) || key.contains("archlinux") -> Color.parseColor("#1793D1")
                 key.contains("fedora") -> Color.parseColor("#3C6EB4")
                 key.contains("alpine") -> Color.parseColor("#0D597F")
                 key.contains("mint") -> Color.parseColor("#69B53E")

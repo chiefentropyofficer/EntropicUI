@@ -1142,7 +1142,11 @@ class EntropicStore(context: Context) {
         val app = if (AppCatalog.hasSnapshot()) AppCatalog.getApp(context, key) else null
         return when {
             app == null -> EntropicLinuxBridge.canonicalDockKey(key)
-            app.isEntropicDistro -> EntropicLinuxBridge.canonicalDockKey(key)
+            app.isEntropicDistro -> if (app.distroId.isNotBlank()) {
+                "${EntropicLinuxBridge.DISTRO_KEY_PREFIX}${app.distroId}"
+            } else {
+                EntropicLinuxBridge.canonicalDockKey(key)
+            }
             else -> "${app.packageName}/${app.activityName}"
         }
     }
@@ -1300,8 +1304,11 @@ class EntropicStore(context: Context) {
         require(schema == "entropic_layout_v2") {
             "Expected schema 'entropic_layout_v2', got '${schema.ifBlank { "<missing>" }}'"
         }
-        val parsed = LayoutState.fromJson(obj)
         val prev = layout
+        val parsed = LayoutState.fromJson(obj).copy(
+            externalDisplayPresent = prev.externalDisplayPresent,
+            externalDisplaySeenProjecting = prev.externalDisplaySeenProjecting
+        )
         publishLayout(parsed)
         if (!writeAtomicNow()) {
             publishLayout(prev)

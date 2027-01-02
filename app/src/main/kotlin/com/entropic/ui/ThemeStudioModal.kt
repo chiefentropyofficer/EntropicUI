@@ -203,8 +203,19 @@ class SkeletonHomePreviewView(
         // 1. Flat Matte Canvas or Wallpaper
         rect.set(0f, 0f, w, h)
         val bgStart = safeColor(draftTheme.canvasBg)
-        fillPaint.color = bgStart
+        val bgEndHex = draftTheme.canvasBgEnd.trim()
+        if (bgEndHex.isNotBlank() && !bgEndHex.equals(draftTheme.canvasBg.trim(), ignoreCase = true)) {
+            fillPaint.shader = android.graphics.LinearGradient(
+                0f, 0f, w, h,
+                bgStart, safeColor(bgEndHex, bgStart),
+                android.graphics.Shader.TileMode.CLAMP
+            )
+        } else {
+            fillPaint.shader = null
+            fillPaint.color = bgStart
+        }
         canvas.drawRoundRect(rect, outerR, outerR, fillPaint)
+        fillPaint.shader = null
 
         val bmp = wallpaperBmp
         if (bmp != null && !bmp.isRecycled) {
@@ -214,11 +225,12 @@ class SkeletonHomePreviewView(
             canvas.clipPath(clipPath)
             val srcRect = Rect(0, 0, bmp.width, bmp.height)
             canvas.drawBitmap(bmp, srcRect, rect, null)
+            val groundCol = DatumTokens.groundColor(draftTheme)
             fillPaint.color = Color.argb(
                 draftTheme.canvasDimAlpha,
-                Color.red(DatumTokens.GROUND),
-                Color.green(DatumTokens.GROUND),
-                Color.blue(DatumTokens.GROUND)
+                Color.red(groundCol),
+                Color.green(groundCol),
+                Color.blue(groundCol)
             )
             canvas.drawRect(rect, fillPaint)
             canvas.restoreToCount(save)
@@ -770,6 +782,8 @@ object ThemeStudioModal {
                                 darkMode = !canvasLight
                                 draft.copy(
                                     canvasBg = clean,
+                                    dockBg = if (canvasLight) DatumTokens.HEX_PAPER_GROUND else DatumTokens.HEX_GROUND,
+                                    capsuleBg = if (canvasLight) DatumTokens.HEX_PAPER_WELL else DatumTokens.HEX_WELL,
                                     textPrimary = if (canvasLight) DatumTokens.HEX_PAPER_INK else DatumTokens.HEX_INK,
                                     textMuted = if (canvasLight) DatumTokens.HEX_PAPER_INK_SECONDARY else DatumTokens.HEX_INK_SECONDARY
                                 )
@@ -1080,6 +1094,8 @@ object ThemeStudioModal {
                             canvasImageFile = "",
                             canvasBg = selection.hex,
                             canvasBgEnd = selection.hex,
+                            dockBg = if (canvasLight) DatumTokens.HEX_PAPER_GROUND else DatumTokens.HEX_GROUND,
+                            capsuleBg = if (canvasLight) DatumTokens.HEX_PAPER_WELL else DatumTokens.HEX_WELL,
                             textPrimary = if (canvasLight) DatumTokens.HEX_PAPER_INK else DatumTokens.HEX_INK,
                             textMuted = if (canvasLight) DatumTokens.HEX_PAPER_INK_SECONDARY else DatumTokens.HEX_INK_SECONDARY
                         )
@@ -1091,6 +1107,8 @@ object ThemeStudioModal {
                             canvasImageFile = "",
                             canvasBg = selection.startHex,
                             canvasBgEnd = selection.endHex,
+                            dockBg = if (canvasLight) DatumTokens.HEX_PAPER_GROUND else DatumTokens.HEX_GROUND,
+                            capsuleBg = if (canvasLight) DatumTokens.HEX_PAPER_WELL else DatumTokens.HEX_WELL,
                             textPrimary = if (canvasLight) DatumTokens.HEX_PAPER_INK else DatumTokens.HEX_INK,
                             textMuted = if (canvasLight) DatumTokens.HEX_PAPER_INK_SECONDARY else DatumTokens.HEX_INK_SECONDARY
                         )
@@ -1112,11 +1130,15 @@ object ThemeStudioModal {
                 hint = "Theme name"
             ) { name ->
                 val clean = name.trim().take(40).ifBlank { "Custom Theme" }
+                val normalizedTargetName = if (ThemePresets.all.any { it.name.equals(clean, ignoreCase = true) }) {
+                    "$clean (Custom)".take(40)
+                } else clean
                 fun commitSave() {
                     // Adopt the STORE-normalized theme (de-collided "(Custom)" suffix, 40-char
                     // truncation): keeping the pre-rename draft would diverge the active
                     // theme from its saved Library row and re-target the next Save As at the
                     // built-in preset's name.
+                    val preCommitOriginal = originalTheme
                     val saved = store.saveCustomTheme(draft.copy(name = clean))
                     draft = saved
                     originalTheme = saved
@@ -1125,7 +1147,12 @@ object ThemeStudioModal {
                     // theme so a process death right after saving restores "saved is
                     // active", not the pre-studio theme (H-1).
                     store.markThemeStudioRevertPoint(saved)
-                    store.updateTheme { saved }
+                    // Restore pre-studio theme silently first so livePreviewDesktop=true
+                    // does not suppress or corrupt the undo snapshot on commit.
+                    if (store.theme != preCommitOriginal) {
+                        store.updateTheme(recordUndo = false) { preCommitOriginal }
+                    }
+                    store.updateTheme(recordUndo = true) { saved }
                     refreshPreview()
                     Toast.makeText(context, "Saved \"${saved.name}\"", Toast.LENGTH_SHORT).show()
                     if (activeTab == 2) renderActiveTab()
@@ -1134,7 +1161,7 @@ object ThemeStudioModal {
                 // custom theme's name silently replaced its contents with no undo.
                 // Confirm that case; re-saving this session's own target updates it.
                 val existingOther = store.customThemes.firstOrNull {
-                    it.name.equals(clean, ignoreCase = true) && !it.name.equals(savedAsName, ignoreCase = true)
+                    it.name.equals(normalizedTargetName, ignoreCase = true) && !it.name.equals(savedAsName, ignoreCase = true)
                 }
                 if (existingOther != null) {
                     DesktopDialogs.showConfirmModal(
@@ -1153,6 +1180,12 @@ object ThemeStudioModal {
 
         applyBtn.setOnClickListener {
             appliedAndKept = true
+            // When Live Preview is ON, store.theme already equals draft — restore
+            // originalTheme silently first so updateTheme(recordUndo = true) records
+            // a real undo entry back to originalTheme.
+            if (draft != originalTheme && store.theme != originalTheme) {
+                store.updateTheme(recordUndo = false) { originalTheme }
+            }
             store.updateTheme(recordUndo = true) { draft }
             dialog.dismiss()
         }
@@ -1161,15 +1194,8 @@ object ThemeStudioModal {
         renderActiveTab()
 
         dialog.setContentView(root)
-        val dm = context.resources.displayMetrics
         val isTv = store.layout.activeProfile == ScaleProfileMode.TV
-        val anchors = DatumAnchors.compute(context, dm.widthPixels, dm.heightPixels, isTv)
-        val workbenchH = (dm.heightPixels - anchors.topRailHeightPx - context.dp(1)).coerceAtLeast(context.dp(280))
-        dialog.window?.let { win ->
-            win.setGravity(Gravity.BOTTOM or Gravity.START)
-            win.setDimAmount(0f)
-            win.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, workbenchH)
-        }
+        DatumAnchors.anchorDialogBelowSpine(dialog, context, isTv = isTv, widthMode = 2)
         dialog.show()
     }
 

@@ -104,10 +104,19 @@ data class DatumAnchors(
             wrapHeight: Boolean = false
         ) {
             val wm = context.getSystemService(android.view.WindowManager::class.java)
-            val bounds = runCatching { wm?.currentWindowMetrics?.bounds }.getOrNull()
+            val metrics = runCatching { wm?.currentWindowMetrics }.getOrNull()
+            val bounds = metrics?.bounds
+            val insets = runCatching {
+                metrics?.windowInsets?.getInsets(
+                    android.view.WindowInsets.Type.systemBars() or
+                        android.view.WindowInsets.Type.displayCutout()
+                )
+            }.getOrNull()
             val dm = context.resources.displayMetrics
-            val winW = if (bounds != null && bounds.width() > 0) bounds.width() else dm.widthPixels
-            val winH = if (bounds != null && bounds.height() > 0) bounds.height() else dm.heightPixels
+            val rawW = if (bounds != null && bounds.width() > 0) bounds.width() else dm.widthPixels
+            val rawH = if (bounds != null && bounds.height() > 0) bounds.height() else dm.heightPixels
+            val winW = (rawW - (insets?.left ?: 0) - (insets?.right ?: 0)).coerceAtLeast(context.dp(240))
+            val winH = (rawH - (insets?.top ?: 0) - (insets?.bottom ?: 0)).coerceAtLeast(context.dp(240))
             val anchors = compute(context, winW, winH, isTv)
             val targetW = when (widthMode) {
                 0 -> anchors.oneThirdWidthPx

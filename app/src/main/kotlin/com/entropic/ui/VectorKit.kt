@@ -557,12 +557,12 @@ class MiniSvgDrawable(
         if (b.width() <= 0 || b.height() <= 0 || svg.viewBoxW <= 0f || svg.viewBoxH <= 0f) return
 
         val scale = min(b.width() / svg.viewBoxW, b.height() / svg.viewBoxH)
-        val dx = b.left + (b.width() - svg.viewBoxW * scale) * 0.5f - svg.viewBoxX * scale
-        val dy = b.top + (b.height() - svg.viewBoxH * scale) * 0.5f - svg.viewBoxY * scale
+        val dxLocal = (b.width() - svg.viewBoxW * scale) * 0.5f - svg.viewBoxX * scale
+        val dyLocal = (b.height() - svg.viewBoxH * scale) * 0.5f - svg.viewBoxY * scale
 
         matrix.reset()
         matrix.setScale(scale, scale)
-        matrix.postTranslate(dx, dy)
+        matrix.postTranslate(dxLocal, dyLocal)
         // Root <svg> transform applies outside the viewport fit per spec — SVG2:
         // "The transform should be applied as if the 'svg' had a parent element
         // with that transform set," i.e. to the PLACED icon. Round-18 H-1: round-17
@@ -574,6 +574,7 @@ class MiniSvgDrawable(
         // translate-bearing root transform with fit scale ≠ 1 mistranslated by
         // the fit factor (10px became 20px at scale 2).
         svg.rootTransform?.let { matrix.postConcat(it) }
+        matrix.postTranslate(b.left.toFloat(), b.top.toFloat())
 
         canvas.save()
         if (mirrorHorizontal) {
@@ -737,7 +738,8 @@ object MiniSvgParser {
         // child's own value overrides it.
         val fillOpacity: Float = 1f,
         val strokeOpacity: Float = 1f,
-        val effOpacity: Float = 1f
+        val effOpacity: Float = 1f,
+        val fillRule: String? = null
     )
 
     /**
@@ -814,7 +816,8 @@ object MiniSvgParser {
                 },
                 fillOpacity = fo,
                 strokeOpacity = so,
-                effOpacity = parent.effOpacity * (op ?: 1f)
+                effOpacity = parent.effOpacity * (op ?: 1f),
+                fillRule = attrs["fill-rule"] ?: parent.fillRule
             )
         )
     }
@@ -987,7 +990,9 @@ object MiniSvgParser {
                 else -> null
             } ?: continue
 
-            if (attrs["fill-rule"]?.trim()?.equals("evenodd", ignoreCase = true) == true) {
+            val inherited = styleStack.last()
+            val effectiveFillRule = (attrs["fill-rule"] ?: inherited.fillRule)?.trim()
+            if (effectiveFillRule.equals("evenodd", ignoreCase = true)) {
                 path.fillType = Path.FillType.EVEN_ODD
             }
 
@@ -999,7 +1004,6 @@ object MiniSvgParser {
                 path.transform(composed)
             }
 
-            val inherited = styleStack.last()
             val rawFill = (attrs["fill"] ?: inherited.fill)?.trim()
             val rawStroke = (attrs["stroke"] ?: inherited.stroke)?.trim()
             val rawStrokeW = parseFiniteFloat(attrs["stroke-width"]) ?: inherited.strokeW
@@ -1052,14 +1056,14 @@ object MiniSvgParser {
 
             val fillInt = when {
                 rawFill == null -> Color.BLACK
-                rawFill.equals("none", ignoreCase = true) -> null
+                rawFill.equals("none", ignoreCase = true) || rawFill.equals("transparent", ignoreCase = true) -> null
                 rawFill.equals("currentColor", ignoreCase = true) -> Color.BLACK
                 isUrlFill -> null
                 else -> parseSvgColor(rawFill) ?: Color.BLACK
             }
             val strokeInt = when {
                 rawStroke == null -> null
-                rawStroke.equals("none", ignoreCase = true) -> null
+                rawStroke.equals("none", ignoreCase = true) || rawStroke.equals("transparent", ignoreCase = true) -> null
                 rawStroke.equals("currentColor", ignoreCase = true) -> Color.BLACK
                 isUrlStroke -> null
                 else -> parseSvgColor(rawStroke)
@@ -1327,7 +1331,7 @@ object MiniSvgParser {
         "snow" to 0xFFFFFAFA.toInt(), "springgreen" to 0xFF00FF7F.toInt(),
         "steelblue" to 0xFF4682B4.toInt(), "tan" to 0xFFD2B48C.toInt(),
         "teal" to 0xFF008080.toInt(), "thistle" to 0xFFD8BFD8.toInt(),
-        "tomato" to 0xFFFF6347.toInt(), "turquoise" to 0xFF40E0D0.toInt(),
+        "tomato" to 0xFFFF6347.toInt(), "transparent" to Color.TRANSPARENT, "turquoise" to 0xFF40E0D0.toInt(),
         "violet" to 0xFFEE82EE.toInt(), "wheat" to 0xFFF5DEB3.toInt(),
         "white" to 0xFFFFFFFF.toInt(), "whitesmoke" to 0xFFF5F5F5.toInt(),
         "yellow" to 0xFFFFFF00.toInt(), "yellowgreen" to 0xFF9ACD32.toInt()
@@ -1870,6 +1874,7 @@ class EntropicSlider(
                     return true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (!dragging) return true
                     dragging = false
                     parent?.requestDisallowInterceptTouchEvent(false)
                     invalidate()
@@ -1998,6 +2003,16 @@ class EntropicSlider(
     // track on an unfocused row) and the NEXT key gesture skipped onGestureStart
     // entirely — breaking the undo-snapshot/drag-guard contract the r8 L-6 comment
     // above calls load-bearing. Ending the gesture here mirrors the key-up close.
+    fun setValue(v: Int) {
+        if (dragging) return
+        val clamped = v.coerceIn(minVal, maxVal)
+        if (clamped != currentValue) {
+            currentValue = clamped
+            valueBadge.text = formatVal(currentValue)
+            trackBar.invalidate()
+        }
+    }
+
     override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocused: android.graphics.Rect?) {
         super.onFocusChanged(gainFocus, direction, previouslyFocused)
         if (!gainFocus && keyGestureActive) {
@@ -2005,6 +2020,8 @@ class EntropicSlider(
             dragging = false
             trackBar.invalidate()
             onGestureEnd(currentValue)
+        } else {
+            trackBar.invalidate()
         }
     }
 }
@@ -2059,7 +2076,7 @@ class GlyphButtonView(
     private fun applyBg() {
         val accent = safeColor(theme.accent)
         val fill = when {
-            highlighted -> withAlpha(accent, 36)
+            highlighted -> DatumTokens.signalWashColor(theme)
             isPressed -> withAlpha(accent, 44)
             hovered || isFocused -> DatumTokens.hoverPlateColor(theme)
             else -> Color.TRANSPARENT

@@ -895,7 +895,8 @@ object DesktopPopovers {
         anchorView: View,
         theme: ThemeState,
         widthDp: Int,
-        content: View
+        content: View,
+        onDismiss: (() -> Unit)? = null
     ): PopupWindow {
         DesktopContextMenu.dismiss()
         dismiss()
@@ -956,7 +957,10 @@ object DesktopPopovers {
         popup.contentView = escDismissibleContainer(popup, card)
         popup.isOutsideTouchable = true
         popup.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-        popup.setOnDismissListener { if (activePopup === popup) activePopup = null }
+        popup.setOnDismissListener {
+            if (activePopup === popup) activePopup = null
+            onDismiss?.invoke()
+        }
         popup.showAtLocation(anchorRoot, Gravity.NO_GRAVITY, clampedX, clampedY)
         activePopup = popup
         return popup
@@ -1191,6 +1195,7 @@ object DesktopPopovers {
             val chipTheme = store.theme
             val chipAccentCol = safeColor(chipTheme.accent)
             styleMuteBtn(liveRt.isMuted)
+            slider.setValue(liveRt.volumePct)
             sinkButtons.forEach { (btn, sink) ->
                 val activeSink = liveRt.activeAudioSink == sink
                 btn.alpha = if (canRouteNow || activeSink) 1f else 0.55f
@@ -1202,9 +1207,7 @@ object DesktopPopovers {
 
         val routeStateListener: () -> Unit = { renderRouteState() }
         store.addListener(routeStateListener)
-        val popup = showAnchored(context, anchorRoot, anchorView, theme, widthDp = 300, content = box)
-        popup.setOnDismissListener {
-            if (activePopup === popup) activePopup = null
+        showAnchored(context, anchorRoot, anchorView, theme, widthDp = 300, content = box) {
             store.removeListener(routeStateListener)
         }
     }
@@ -1304,7 +1307,7 @@ object DesktopPopovers {
                     )
                     setOnClickListener {
                         dismiss()
-                        EntropicLinuxBridge.launchDistro(context, d.id)
+                        AppCatalog.launch(context, d.launchKey)
                     }
                 }
 
@@ -1371,11 +1374,8 @@ object DesktopPopovers {
                 })
                 row.addView(infoCol)
 
-                // Canonical equivalence: dock pins are now stored as entropic-distro keys,
-                // but legacy state may still hold alias component keys for the same
-                // distro — both forms must count as "pinned" for display.
                 val pinned = store.layout.dockPackages.any {
-                    EntropicLinuxBridge.canonicalDockKey(it) == d.launchKey
+                    store.resolvedDockIdentity(it) == store.resolvedDockIdentity(d.launchKey)
                 }
                 row.addView(makeChipBtn(context, theme, if (pinned) "Pinned" else "Pin", accent = pinned) {
                     val added = store.toggleDockPin(d.launchKey)
@@ -1395,7 +1395,7 @@ object DesktopPopovers {
 
                 row.addView(makeChipBtn(context, theme, if (d.isRunning) "Open" else "Launch", accent = true) {
                     dismiss()
-                    EntropicLinuxBridge.launchDistro(context, d.id)
+                    AppCatalog.launch(context, d.launchKey)
                 }.apply {
                     textSize = 11f
                     setPadding(context.dp(9), context.dp(5), context.dp(9), context.dp(5))
@@ -2043,7 +2043,11 @@ object AudioSetupWizardModal {
                     statusText = if (shizukuAlive) "Service Active" else "Stopped",
                     statusGood = shizukuAlive,
                     buttons = listOf(
-                        "Open Shizuku" to { hardware.openShizukuApp() },
+                        "Open Shizuku" to {
+                            if (!hardware.openShizukuApp()) {
+                                Toast.makeText(context, "Shizuku not found on this device", Toast.LENGTH_SHORT).show()
+                            }
+                        },
                         "Recheck" to { renderBody() }
                     )
                 )
@@ -2155,6 +2159,9 @@ object AudioSetupWizardModal {
         store.addListener(privilegesListener)
         dialog.setOnDismissListener {
             store.removeListener(privilegesListener)
+            if (!store.layout.firstLaunchDone) {
+                store.updateLayout(recordUndo = false) { it.copy(firstLaunchDone = true) }
+            }
             if (!onDoneFired) {
                 onDoneFired = true
                 onDone()
@@ -2362,6 +2369,7 @@ object DesktopDialogs {
 
     fun showDockMultiPicker(
         context: Context,
+        store: EntropicStore,
         theme: ThemeState,
         currentPackages: List<String>,
         onApply: (List<String>) -> Unit
@@ -2447,13 +2455,11 @@ object DesktopDialogs {
                     }
                 }
                 val displayLbl = if (app.badgeText.isNotBlank()) "${app.label} [${app.badgeText}]" else app.label
-                // Dock pins store the CANONICAL key per distro (entropic-distro:<id>)
-                // so alias-form and distro-form pins refer to the same slot; legacy
-                // state is matched via canonicalDockKey.
                 val rowKey = if (app.isEntropicDistro && app.distroId.isNotBlank()) {
                     "${EntropicLinuxBridge.DISTRO_KEY_PREFIX}${app.distroId}"
                 } else app.launchKey
-                val isChecked = selected.any { EntropicLinuxBridge.canonicalDockKey(it) == rowKey } ||
+                val rowId = store.resolvedDockIdentity(rowKey)
+                val isChecked = selected.any { store.resolvedDockIdentity(it) == rowId } ||
                     (!app.isEntropicDistro && selected.contains(app.packageName))
                 // Round-13 M-9: a legacy bare-package pin ("pkg") of a multi-activity
                 // app marks EVERY activity row checked through the shared clause above,
@@ -2470,15 +2476,15 @@ object DesktopDialogs {
                     initialChecked = isChecked
                 ) { checked ->
                     if (checked) {
-                        if (selected.none { EntropicLinuxBridge.canonicalDockKey(it) == rowKey }) {
-                            selected.add(rowKey)
+                        if (selected.none { store.resolvedDockIdentity(it) == rowId }) {
+                            selected.add(rowId)
                         }
-                        // Normalize the legacy form to this row's component key — keeping
+                        // Normalize the legacy form to this row's resolved identity — keeping
                         // both would pin the same app twice after Apply.
                         if (legacyPinPresent) selected.remove(app.packageName)
                     } else {
-                        // Remove every stored form that resolves to this row's key.
-                        selected.removeAll { EntropicLinuxBridge.canonicalDockKey(it) == rowKey }
+                        // Remove every stored form that resolves to this row's identity.
+                        selected.removeAll { store.resolvedDockIdentity(it) == rowId }
                         if (!app.isEntropicDistro) selected.remove(app.packageName)
                     }
                     if (legacyPinPresent) {

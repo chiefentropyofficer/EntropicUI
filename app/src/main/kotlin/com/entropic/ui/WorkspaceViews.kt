@@ -87,11 +87,13 @@ class TileCardView(
             if (cachedBmp != null) {
                 bgImage.setImageBitmap(cachedBmp)
             } else {
+                var syncCall = true
                 AssetRepository.loadBackdropBitmap(context, spec.bgImageFile, maxWidthPx = 1440) { bmp ->
-                    if (bmp != null && isAttachedToWindow) {
+                    if (bmp != null && (syncCall || isAttachedToWindow)) {
                         bgImage.setImageBitmap(bmp)
                     }
                 }
+                syncCall = false
             }
 
             // Layer 1: Flat matte contrast scrim (zero multi-stop sheen).
@@ -510,6 +512,10 @@ class FloatingDockView(
                 }
                 false
             }
+            setOnFocusChangeListener { _, hasFocus ->
+                background = if (hasFocus) hovBg else idleBg
+                if (hasFocus && dockConfig.dockShowLabelsOnHover) onHoverAppLabel("Apps") else if (!hasFocus) onHoverAppLabel(null)
+            }
             setOnClickListener { onOpenApps() }
         }
         addView(appsBtn, LinearLayout.LayoutParams(iconPx, iconPx).apply {
@@ -637,7 +643,7 @@ class FloatingDockView(
                             // Demote at the END of the shrink so the still-magnified icon
                             // doesn't dip under its siblings mid-animation.
                             .translationZ(0f).setDuration(110L).start()
-                        if (!isLiveDistro) {
+                        if (!isLiveDistro && !v.isFocused) {
                             tickView.animate().alpha(0f).setDuration(110L).start()
                         }
                         onHoverAppLabel(null)
@@ -692,6 +698,7 @@ class FloatingDockView(
             isClickable = true
             isFocusable = true
             isLongClickable = false
+            contentDescription = "Add apps"
             val idleBg = DatumTokens.flatRect(context, DatumTokens.wellColor(theme), DatumTokens.ruleColor(theme), 1f, DatumTokens.RADIUS_WELL_DP)
             val hoverBg = DatumTokens.flatRect(context, DatumTokens.hoverPlateColor(theme), accentCol, 1f, DatumTokens.RADIUS_WELL_DP)
             background = idleBg
@@ -731,9 +738,12 @@ class FloatingDockView(
             setOnHoverListener { _, e ->
                 when (e.actionMasked) {
                     MotionEvent.ACTION_HOVER_ENTER -> background = hoverBg
-                    MotionEvent.ACTION_HOVER_EXIT -> background = idleBg
+                    MotionEvent.ACTION_HOVER_EXIT -> if (!isFocused) background = idleBg
                 }
                 false
+            }
+            setOnFocusChangeListener { _, hasFocus ->
+                background = if (hasFocus) hoverBg else idleBg
             }
             setOnClickListener { onAddApps() }
             attachDesktopContextMenu(onDockContextMenu)

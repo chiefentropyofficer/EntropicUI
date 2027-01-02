@@ -1114,6 +1114,7 @@ object CastDropdownPopover {
                     row.addView(makeActionBtn("Save Cast", primary = true) {
                         if (savingCast) return@makeActionBtn
                         savingCast = true
+                        stopPolling()
                         val snap = EntropicCastBridge.latestSnapshot
                         val w = winner
                         val ssid = currentSsid.ifBlank { snap.activeSsid }
@@ -1182,12 +1183,19 @@ object CastDropdownPopover {
         }
 
         render()
-        val popup = DesktopPopovers.showAnchored(context, anchorRoot, anchorView, theme, widthDp = 320, content = root)
-        popup.setOnDismissListener {
-            closed = true
-            stopPolling()
-            runCatching { popoverExecutor.shutdownNow() }
-        }
+        DesktopPopovers.showAnchored(
+            context = context,
+            anchorRoot = anchorRoot,
+            anchorView = anchorView,
+            theme = theme,
+            widthDp = 320,
+            content = root,
+            onDismiss = {
+                closed = true
+                stopPolling()
+                runCatching { popoverExecutor.shutdownNow() }
+            }
+        )
         runWifiCheck()
     }
 }

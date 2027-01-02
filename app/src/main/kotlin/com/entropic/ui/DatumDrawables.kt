@@ -282,27 +282,57 @@ private class HairlineBorderDrawable(
             return
         }
         val st = strokePx.toFloat().coerceAtLeast(1f)
-        val leftW = if (left) maxOf(st, radii[0], radii[6]) else 0f
-        val rightW = if (right) maxOf(st, radii[2], radii[4]) else 0f
+        // Draw each enabled straight edge at exact stroke thickness `st`, and draw
+        // each non-zero rounded corner arc individually so a large radius on one
+        // corner never expands the clip band into a perpendicular disabled edge.
         if (left) {
-            bandRect.set(bx, by, bx + leftW, bb)
-            drawSeam(canvas)
+            val topInset = if (radii[1] > 0f) radii[1] else if (top) 0f else st
+            val botInset = if (radii[7] > 0f) radii[7] else if (bottom) 0f else st
+            if (bb - botInset > by + topInset) {
+                bandRect.set(bx, by + topInset, bx + st, bb - botInset)
+                drawSeam(canvas)
+            }
         }
         if (right) {
-            bandRect.set(br - rightW, by, br, bb)
+            val topInset = if (radii[3] > 0f) radii[3] else if (top) 0f else st
+            val botInset = if (radii[5] > 0f) radii[5] else if (bottom) 0f else st
+            if (bb - botInset > by + topInset) {
+                bandRect.set(br - st, by + topInset, br, bb - botInset)
+                drawSeam(canvas)
+            }
+        }
+        if (top) {
+            val leftInset = if (radii[0] > 0f) radii[0] else 0f
+            val rightInset = if (radii[2] > 0f) radii[2] else 0f
+            if (br - rightInset > bx + leftInset) {
+                bandRect.set(bx + leftInset, by, br - rightInset, by + st)
+                drawSeam(canvas)
+            }
+        }
+        if (bottom) {
+            val leftInset = if (radii[6] > 0f) radii[6] else 0f
+            val rightInset = if (radii[4] > 0f) radii[4] else 0f
+            if (br - rightInset > bx + leftInset) {
+                bandRect.set(bx + leftInset, bb - st, br - rightInset, bb)
+                drawSeam(canvas)
+            }
+        }
+        // Individual rounded corner arcs (only when that corner actually has radii > 0)
+        if ((top || left) && radii[0] > 0f && radii[1] > 0f) {
+            bandRect.set(bx, by, bx + radii[0], by + radii[1])
             drawSeam(canvas)
         }
-        val hLeft = bx + leftW
-        val hRight = br - rightW
-        if (hRight > hLeft) {
-            if (top) {
-                bandRect.set(hLeft, by, hRight, by + maxOf(st, radii[1], radii[3]))
-                drawSeam(canvas)
-            }
-            if (bottom) {
-                bandRect.set(hLeft, bb - maxOf(st, radii[5], radii[7]), hRight, bb)
-                drawSeam(canvas)
-            }
+        if ((top || right) && radii[2] > 0f && radii[3] > 0f) {
+            bandRect.set(br - radii[2], by, br, by + radii[3])
+            drawSeam(canvas)
+        }
+        if ((bottom || right) && radii[4] > 0f && radii[5] > 0f) {
+            bandRect.set(br - radii[4], bb - radii[5], br, bb)
+            drawSeam(canvas)
+        }
+        if ((bottom || left) && radii[6] > 0f && radii[7] > 0f) {
+            bandRect.set(bx, bb - radii[7], bx + radii[6], bb)
+            drawSeam(canvas)
         }
     }
 

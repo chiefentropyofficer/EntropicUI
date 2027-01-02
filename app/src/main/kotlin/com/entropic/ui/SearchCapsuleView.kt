@@ -77,12 +77,24 @@ class SearchCapsuleOverlay(
         visibility = GONE
         setBackgroundColor(Color.TRANSPARENT)
         setOnClickListener { collapseAndClear() }
+        setOnGenericMotionListener { _, event ->
+            if (event.actionMasked == MotionEvent.ACTION_BUTTON_PRESS &&
+                event.actionButton == MotionEvent.BUTTON_SECONDARY
+            ) {
+                collapseAndClear()
+                true
+            } else false
+        }
     }
 
     private val resultsCard = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         visibility = GONE
         elevation = 0f
+        setOnGenericMotionListener { _, event ->
+            event.actionMasked == MotionEvent.ACTION_BUTTON_PRESS &&
+                event.actionButton == MotionEvent.BUTTON_SECONDARY
+        }
     }
     private val resultsScroll = ScrollView(context).apply { isVerticalScrollBarEnabled = true }
     private val resultsList = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
@@ -181,10 +193,11 @@ class SearchCapsuleOverlay(
             append(layoutState.search.widthDp).append('|').append(layoutState.search.iconDp).append('|')
             append(layoutState.search.textSp).append('|').append(layoutState.search.expandLeftOnRight).append('|')
             append(showPill).append('|').append(expectedExpandLeft).append('|')
-            append(rt.touchEditMode)
+            append(isResultsVisible).append('|').append(rt.touchEditMode)
         }
 
-        if (sig != lastBuildSignature) {
+        val sigChanged = sig != lastBuildSignature
+        if (sigChanged) {
             lastBuildSignature = sig
             rebuildCapsuleView(showPill, expectedExpandLeft)
         }
@@ -193,7 +206,7 @@ class SearchCapsuleOverlay(
         if (isResultsVisible) {
             if (catalogLanded) {
                 runQuery(currentQuery)
-            } else {
+            } else if (sigChanged) {
                 positionAndRenderResults()
             }
         }
@@ -231,11 +244,16 @@ class SearchCapsuleOverlay(
             // deliberate user action (a tap on the capsule — the input itself — or an
             // explicit open shortcut), and NEVER while a hardware keyboard is attached
             if (!store.runtime.hasKeyboard) {
-                val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-                imm?.showSoftInput(et, 0)
+                et.post {
+                    if (et.isAttachedToWindow && et.hasFocus() && !store.runtime.hasKeyboard) {
+                        val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                        imm?.showSoftInput(et, 0)
+                    }
+                }
             }
         }
         runQuery(currentQuery)
+        syncWithState(topBarRect, dockRect)
     }
 
     fun collapseAndClear() {
@@ -556,8 +574,12 @@ class SearchCapsuleOverlay(
                 et.requestFocus()
                 suppressFocusRunQuery = false
                 if (!store.runtime.hasKeyboard && imeWasUp) {
-                    val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-                    imm?.showSoftInput(et, 0)
+                    et.post {
+                        if (et.isAttachedToWindow && et.hasFocus() && !store.runtime.hasKeyboard) {
+                            val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                            imm?.showSoftInput(et, 0)
+                        }
+                    }
                 }
             }
         }
@@ -663,14 +685,9 @@ class SearchCapsuleOverlay(
 
         if (q.isEmpty()) {
             items.addAll(systemActions.take(4))
-            // Round-7 M-1: canonical-compare distro keys (alias-form rows vs
-            // `entropic-distro:` pins and vice versa) while keeping the legacy
-            // bare-packageName match — canonicalDockKey passes non-distro keys through
-            // unchanged, so plain-app semantics are identical to the old contains().
-            val dockCanons = store.layout.dockPackages.map { EntropicLinuxBridge.canonicalDockKey(it) }
+            val dockIds = store.layout.dockPackages.map { store.resolvedDockIdentity(it) }.toSet()
             allApps.filter { app ->
-                val appCanon = EntropicLinuxBridge.canonicalDockKey(app.launchKey)
-                dockCanons.contains(appCanon) || dockCanons.contains(app.packageName)
+                dockIds.contains(store.resolvedDockIdentity(app.launchKey))
             }.take(4).forEach { app ->
                 val sub = if (app.isEntropicDistro) "Linux • Dock" else "App • Dock"
                 items.add(SearchResultItem("app_${app.launchKey}", app.label, sub, SearchResultKind.APP, 10, appIcon = app.icon) {
@@ -678,23 +695,30 @@ class SearchCapsuleOverlay(
                 })
             }
             if (items.size < 8) {
-                allApps.filter { it.isEntropicDistro }.take(3).forEach { app ->
-                    if (items.none { it.id == "app_${app.launchKey}" }) {
+                allApps
+                    .filter { app -> app.isEntropicDistro && items.none { it.id == "app_${app.launchKey}" } }
+                    .take(3)
+                    .forEach { app ->
                         val tag = if (app.isRunning) "Linux • LIVE" else "Linux System"
                         items.add(SearchResultItem("app_${app.launchKey}", app.label, tag, SearchResultKind.APP, 9, appIcon = app.icon) {
                             AppCatalog.launch(context, app.launchKey)
                         })
                     }
-                }
             }
             if (items.size < 8) {
-                allApps.take(8 - items.size).forEach { app ->
-                    if (items.none { it.id == "app_${app.launchKey}" }) {
-                        items.add(SearchResultItem("app_${app.launchKey}", app.label, "App", SearchResultKind.APP, 5, appIcon = app.icon) {
+                allApps
+                    .filter { app -> items.none { it.id == "app_${app.launchKey}" } }
+                    .take(8 - items.size)
+                    .forEach { app ->
+                        val sub = when {
+                            app.isEntropicDistro && app.isRunning -> "Linux • LIVE"
+                            app.isEntropicDistro -> "Linux System"
+                            else -> "App"
+                        }
+                        items.add(SearchResultItem("app_${app.launchKey}", app.label, sub, SearchResultKind.APP, 5, appIcon = app.icon) {
                             AppCatalog.launch(context, app.launchKey)
                         })
                     }
-                }
             }
         } else {
             allApps.forEach { app ->

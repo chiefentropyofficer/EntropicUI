@@ -334,25 +334,25 @@ class MainActivity : Activity() {
             }
 
             val typingFocused = currentFocus is EditText
-            if (!typingFocused && !settingsOverlay.isDrawerOpen && !searchOverlay.isExpandedOrFocused() && !appDrawerOverlay.isOpen) {
-                when {
-                    // r11 L-2: ALL_APPS / Alt+Space now sits BEHIND the same typing-focus
-                    // guard as every other shortcut — it used to run before the guard,
-                    // stacking the drawer over a still-focused search capsule.
-                    (event.keyCode == KeyEvent.KEYCODE_ALL_APPS ||
+            if (!typingFocused && !settingsOverlay.isDrawerOpen && !searchOverlay.isExpandedOrFocused()) {
+                if ((event.keyCode == KeyEvent.KEYCODE_ALL_APPS ||
                         (event.keyCode == KeyEvent.KEYCODE_SPACE && event.isAltPressed)) &&
-                        store.layout.appDrawerEnabled -> {
-                        appDrawerOverlay.toggle()
-                        return true
-                    }
-                    (event.keyCode == KeyEvent.KEYCODE_SPACE || event.keyCode == KeyEvent.KEYCODE_SLASH) &&
-                        store.layout.searchEnabled -> {
-                        searchOverlay.focusAndOpen()
-                        return true
-                    }
-                    event.keyCode in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 -> {
-                        launchByShortcutSlot(event.keyCode - KeyEvent.KEYCODE_1)
-                        return true
+                    store.layout.appDrawerEnabled
+                ) {
+                    appDrawerOverlay.toggle()
+                    return true
+                }
+                if (!appDrawerOverlay.isOpen) {
+                    when {
+                        (event.keyCode == KeyEvent.KEYCODE_SPACE || event.keyCode == KeyEvent.KEYCODE_SLASH) &&
+                            store.layout.searchEnabled -> {
+                            searchOverlay.focusAndOpen()
+                            return true
+                        }
+                        event.keyCode in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 -> {
+                            launchByShortcutSlot(event.keyCode - KeyEvent.KEYCODE_1)
+                            return true
+                        }
                     }
                 }
             }
@@ -468,7 +468,10 @@ class MainActivity : Activity() {
             context = this,
             store = store,
             hardware = hardware,
-            onOpenSettingsSection = { secId -> settingsOverlay.open(secId) },
+            onOpenSettingsSection = { secId ->
+                dismissOtherSheets("settings")
+                settingsOverlay.open(secId)
+            },
             onOpenAudioWizard = { openAudioWizard(isFirstLaunch = false) },
             onRequestIconPicker = { openSearchIconPicker() },
             onOpenAllApps = { openAllAppsModal() }
@@ -478,7 +481,10 @@ class MainActivity : Activity() {
             context = this,
             store = store,
             hardware = hardware,
-            onOpenSettings = { settingsOverlay.open() },
+            onOpenSettings = {
+                dismissOtherSheets("settings")
+                settingsOverlay.open()
+            },
             onOpenThemeStudio = { openThemeStudio() },
             onOpenAudioWizard = { openAudioWizard(isFirstLaunch = false) }
         )
@@ -491,7 +497,6 @@ class MainActivity : Activity() {
             hardware = hardware,
             onOpenAudioWizard = { openAudioWizard(isFirstLaunch = false) },
             onOpenThemeStudio = { openThemeStudio() },
-            onPickCanvasLocalImage = { launchLocalImagePicker(PendingImageTarget.CanvasWallpaper) },
             onPickSearchIcon = { openSearchIconPicker() },
             onPickDropFolder = { launchDropFolderPicker() }
         )
@@ -507,6 +512,11 @@ class MainActivity : Activity() {
         rootFrame.addView(shellContainer, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
         ))
+        // Hosted in rootFrame (above shellContainer) so Band-1 top-bar targets
+        // (CLOCK, TRAY_ICONS, SETTINGS_GEAR) draw unclipped alongside Band-2 targets.
+        rootFrame.addView(targetHighlightOverlay, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ))
 
         // Band 2 hosts workspace + all L1 overlays so Band 1 (Top Spine) is never covered
         band2Stage.addView(bodyContainer, FrameLayout.LayoutParams(
@@ -520,9 +530,6 @@ class MainActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
         ))
         band2Stage.addView(appDrawerOverlay, FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
-        ))
-        band2Stage.addView(targetHighlightOverlay, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
         ))
         band2Stage.addView(settingsOverlay, FrameLayout.LayoutParams(
@@ -548,7 +555,9 @@ class MainActivity : Activity() {
                 // jumped when the next tick delivered the measured rect — the
                 // round-15 R5 flip-flop class. Posted, the render (and its pre-draw
                 // listener) runs in the following frame, after measurement.
-                rootFrame.post { renderDirtyLayers() }
+                rootFrame.post {
+                    if (!isFinishing && !isDestroyed) renderDirtyLayers()
+                }
             }
         }
 
@@ -652,6 +661,7 @@ class MainActivity : Activity() {
 
     private fun buildTopBarSignature(th: ThemeState, ls: LayoutState, rt: RuntimeState): String = buildString {
         append(th.canvasBg).append('|').append(th.surfaceBg).append('|').append(th.accent).append('|')
+        append(th.accentSecondary).append('|')
         append(th.textPrimary).append('|').append(th.textMuted).append('|').append(th.border).append('|')
         append(ls.trayEnabled).append('|').append(ls.trayItems.joinToString(",") { "${it.id.name}:${it.enabled}" }).append('|')
         append(ls.scales.clockScaleSp).append('|').append(ls.scales.trayIconDp).append('|')
@@ -747,7 +757,7 @@ class MainActivity : Activity() {
         // an unrelated workspace change healed them; the JSON import path can
         // additionally land a polarity flip (light canvas, already-light ink)
         // leaving the dock on dark-polarity wells.
-        append(th.canvasBg).append('|')
+        append(th.canvasBg).append('|').append(th.capsuleBg).append('|')
         append(rootFrame.width).append('x').append(rootFrame.height)
     }
 
@@ -1742,23 +1752,29 @@ class MainActivity : Activity() {
             radiusDp = DatumTokens.RADIUS_WELL_DP
         )
         val safeMargin = dp(store.layout.scales.tvSafeMarginDp)
-        // Absolute (physical) gravity + physical margins: Gravity.START/END flip in RTL
-        // while the horizontal LinearLayout that hosts the dock also mirrors child
-        // order, so a "LEFT" dock physically sits on the right in RTL — the label must
-        // clear the dock's PHYSICAL side, and mixed logical gravity with physical
-        // setMargins landed it on top of the icons.
+        val isRtl = resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
+        val physicallyLeft = when (store.layout.dockPosition) {
+            DockPosition.LEFT -> !isRtl
+            DockPosition.RIGHT -> isRtl
+            DockPosition.BOTTOM -> false
+        }
+        val physicallyRight = when (store.layout.dockPosition) {
+            DockPosition.LEFT -> isRtl
+            DockPosition.RIGHT -> !isRtl
+            DockPosition.BOTTOM -> false
+        }
         val lp = (dockHoverLabel.layoutParams as FrameLayout.LayoutParams).apply {
-            gravity = when (store.layout.dockPosition) {
-                DockPosition.BOTTOM -> Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-                DockPosition.LEFT -> Gravity.LEFT or Gravity.BOTTOM
-                DockPosition.RIGHT -> Gravity.RIGHT or Gravity.BOTTOM
+            gravity = when {
+                store.layout.dockPosition == DockPosition.BOTTOM -> Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                physicallyLeft -> Gravity.LEFT or Gravity.BOTTOM
+                else -> Gravity.RIGHT or Gravity.BOTTOM
             }
             val dockH = activeDockView?.height ?: dp(64)
             val dockW = activeDockView?.width ?: dp(64)
             setMargins(
-                if (store.layout.dockPosition == DockPosition.LEFT) safeMargin + dockW + dp(12) else safeMargin,
+                if (physicallyLeft) safeMargin + dockW + dp(12) else safeMargin,
                 0,
-                if (store.layout.dockPosition == DockPosition.RIGHT) safeMargin + dockW + dp(12) else safeMargin,
+                if (physicallyRight) safeMargin + dockW + dp(12) else safeMargin,
                 if (store.layout.dockPosition == DockPosition.BOTTOM) safeMargin + dockH + dp(12) else safeMargin
             )
         }
@@ -1788,17 +1804,38 @@ class MainActivity : Activity() {
             return
         }
         val rects = when (target) {
-            HighlightTarget.CLOCK -> listOfNotNull(clockAnchorView?.let { viewRectInBand(it) })
-            HighlightTarget.TRAY_ICONS -> trayIconViews.mapNotNull { viewRectInBand(it) }
-            HighlightTarget.SETTINGS_GEAR -> listOfNotNull(settingsGearView?.let { viewRectInBand(it) })
-            HighlightTarget.HERO_TILES -> heroTileViews.mapNotNull { viewRectInBand(it) }
-            HighlightTarget.QUADRANT_TILES -> subTileViews.mapNotNull { viewRectInBand(it) }
-            HighlightTarget.DOCK -> listOfNotNull(activeDockView?.let { viewRectInBand(it) })
-            HighlightTarget.SEARCH_CAPSULE -> listOfNotNull(searchOverlay.getCapsuleScreenRect())
-            HighlightTarget.WORKSPACE_FRAME -> listOfNotNull(viewRectInBand(workspaceContainer))
+            HighlightTarget.CLOCK -> listOfNotNull(clockAnchorView?.let { viewRectInRoot(it) })
+            HighlightTarget.TRAY_ICONS -> trayIconViews.mapNotNull { viewRectInRoot(it) }
+            HighlightTarget.SETTINGS_GEAR -> listOfNotNull(settingsGearView?.let { viewRectInRoot(it) })
+            HighlightTarget.HERO_TILES -> heroTileViews.mapNotNull { viewRectInRoot(it) }
+            HighlightTarget.QUADRANT_TILES -> subTileViews.mapNotNull { viewRectInRoot(it) }
+            HighlightTarget.DOCK -> listOfNotNull(activeDockView?.let { viewRectInRoot(it) })
+            HighlightTarget.SEARCH_CAPSULE -> listOfNotNull(searchOverlay.getCapsuleScreenRect()?.let { bandRect ->
+                val rootLoc = IntArray(2)
+                val bandLoc = IntArray(2)
+                rootFrame.getLocationInWindow(rootLoc)
+                band2Stage.getLocationInWindow(bandLoc)
+                val dx = (bandLoc[0] - rootLoc[0]).toFloat()
+                val dy = (bandLoc[1] - rootLoc[1]).toFloat()
+                RectF(bandRect.left + dx, bandRect.top + dy, bandRect.right + dx, bandRect.bottom + dy)
+            })
+            HighlightTarget.WORKSPACE_FRAME -> listOfNotNull(viewRectInRoot(workspaceContainer))
             HighlightTarget.NONE -> emptyList()
         }
         targetHighlightOverlay.updateHighlight(rects, store.runtime.highlightBadgeText, store.theme)
+    }
+
+    private fun viewRectInRoot(view: View): RectF? {
+        if (!view.isAttachedToWindow || view.visibility != View.VISIBLE || view.width <= 0 || view.height <= 0) {
+            return null
+        }
+        val rootLoc = IntArray(2)
+        val viewLoc = IntArray(2)
+        rootFrame.getLocationInWindow(rootLoc)
+        view.getLocationInWindow(viewLoc)
+        val left = (viewLoc[0] - rootLoc[0]).toFloat()
+        val top = (viewLoc[1] - rootLoc[1]).toFloat()
+        return RectF(left, top, left + view.width, top + view.height)
     }
 
     /**
@@ -1861,6 +1898,7 @@ class MainActivity : Activity() {
                 add(ContextAction("Launch") { AppCatalog.launch(this@MainActivity, tile.packageName) })
                 if (boundApp != null && boundApp.isEntropicDistro && boundApp.distroId.isNotBlank()) {
                     add(ContextAction("Launch in Safe 2D") {
+                        AppCatalog.recordRecent(this@MainActivity, boundApp.launchKey)
                         EntropicLinuxBridge.launchDistro(this@MainActivity, boundApp.distroId, safe2d = true)
                     })
                     add(ContextAction("Manage in EntropicLinux") {
@@ -1936,7 +1974,10 @@ class MainActivity : Activity() {
         val actions = listOf(
             ContextAction("Open App Drawer") { openAllAppsModal() },
             ContextAction("Theme Studio") { openThemeStudio() },
-            ContextAction("Open Settings") { settingsOverlay.open() },
+            ContextAction("Open Settings") {
+                dismissOtherSheets("settings")
+                settingsOverlay.open()
+            },
             ContextAction("Grid → 1×2 (Default)", dividerAbove = true) {
                 store.updateLayout { st -> st.copy(grid = st.grid.copy(rows = 1, cols = 2)) }
             },
@@ -1967,7 +2008,7 @@ class MainActivity : Activity() {
     }
 
     private fun openDockPicker() {
-        DesktopDialogs.showDockMultiPicker(this, store.theme, store.layout.dockPackages) { updated ->
+        DesktopDialogs.showDockMultiPicker(this, store, store.theme, store.layout.dockPackages) { updated ->
             store.updateLayout { it.copy(dockPackages = updated) }
         }
     }
@@ -1979,6 +2020,7 @@ class MainActivity : Activity() {
             add(ContextAction("Launch") { AppCatalog.launch(this@MainActivity, pkg) })
             if (boundApp != null && boundApp.isEntropicDistro && boundApp.distroId.isNotBlank()) {
                 add(ContextAction("Launch in Safe 2D") {
+                    AppCatalog.recordRecent(this@MainActivity, boundApp.launchKey)
                     EntropicLinuxBridge.launchDistro(this@MainActivity, boundApp.distroId, safe2d = true)
                 })
                 add(ContextAction("Manage in EntropicLinux") {
@@ -2044,7 +2086,10 @@ class MainActivity : Activity() {
                 ContextAction("Dock → Bottom", dividerAbove = true) { store.updateLayout { it.copy(dockPosition = DockPosition.BOTTOM) } },
                 ContextAction("Dock → Left") { store.updateLayout { it.copy(dockPosition = DockPosition.LEFT) } },
                 ContextAction("Dock → Right") { store.updateLayout { it.copy(dockPosition = DockPosition.RIGHT) } },
-                ContextAction("Dock Settings", dividerAbove = true) { settingsOverlay.open("dock") },
+                ContextAction("Dock Settings", dividerAbove = true) {
+                    dismissOtherSheets("settings")
+                    settingsOverlay.open("dock")
+                },
                 ContextAction("Hide Dock", destructive = true) { store.updateLayout { it.copy(dockEnabled = false) } }
             )
         )
@@ -2061,6 +2106,7 @@ class MainActivity : Activity() {
 
     private fun openAllAppsModal() {
         if (store.layout.appDrawerEnabled) {
+            dismissOtherSheets("apps")
             appDrawerOverlay.open()
         } else {
             DesktopDialogs.showSingleAppPicker(this, store.theme, "All Apps") { app ->

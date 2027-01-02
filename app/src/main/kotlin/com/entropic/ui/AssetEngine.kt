@@ -492,15 +492,36 @@ object AssetRepository {
                         val defaultW = root.optDouble("width", 24.0).toFloat()
                         val defaultH = root.optDouble("height", 24.0).toFloat()
                         val iconsObj = root.optJSONObject("icons") ?: return@runCatching
+                        val aliasesObj = root.optJSONObject("aliases")
                         names.forEach { name ->
-                            val iconObj = iconsObj.optJSONObject(name) ?: return@forEach
+                            val aliasObj = aliasesObj?.optJSONObject(name)
+                            val iconObj = iconsObj.optJSONObject(name)
+                                ?: aliasObj?.optString("parent", "")?.takeIf { it.isNotBlank() }?.let { iconsObj.optJSONObject(it) }
+                                ?: return@forEach
                             val body = iconObj.optString("body", "")
                             if (body.isBlank()) return@forEach
-                            val left = iconObj.optDouble("left", 0.0).toFloat()
-                            val top = iconObj.optDouble("top", 0.0).toFloat()
-                            val w = iconObj.optDouble("width", defaultW.toDouble()).toFloat()
-                            val h = iconObj.optDouble("height", defaultH.toDouble()).toFloat()
-                            val xml = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="$left $top $w $h">$body</svg>"""
+                            val left = (if (aliasObj?.has("left") == true) aliasObj.optDouble("left", 0.0) else iconObj.optDouble("left", 0.0)).toFloat()
+                            val top = (if (aliasObj?.has("top") == true) aliasObj.optDouble("top", 0.0) else iconObj.optDouble("top", 0.0)).toFloat()
+                            val w = (if (aliasObj?.has("width") == true) aliasObj.optDouble("width", defaultW.toDouble()) else iconObj.optDouble("width", defaultW.toDouble())).toFloat()
+                            val h = (if (aliasObj?.has("height") == true) aliasObj.optDouble("height", defaultH.toDouble()) else iconObj.optDouble("height", defaultH.toDouble())).toFloat()
+                            val hFlip = (aliasObj?.optBoolean("hFlip", false) == true) xor (iconObj.optBoolean("hFlip", false))
+                            val vFlip = (aliasObj?.optBoolean("vFlip", false) == true) xor (iconObj.optBoolean("vFlip", false))
+                            val rotate = ((aliasObj?.optInt("rotate", 0) ?: 0) + iconObj.optInt("rotate", 0)) and 3
+                            val transformParts = ArrayList<String>(3)
+                            if (rotate != 0) {
+                                transformParts.add("rotate(${rotate * 90} ${left + w / 2f} ${top + h / 2f})")
+                            }
+                            if (hFlip || vFlip) {
+                                val sx = if (hFlip) -1f else 1f
+                                val sy = if (vFlip) -1f else 1f
+                                val tx = if (hFlip) (2f * left + w) else 0f
+                                val ty = if (vFlip) (2f * top + h) else 0f
+                                transformParts.add("translate($tx $ty) scale($sx $sy)")
+                            }
+                            val wrappedBody = if (transformParts.isNotEmpty()) {
+                                """<g transform="${transformParts.joinToString(" ")}">$body</g>"""
+                            } else body
+                            val xml = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="$left $top $w $h">$wrappedBody</svg>"""
                             val parsed = MiniSvgParser.parse(xml)
                             if (parsed != null) {
                                 chunk["$prefix:$name"] = xml to parsed
@@ -569,21 +590,17 @@ object AssetRepository {
         }
         val fileName = "wh_${safeId}.jpg"
         val appCtx = context.applicationContext
-        val dir = backdropsDir(appCtx)
-        val destFile = File(dir, fileName)
-        val validPath = runCatching {
-            destFile.canonicalPath.startsWith(dir.canonicalPath + File.separator)
-        }.getOrDefault(false)
-        if (!validPath) {
-            onDone(null)
-            return
-        }
-        if (destFile.exists() && destFile.length() > 0L) {
-            onDone(fileName)
-            return
-        }
         ioPool.execute {
             val saved = runCatching {
+                val dir = backdropsDir(appCtx)
+                val destFile = File(dir, fileName)
+                val validPath = runCatching {
+                    destFile.canonicalPath.startsWith(dir.canonicalPath + File.separator)
+                }.getOrDefault(false)
+                if (!validPath) return@runCatching null
+                if (destFile.exists() && destFile.length() > 0L) {
+                    return@runCatching fileName
+                }
                 val bmp = httpGetBitmap(item.fullUrl, maxWidthPx = FULL_BACKDROP_WIDTH_PX) ?: return@runCatching null
                 val tmp = File(destFile.parentFile, "${destFile.name}.${System.nanoTime()}.${Thread.currentThread().id}.tmp")
                 var wroteOk = false
@@ -637,7 +654,15 @@ object AssetRepository {
         }
     }
 
-    fun clearAllCaches(context: Context) {
+    fun listSavedBackdropsAsync(context: Context, onDone: (List<File>) -> Unit) {
+        val appCtx = context.applicationContext
+        ioPool.execute {
+            val files = runCatching { listSavedBackdrops(appCtx) }.getOrDefault(emptyList())
+            mainHandler.post { onDone(files) }
+        }
+    }
+
+    fun clearAllCaches(context: Context, onDone: (() -> Unit)? = null) {
         // Round-20 M-7: the user's explicit force-refetch action must clear the
         // negative cache too — it used to evict both caches and delete the
         // files, but loadIconSvg's unparseable-set check (which precedes its own
@@ -648,12 +673,11 @@ object AssetRepository {
         bitmapMemCache.evictAll()
         VectorMaskHelper.clearCache()
         val appCtx = context.applicationContext
-        // Run disk deletions on ioPool so they serialize behind already-queued
-        // downloads and never block the main thread.
         ioPool.execute {
             unparseableIconKeys.clear()
             svgMemCache.evictAll()
             bitmapMemCache.evictAll()
+            VectorMaskHelper.clearCache()
             iconsDir(appCtx).listFiles()?.forEach { runCatching { it.delete() } }
             val now = System.currentTimeMillis()
             backdropsDir(appCtx).listFiles()
@@ -662,6 +686,9 @@ object AssetRepository {
                         (it.name.endsWith(".tmp") && now - it.lastModified() > 5 * 60_000L)
                 }
                 ?.forEach { runCatching { it.delete() } }
+            if (onDone != null) {
+                mainHandler.post { onDone() }
+            }
         }
     }
 
@@ -747,9 +774,9 @@ object AssetRepository {
     private fun calculateSampleSize(rawW: Int, rawH: Int, maxW: Int): Int {
         if (rawW <= 0 || rawH <= 0 || maxW <= 0) return 1
         var sample = 1
-        // Sample against BOTH axes: a width-only check let tall portrait backdrops
-        // through at full height, blowing past the decode budget.
-        while ((rawW / (sample * 2)) >= maxW || (rawH / (sample * 2)) >= maxW) {
+        // Sample against BOTH axes so decoded dimensions stay <= maxW and never
+        // blow past the 24 MB bitmapMemCache limit (3800x2138 ARGB_8888 = 32.5 MB).
+        while ((rawW / sample) > maxW || (rawH / sample) > maxW) {
             sample *= 2
         }
         return sample
@@ -1173,6 +1200,7 @@ object BackdropBrowserModal {
 
             fun runWallSearch(q: String) {
                 val gen = searchGen.incrementAndGet()
+                selectionTapSeq++
                 statusTv.text = if (q.isBlank()) "Loading top landscape backdrops..." else "Searching \"$q\"..."
                 grid.removeAllViews()
 
@@ -1204,10 +1232,16 @@ object BackdropBrowserModal {
                                     continue
                                 }
                                 val tileFrame = FrameLayout(context).apply {
+                                    isFocusable = true
                                     val idleBg = GradientDrawable().apply {
                                         setColor(DatumTokens.wellColor(theme))
                                         cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                                         setStroke(context.dp(1), safeColor(theme.border))
+                                    }
+                                    val focusedBg = GradientDrawable().apply {
+                                        setColor(DatumTokens.wellColor(theme))
+                                        cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
+                                        setStroke(context.dp(2), safeColor(theme.accent))
                                     }
                                     background = idleBg
                                     outlineProvider = ViewOutlineProvider.BACKGROUND
@@ -1221,13 +1255,18 @@ object BackdropBrowserModal {
                                         }
                                         false
                                     }
+                                    setOnFocusChangeListener { v, hasFocus ->
+                                        background = if (hasFocus) focusedBg else idleBg
+                                        v.animate().scaleX(if (hasFocus) 1.02f else 1f)
+                                            .scaleY(if (hasFocus) 1.02f else 1f).setDuration(90).start()
+                                    }
                                     setOnClickListener {
                                         val myTap = ++selectionTapSeq
                                         statusTv.text = "Downloading ${item.resolution}..."
                                         AssetRepository.downloadWallhavenBackdrop(context, item) { fileName ->
                                             // Drop cancelled/stale downloads: the user may have
-                                            // dismissed the dialog or picked another tile since.
-                                            if (!dialog.isShowing || myTap != selectionTapSeq) {
+                                            // dismissed the dialog, switched tabs, or searched again.
+                                            if (!dialog.isShowing || activeTab != 0 || myTap != selectionTapSeq) {
                                                 return@downloadWallhavenBackdrop
                                             }
                                             if (fileName != null) {
@@ -1421,62 +1460,89 @@ object BackdropBrowserModal {
                 })
             }
 
-            val saved = AssetRepository.listSavedBackdrops(context)
-            if (saved.isEmpty()) {
-                pane.addView(TextView(context).apply {
-                    text = "No cached backdrops yet. Download from Wallhaven or import a local image."
-                    textSize = 13f
-                    setTextColor(safeColor(theme.textMuted))
-                    setPadding(0, context.dp(12), 0, 0)
-                })
-            } else {
-                val grid = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-                val scroll = ScrollView(context).apply {
-                    addView(grid)
-                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
-                }
-                val gap = context.dp(10)
-                saved.chunked(3).forEach { rowFiles ->
-                    val row = LinearLayout(context).apply {
-                        orientation = LinearLayout.HORIZONTAL
-                        layoutParams = LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-                        ).apply { bottomMargin = gap }
+            val localContainer = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+            }
+            val loadingTv = TextView(context).apply {
+                text = "Loading cached backdrops..."
+                textSize = 13f
+                setTextColor(safeColor(theme.textMuted))
+                setPadding(0, context.dp(12), 0, 0)
+            }
+            localContainer.addView(loadingTv)
+            pane.addView(localContainer)
+            contentFrame.addView(pane)
+
+            val localGen = searchGen.incrementAndGet()
+            AssetRepository.listSavedBackdropsAsync(context) { saved ->
+                if (!dialog.isShowing || activeTab != 2 || localGen != searchGen.get()) return@listSavedBackdropsAsync
+                localContainer.removeAllViews()
+                if (saved.isEmpty()) {
+                    localContainer.addView(TextView(context).apply {
+                        text = "No cached backdrops yet. Download from Wallhaven or import a local image."
+                        textSize = 13f
+                        setTextColor(safeColor(theme.textMuted))
+                        setPadding(0, context.dp(12), 0, 0)
+                    })
+                } else {
+                    val grid = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+                    val scroll = ScrollView(context).apply {
+                        addView(grid)
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                     }
-                    for (i in 0 until 3) {
-                        val file = rowFiles.getOrNull(i)
-                        if (file == null) {
-                            row.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f).apply {
-                                if (i > 0) marginStart = gap
-                            })
-                            continue
+                    val gap = context.dp(10)
+                    saved.chunked(3).forEach { rowFiles ->
+                        val row = LinearLayout(context).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            layoutParams = LinearLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                            ).apply { bottomMargin = gap }
                         }
-                        val iv = ImageView(context).apply {
-                            scaleType = ImageView.ScaleType.CENTER_CROP
-                            background = GradientDrawable().apply {
+                        for (i in 0 until 3) {
+                            val file = rowFiles.getOrNull(i)
+                            if (file == null) {
+                                row.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f).apply {
+                                    if (i > 0) marginStart = gap
+                                })
+                                continue
+                            }
+                            val idleBg = GradientDrawable().apply {
                                 setColor(safeColor(theme.canvasBg))
                                 cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                                 setStroke(context.dp(1), safeColor(theme.border))
                             }
-                            outlineProvider = ViewOutlineProvider.BACKGROUND
-                            clipToOutline = true
-                            setOnClickListener {
-                                dialog.dismiss()
-                                onSelected(BackdropSelection.ImageFile(file.name))
+                            val focusedBg = GradientDrawable().apply {
+                                setColor(safeColor(theme.canvasBg))
+                                cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
+                                setStroke(context.dp(2), safeColor(theme.accent))
                             }
+                            val iv = ImageView(context).apply {
+                                isFocusable = true
+                                scaleType = ImageView.ScaleType.CENTER_CROP
+                                background = idleBg
+                                outlineProvider = ViewOutlineProvider.BACKGROUND
+                                clipToOutline = true
+                                setOnFocusChangeListener { _, hasFocus ->
+                                    background = if (hasFocus) focusedBg else idleBg
+                                }
+                                setOnClickListener {
+                                    dialog.dismiss()
+                                    onSelected(BackdropSelection.ImageFile(file.name))
+                                }
+                            }
+                            AssetRepository.loadBackdropBitmap(context, file.name, maxWidthPx = 480) { bmp ->
+                                if (dialog.isShowing && activeTab == 2 && bmp != null) iv.setImageBitmap(bmp)
+                            }
+                            row.addView(iv, LinearLayout.LayoutParams(0, context.dp(104), 1f).apply {
+                                if (i > 0) marginStart = gap
+                            })
                         }
-                        AssetRepository.loadBackdropBitmap(context, file.name, maxWidthPx = 480) { bmp ->
-                            if (dialog.isShowing && activeTab == 2 && bmp != null) iv.setImageBitmap(bmp)
-                        }
-                        row.addView(iv, LinearLayout.LayoutParams(0, context.dp(104), 1f).apply {
-                            if (i > 0) marginStart = gap
-                        })
+                        grid.addView(row)
                     }
-                    grid.addView(row)
+                    localContainer.addView(scroll)
                 }
-                pane.addView(scroll)
             }
-            contentFrame.addView(pane)
         }
 
         fun rebuildTabs() {
@@ -1487,6 +1553,7 @@ object BackdropBrowserModal {
                 val btn = makeModalActionBtn(context, theme, label, accent = selected) {
                     if (activeTab != idx) {
                         searchGen.incrementAndGet()
+                        selectionTapSeq++
                     }
                     activeTab = idx
                     rebuildTabs()
@@ -1518,18 +1585,28 @@ private fun makeModalActionBtn(
     accent: Boolean,
     onClick: () -> Unit
 ): TextView = TextView(context).apply {
+    isFocusable = true
     text = label
     textSize = 12.5f
     typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     val accentCol = safeColor(theme.accent)
     val fill = if (accent) DatumTokens.signalWashColor(theme) else DatumTokens.wellColor(theme)
     val stroke = if (accent) accentCol else safeColor(theme.border)
-    setTextColor(if (accent) accentCol else safeColor(theme.textPrimary))
-    setPadding(context.dp(12), context.dp(7), context.dp(12), context.dp(7))
-    background = GradientDrawable().apply {
+    val idleBg = GradientDrawable().apply {
         setColor(fill)
         cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
         setStroke(context.dp(1), stroke)
+    }
+    val focusedBg = GradientDrawable().apply {
+        setColor(DatumTokens.hoverPlateColor(theme))
+        cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
+        setStroke(context.dp(2), accentCol)
+    }
+    setTextColor(if (accent) accentCol else safeColor(theme.textPrimary))
+    setPadding(context.dp(12), context.dp(7), context.dp(12), context.dp(7))
+    background = idleBg
+    setOnFocusChangeListener { _, hasFocus ->
+        background = if (hasFocus) focusedBg else idleBg
     }
     setOnClickListener { onClick() }
 }

@@ -31,7 +31,6 @@ class SettingsDrawerOverlay(
     private val hardware: HardwareBridge,
     private val onOpenAudioWizard: () -> Unit,
     private val onOpenThemeStudio: () -> Unit,
-    private val onPickCanvasLocalImage: () -> Unit,
     private val onPickSearchIcon: () -> Unit,
     private val onPickDropFolder: () -> Unit
 ) : FrameLayout(context) {
@@ -229,6 +228,7 @@ class SettingsDrawerOverlay(
         val rt = store.runtime
         return buildString {
             append(th.name).append('|').append(th.canvasBg).append('|').append(th.surfaceBg).append('|')
+            append(th.capsuleBg).append('|')
             append(th.accent).append('|').append(th.accentSecondary).append('|').append(th.canvasImageFile).append('|')
             // r11 L-14: the drawer's rows/rules/labels draw from these inks — a Theme
             // JSON import changing ONLY textPrimary/textMuted/border used to leave the
@@ -402,7 +402,7 @@ class SettingsDrawerOverlay(
                 if (isSliderDragging) {
                     pendingRebuildAfterDrag = true
                     lastStructuralSignature = ""
-                } else {
+                } else if (lastStructuralSignature != computeStructuralSignature()) {
                     lastStructuralSignature = ""
                     rebuildDrawer(preserveScroll = true)
                 }
@@ -418,7 +418,7 @@ class SettingsDrawerOverlay(
     }
 
     private fun renderSearchBar(theme: ThemeState) {
-        val sig = "${theme.surfaceBg}|${theme.canvasBg}|${theme.border}|${theme.textPrimary}|${theme.textMuted}|${theme.accent}"
+        val sig = "${theme.surfaceBg}|${theme.canvasBg}|${theme.capsuleBg}|${theme.border}|${theme.textPrimary}|${theme.textMuted}|${theme.accent}"
         if (sig == lastSearchBarThemeSig && activeSearchInput != null) {
             activeSearchClear?.visibility = if (searchQuery.isNotBlank()) VISIBLE else GONE
             return
@@ -865,7 +865,7 @@ class SettingsDrawerOverlay(
                     if (isSliderDragging) {
                         pendingRebuildAfterDrag = true
                         lastStructuralSignature = ""
-                    } else {
+                    } else if (lastStructuralSignature != computeStructuralSignature()) {
                         lastStructuralSignature = ""
                         rebuildDrawer(preserveScroll = true)
                     }
@@ -1583,9 +1583,12 @@ class SettingsDrawerOverlay(
                     message = "Remove cached Iconify SVGs and Wallhaven backdrops from disk?",
                     confirmLabel = "Clear", destructive = true
                 ) {
-                    AssetRepository.clearAllCaches(context)
+                    AssetRepository.clearAllCaches(context) {
+                        if (isDrawerOpen) {
+                            rebuildDrawer(preserveScroll = true)
+                        }
+                    }
                     Toast.makeText(context, "Asset cache cleared", Toast.LENGTH_SHORT).show()
-                    rebuildDrawer(preserveScroll = true)
                 }
             }.apply { gravity = Gravity.CENTER }
             sub.addView(clearCacheBtn)

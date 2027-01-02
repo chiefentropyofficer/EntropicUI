@@ -275,6 +275,10 @@ class HardwareBridge(
             }
         }
 
+        fun isCurrent(token: Int): Boolean = synchronized(this@GuardedDaemonPool) {
+            !isShutdown && generation == token
+        }
+
         fun shutdown() {
             synchronized(this@GuardedDaemonPool) {
                 isShutdown = true
@@ -336,6 +340,7 @@ class HardwareBridge(
     // destroy-then-create).
     private val accessibilityCallback: (Boolean) -> Unit = { active ->
         mainHandler.post {
+            if (destroyed) return@post
             store.updateRuntime { it.copy(accessibilityActive = active) }
         }
     }
@@ -403,6 +408,7 @@ class HardwareBridge(
     private val audioDeviceCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
             mainHandler.post {
+                if (destroyed) return@post
                 refreshAudioState()
                 refreshBluetooth()
             }
@@ -410,6 +416,7 @@ class HardwareBridge(
 
         override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
             mainHandler.post {
+                if (destroyed) return@post
                 refreshAudioState()
                 refreshBluetooth()
             }
@@ -418,18 +425,21 @@ class HardwareBridge(
 
     private val volumeSettingsObserver = object : ContentObserver(mainHandler) {
         override fun onChange(selfChange: Boolean) {
+            if (destroyed) return
             refreshAudioState()
         }
     }
 
     private val linuxProviderObserver = object : ContentObserver(mainHandler) {
         override fun onChange(selfChange: Boolean) {
+            if (destroyed) return
             refreshLinuxBridgeAsync(forceCatalogRefresh = true)
         }
     }
 
     private val castProviderObserver = object : ContentObserver(mainHandler) {
         override fun onChange(selfChange: Boolean) {
+            if (destroyed) return
             refreshCastBridgeAsync()
         }
     }
@@ -437,18 +447,21 @@ class HardwareBridge(
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(displayId: Int) {
             mainHandler.post {
+                if (destroyed) return@post
                 refreshDisplays(justAttached = true)
             }
         }
 
         override fun onDisplayRemoved(displayId: Int) {
             mainHandler.post {
+                if (destroyed) return@post
                 refreshDisplays(justDetached = true)
             }
         }
 
         override fun onDisplayChanged(displayId: Int) {
             mainHandler.post {
+                if (destroyed) return@post
                 refreshDisplays()
             }
         }
@@ -456,34 +469,87 @@ class HardwareBridge(
 
     private val inputListener = object : InputManager.InputDeviceListener {
         override fun onInputDeviceAdded(deviceId: Int) {
-            mainHandler.post { refreshPeripherals() }
+            mainHandler.post {
+                if (destroyed) return@post
+                refreshPeripherals()
+            }
         }
 
         override fun onInputDeviceRemoved(deviceId: Int) {
-            mainHandler.post { refreshPeripherals() }
+            mainHandler.post {
+                if (destroyed) return@post
+                refreshPeripherals()
+            }
         }
 
         override fun onInputDeviceChanged(deviceId: Int) {
-            mainHandler.post { refreshPeripherals() }
+            mainHandler.post {
+                if (destroyed) return@post
+                refreshPeripherals()
+            }
         }
     }
 
-    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
-        override fun onAvailable(network: Network) {
-            mainHandler.post { refreshWifi() }
-        }
+    @Volatile
+    private var lastCallbackWifiInfo: android.net.wifi.WifiInfo? = null
 
-        override fun onLost(network: Network) {
-            mainHandler.post { refreshWifi() }
-        }
+    private val networkCallback: ConnectivityManager.NetworkCallback =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            object : ConnectivityManager.NetworkCallback(FLAG_INCLUDE_LOCATION_INFO) {
+                override fun onAvailable(network: Network) {
+                    mainHandler.post {
+                        if (destroyed) return@post
+                        refreshWifi()
+                    }
+                }
 
-        override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-            mainHandler.post { refreshWifi() }
+                override fun onLost(network: Network) {
+                    lastCallbackWifiInfo = null
+                    mainHandler.post {
+                        if (destroyed) return@post
+                        refreshWifi()
+                    }
+                }
+
+                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                    if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                        (caps.transportInfo as? android.net.wifi.WifiInfo)?.let { lastCallbackWifiInfo = it }
+                    }
+                    mainHandler.post {
+                        if (destroyed) return@post
+                        refreshWifi(caps)
+                    }
+                }
+            }
+        } else {
+            object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    mainHandler.post {
+                        if (destroyed) return@post
+                        refreshWifi()
+                    }
+                }
+
+                override fun onLost(network: Network) {
+                    lastCallbackWifiInfo = null
+                    mainHandler.post {
+                        if (destroyed) return@post
+                        refreshWifi()
+                    }
+                }
+
+                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                    mainHandler.post {
+                        if (destroyed) return@post
+                        refreshWifi(caps)
+                    }
+                }
+            }
         }
-    }
 
     private val systemReceiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context?, intent: Intent?) {
+            if (destroyed) return
             when (intent?.action) {
                 Intent.ACTION_BATTERY_CHANGED -> parseBatteryIntent(intent)
                 BluetoothAdapter.ACTION_STATE_CHANGED,
@@ -512,15 +578,24 @@ class HardwareBridge(
 
     private val mediaRouteCallback = object : MediaRouter2.RouteCallback() {
         override fun onRoutesAdded(routes: MutableList<MediaRoute2Info>) {
-            mainHandler.post { refreshAudioState() }
+            mainHandler.post {
+                if (destroyed) return@post
+                refreshAudioState()
+            }
         }
 
         override fun onRoutesRemoved(routes: MutableList<MediaRoute2Info>) {
-            mainHandler.post { refreshAudioState() }
+            mainHandler.post {
+                if (destroyed) return@post
+                refreshAudioState()
+            }
         }
 
         override fun onRoutesChanged(routes: MutableList<MediaRoute2Info>) {
-            mainHandler.post { refreshAudioState() }
+            mainHandler.post {
+                if (destroyed) return@post
+                refreshAudioState()
+            }
         }
     }
 
@@ -530,6 +605,7 @@ class HardwareBridge(
     // posting catalog bumps into a store with no listeners.
     private val catalogLoadedListener: () -> Unit = {
         mainHandler.post {
+            if (destroyed) return@post
             store.updateRuntime { it.copy(appCatalogVersion = it.appCatalogVersion + 1) }
         }
     }
@@ -666,7 +742,7 @@ class HardwareBridge(
     fun stop() {
         if (destroyed) return
         destroyed = true
-        if (!started) return
+        val wasStarted = started
         started = false
         skipNextResumeRefresh = false
         foregroundActive = false
@@ -678,7 +754,9 @@ class HardwareBridge(
         if (EntropicAccessibilityService.onConnectionChanged === accessibilityCallback) {
             EntropicAccessibilityService.onConnectionChanged = null
         }
-        unregisterSensors()
+        if (wasStarted) {
+            unregisterSensors()
+        }
         synchronized(pendingPrivilegesResults) { pendingPrivilegesResults.clear() }
         runCatching { ioPool.shutdownNow() }
         dropScanPool.shutdown()
@@ -733,6 +811,7 @@ class HardwareBridge(
         }
         linuxProviderPool.execute(linuxToken) {
             val snap = EntropicLinuxBridge.probeSnapshot(appCtx)
+            if (!linuxProviderPool.isCurrent(linuxToken)) return@execute
             if (snap.installed && !snap.readFailed) {
                 // M-2/L-3: schedule the custom+alias icon warm on the dedicated icon
                 // pool (never a shared pool — provider reads are unbounded); the
@@ -740,7 +819,10 @@ class HardwareBridge(
                 EntropicLinuxBridge.prewarmDistroIcons(appCtx, snap.deployedDistros)
             }
             if (snap.installed) {
-                mainHandler.post { ensureLinuxProviderObserver() }
+                mainHandler.post {
+                    if (destroyed) return@post
+                    ensureLinuxProviderObserver()
+                }
             }
             // Round-14 L-7: app installs/removals must still land even when the Linux
             // provider read failed — loadLaunchableApps merges distros from
@@ -758,11 +840,16 @@ class HardwareBridge(
                 // do nothing while the drawer was open. Only the Linux fields keep
                 // their last-good values (unchanged below).
                 mainHandler.post {
+                    if (destroyed || !linuxProviderPool.isCurrent(linuxToken)) return@post
                     store.updateRuntime { it.copy(appCatalogVersion = it.appCatalogVersion + 1) }
                 }
                 return@execute
             }
             mainHandler.post {
+                if (destroyed || !linuxProviderPool.isCurrent(linuxToken)) return@post
+                if (store.runtime.entropicDistroSignature != snap.signature) {
+                    VectorMaskHelper.clearCache()
+                }
                 store.updateRuntime {
                     it.copy(
                         appCatalogVersion = it.appCatalogVersion + 1,
@@ -789,18 +876,24 @@ class HardwareBridge(
         // instead of latching the skip forever.
         val token = linuxProviderPool.tryBegin() ?: return
         linuxProviderPool.execute(token) {
-            doLinuxBridgeRefresh(forceCatalogRefresh)
+            doLinuxBridgeRefresh(forceCatalogRefresh, token)
         }
     }
 
-    private fun doLinuxBridgeRefresh(forceCatalogRefresh: Boolean) {
+    private fun doLinuxBridgeRefresh(forceCatalogRefresh: Boolean, token: Int) {
             // Round-14 L-7: a failed provider read is UNKNOWN state, not "no distros" —
             // keep last-good store state and last-good latestSnapshot; the observer
             // (ensured when installed) and the next 4s pulse retry. Never flip the
             // rail to bare "Systems" or empty the strip on a transient provider hiccup.
             val snap = EntropicLinuxBridge.probeSnapshot(appCtx)
+            if (!linuxProviderPool.isCurrent(token)) return
             if (snap.readFailed) {
-                if (snap.installed) mainHandler.post { ensureLinuxProviderObserver() }
+                if (snap.installed) {
+                    mainHandler.post {
+                        if (destroyed) return@post
+                        ensureLinuxProviderObserver()
+                    }
+                }
                 return
             }
             // Compare against the store's APPLIED signature, not latestSnapshot: the
@@ -814,7 +907,10 @@ class HardwareBridge(
                 // is one cheap LruCache probe per distro on the icon pool; only
                 // genuinely new URIs/components decode.
                 EntropicLinuxBridge.prewarmDistroIcons(appCtx, snap.deployedDistros)
-                mainHandler.post { ensureLinuxProviderObserver() }
+                mainHandler.post {
+                    if (destroyed) return@post
+                    ensureLinuxProviderObserver()
+                }
             }
             if (forceCatalogRefresh || changed) {
                 AppCatalog.invalidate()
@@ -822,6 +918,10 @@ class HardwareBridge(
             }
             if (forceCatalogRefresh || changed || store.runtime.entropicLinuxInstalled != snap.installed) {
                 mainHandler.post {
+                    if (destroyed || !linuxProviderPool.isCurrent(token)) return@post
+                    if (changed) {
+                        VectorMaskHelper.clearCache()
+                    }
                     store.updateRuntime {
                         it.copy(
                             appCatalogVersion = if (forceCatalogRefresh || changed) it.appCatalogVersion + 1 else it.appCatalogVersion,
@@ -861,11 +961,11 @@ class HardwareBridge(
         // by) anything else, and the 4s pulse must never queue behind a hang.
         val token = castProviderPool.tryBegin() ?: return
         castProviderPool.execute(token) {
-            doCastBridgeRefresh()
+            doCastBridgeRefresh(token)
         }
     }
 
-    private fun doCastBridgeRefresh() {
+    private fun doCastBridgeRefresh(token: Int) {
             // Compare against the store's APPLIED signature, not latestSnapshot: the
             // cast dropdown's own 900ms poll rewrites latestSnapshot without ever writing
             // store.runtime, so a refresh task reading it after a poll sees "no change"
@@ -873,20 +973,28 @@ class HardwareBridge(
             // the round-5 Linux-side fix).
             val prevSig = store.runtime.castSignature
             val snap = EntropicCastBridge.probeSnapshot(appCtx)
+            if (!castProviderPool.isCurrent(token)) return
             // Round-13 L-5: a failed provider read must not be published — the synthetic
             // IDLE would flip the rail from "Cast · <device>" + Stop to a bare "Cast"
             // on a transient failure. Keep the last GOOD store state; the next pulse
             // retries, and the observer (still ensured below) self-heals real changes.
             if (snap.readFailed) {
-                mainHandler.post { ensureCastProviderObserver() }
+                mainHandler.post {
+                    if (destroyed) return@post
+                    ensureCastProviderObserver()
+                }
                 return
             }
             val changed = snap.signature != prevSig
             if (snap.installed) {
-                mainHandler.post { ensureCastProviderObserver() }
+                mainHandler.post {
+                    if (destroyed) return@post
+                    ensureCastProviderObserver()
+                }
             }
             if (changed || store.runtime.entropicCastInstalled != snap.installed) {
                 mainHandler.post {
+                    if (destroyed || !castProviderPool.isCurrent(token)) return@post
                     store.updateRuntime {
                         it.copy(
                             entropicCastInstalled = snap.installed,
@@ -952,8 +1060,6 @@ class HardwareBridge(
         }
 
         if ((justAttached || isInitial) && projecting) {
-            // TV-first invariant: yield audio cleanly to Miracast on link-up
-            if (justAttached) clearAudioOverridesInternal()
             store.updateRuntime {
                 it.copy(
                     isProjecting = true,
@@ -962,6 +1068,8 @@ class HardwareBridge(
                     audioFailSafeTriggered = false
                 )
             }
+            // TV-first invariant: yield audio cleanly to Miracast on link-up (after isProjecting=true)
+            if (justAttached) clearAudioOverridesInternal()
             // Round-20 M-1: promote only a FRESH attach or a display the launcher
             // has NEVER seen projecting (persisted memory). A cold start while
             // projecting over a display the last session already saw projecting
@@ -990,7 +1098,6 @@ class HardwareBridge(
             // manual TV choice on a dongle-less device. The cold-start-after-
             // unplug case still demotes: the pre-death refreshes persisted
             // presence=true, so the edge fires.
-            clearAudioOverridesInternal()
             store.updateRuntime {
                 it.copy(
                     isProjecting = false,
@@ -998,6 +1105,7 @@ class HardwareBridge(
                     audioFailSafeTriggered = false
                 )
             }
+            clearAudioOverridesInternal()
             if (store.layout.autoSwitchProfiles && store.layout.activeProfile != ScaleProfileMode.PHONE) {
                 store.updateLayout(recordUndo = false) { it.copy(activeProfile = ScaleProfileMode.PHONE) }
             }
@@ -1039,17 +1147,19 @@ class HardwareBridge(
                 store.updateLayout(recordUndo = false) { it.copy(externalDisplaySeenProjecting = false) }
             }
         }
-        if (demoteOnPresenceEdge &&
-            store.layout.autoSwitchProfiles &&
-            store.layout.activeProfile == ScaleProfileMode.TV
-        ) {
-            store.updateLayout(recordUndo = false) { it.copy(activeProfile = ScaleProfileMode.PHONE) }
-            clearAudioOverridesInternal()
-            store.updateRuntime { it.copy(audioFailSafeTriggered = false) }
-            refreshAudioState()
-        }
         store.updateRuntime {
-            it.copy(isProjecting = projecting, externalDisplayName = displayName)
+            it.copy(
+                isProjecting = projecting,
+                externalDisplayName = displayName,
+                audioFailSafeTriggered = if (demoteOnPresenceEdge) false else it.audioFailSafeTriggered
+            )
+        }
+        if (demoteOnPresenceEdge) {
+            if (store.layout.autoSwitchProfiles && store.layout.activeProfile == ScaleProfileMode.TV) {
+                store.updateLayout(recordUndo = false) { it.copy(activeProfile = ScaleProfileMode.PHONE) }
+            }
+            clearAudioOverridesInternal()
+            refreshAudioState()
         }
     }
 
@@ -1101,22 +1211,21 @@ class HardwareBridge(
         DesktopContextMenu.hideSoftInput(imm)
     }
 
-    fun refreshWifi() {
+    fun refreshWifi(overrideCaps: NetworkCapabilities? = null) {
         val activeNet = connectivityManager.activeNetwork
-        val caps = activeNet?.let { connectivityManager.getNetworkCapabilities(it) }
+        val caps = overrideCaps ?: activeNet?.let { connectivityManager.getNetworkCapabilities(it) }
         val connected = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
         var level = 0
         var ssid = ""
         if (connected) {
-            val wifiInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val capsWifiInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 caps?.transportInfo as? android.net.wifi.WifiInfo
-            } else {
-                @Suppress("DEPRECATION")
-                runCatching { wifiManager?.connectionInfo }.getOrNull()
-            }
-            val rssi = runCatching {
-                wifiInfo?.rssi ?: @Suppress("DEPRECATION") (wifiManager?.connectionInfo?.rssi ?: Int.MIN_VALUE)
-            }.getOrDefault(Int.MIN_VALUE)
+            } else null
+            val legacyWifiInfo = @Suppress("DEPRECATION") runCatching { wifiManager?.connectionInfo }.getOrNull()
+            val cachedCallbackInfo = lastCallbackWifiInfo
+            val rssi = listOf(capsWifiInfo?.rssi, cachedCallbackInfo?.rssi, legacyWifiInfo?.rssi)
+                .firstOrNull { it != null && it != Int.MIN_VALUE && it > android.net.wifi.WifiInfo.INVALID_RSSI }
+                ?: Int.MIN_VALUE
             level = when {
                 rssi == Int.MIN_VALUE -> 0
                 rssi >= -55 -> 4
@@ -1124,9 +1233,9 @@ class HardwareBridge(
                 rssi >= -78 -> 2
                 else -> 1
             }
-            val rawSsid = runCatching {
-                wifiInfo?.ssid ?: @Suppress("DEPRECATION") (wifiManager?.connectionInfo?.ssid ?: "")
-            }.getOrDefault("")
+            val rawSsid = listOf(capsWifiInfo?.ssid, cachedCallbackInfo?.ssid, legacyWifiInfo?.ssid)
+                .firstOrNull { !it.isNullOrBlank() && it != "<unknown ssid>" }
+                .orEmpty()
             if (rawSsid.isNotBlank() && rawSsid != "<unknown ssid>") {
                 ssid = rawSsid.trim('"')
             }
@@ -1403,10 +1512,13 @@ class HardwareBridge(
         }
     }
 
+    private var lastNonZeroVolumeStep: Int = -1
+
     fun refreshAudioState() {
         val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
         val curVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-        val pct = ((curVol * 100f) / maxVol).toInt().coerceIn(0, 100)
+        if (curVol > 0) lastNonZeroVolumeStep = curVol
+        val pct = kotlin.math.round((curVol * 100f) / maxVol).toInt().coerceIn(0, 100)
         val muted = audioManager.isStreamMute(AudioManager.STREAM_MUSIC) || curVol == 0
         val detectedSink = detectCurrentAudioSink()
 
@@ -1466,7 +1578,10 @@ class HardwareBridge(
         // TV fail-safe forcibly reroute audio away from the user's headphones. Wired/USB
         // tokens are checked first for the same reason against the BT "headset" keyword,
         // and "headphone" must beat the PC tier's "phone" substring the same way.
-        val label = (route.name?.toString().orEmpty() + " " + route.id).lowercase(java.util.Locale.ROOT)
+        val label = (route.name?.toString().orEmpty() + " " + route.id)
+            .lowercase(java.util.Locale.ROOT)
+            .replace('_', ' ')
+            .replace('-', ' ')
         fun hasToken(pattern: String): Boolean = Regex(pattern).containsMatchIn(label)
         return when {
             hasToken("""\b(usb|wired)\b""") -> AudioSink.PC
@@ -1479,7 +1594,7 @@ class HardwareBridge(
 
     fun setVolumePct(pct: Int) {
         val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-        val target = ((pct.coerceIn(0, 100) / 100f) * maxVol).toInt().coerceIn(0, maxVol)
+        val target = kotlin.math.round((pct.coerceIn(0, 100) / 100f) * maxVol).toInt().coerceIn(0, maxVol)
         runCatching {
             audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
         }
@@ -1496,9 +1611,16 @@ class HardwareBridge(
     }
 
     fun toggleMute() {
-        val dir = if (store.runtime.isMuted) AudioManager.ADJUST_UNMUTE else AudioManager.ADJUST_MUTE
+        val wasMuted = store.runtime.isMuted
+        val dir = if (wasMuted) AudioManager.ADJUST_UNMUTE else AudioManager.ADJUST_MUTE
         runCatching {
             audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, dir, 0)
+            if (wasMuted && audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) == 0) {
+                val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                val restoreStep = lastNonZeroVolumeStep.takeIf { it in 1..maxVol }
+                    ?: (maxVol / 4).coerceAtLeast(1)
+                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, restoreStep, 0)
+            }
         }
         refreshAudioState()
     }
@@ -1836,8 +1958,9 @@ class HardwareBridge(
                 }
             }.getOrDefault(Triple("", "", 0L))
 
+            if (!dropScanPool.isCurrent(token)) return@execute
             mainHandler.post {
-                if (destroyed || store.layout.dropFolderUri != uriStr) return@post
+                if (destroyed || !dropScanPool.isCurrent(token) || store.layout.dropFolderUri != uriStr) return@post
                 // Suppression is decided on the main thread against the live dismissed
                 // state so a dismissal racing this scan can't resurrect the chip: the
                 // same DOCUMENT (name + URI) with an mtime not newer than the dismissal

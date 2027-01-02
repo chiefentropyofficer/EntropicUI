@@ -357,11 +357,21 @@ object EntropicCastBridge {
             )
         val winnerStr = bundle.getString("winner_json").orEmpty()
         val winner = if (winnerStr.isNotBlank()) parseWinner(winnerStr) else null
+        val ok = bundle.getBoolean("ok", false) && winner != null
+        val error = parseError(bundle) ?: if (!ok) {
+            CastUiError(
+                code = "PROBE_INVALID_PAYLOAD",
+                title = "Invalid Display Response",
+                explanation = "EntropicCast returned an incomplete or unreadable display probe result.",
+                fixAction = FIX_RETRY,
+                fixLabel = "Retry"
+            )
+        } else null
         return CastSolveResult(
-            ok = bundle.getBoolean("ok", false) && winner != null,
+            ok = ok,
             ssid = bundle.getString("active_ssid").orEmpty(),
             winner = winner,
-            error = parseError(bundle)
+            error = error
         )
     }
 
