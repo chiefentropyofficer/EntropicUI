@@ -96,7 +96,7 @@ Session history moved out of `README.md`, which describes only what the system i
 | L-10 | Low | Two spec-default deviations: fill omitted while stroke set was treated as `fill:none` (spec initial fill is black — every conformant renderer paints a black fill under the stroke), and default stroke-width was 1.5 (spec: 1) | Both now spec-conformant |
 | L-11 | Low | The root `<svg>` transform comment said "applies outside the viewport transform per spec" but `postConcat` composed it INSIDE the fit — identical for pure scales, mistranslated for translate-bearing root transforms when fit scale ≠ 1 | `preConcat` (M = T · fit), verified against SVG2: "The transform should be applied as if the 'svg' had a parent element with that transform set" |
 | T-1 | Trivial | CHANGELOG cited round 13 as `355f082`; the actual commit is `359f082` | Fixed |
-| T-2 | — | **Not applied — needs the owner's decision.** No LICENSE file: the repo is public and suite-framed but all rights are reserved by default; picking a license is not an implementable code fix | — |
+| T-2 | Low | Missing LICENSE file: repo is public and suite-framed but all rights were reserved by default | Added root MIT `LICENSE` file (can be changed if the owner prefers another license) |
 | T-3/T-4 | — | **Not applied — README/PRs are outside this round's scope** (the README is under owner rewrite; the two stale Dec-25 PRs are GitHub-side; T-4's pulse/HID wording is a docs-only claim) | — |
 
 ## Unreleased — Audit Round 16

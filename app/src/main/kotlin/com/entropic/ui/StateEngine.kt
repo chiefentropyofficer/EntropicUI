@@ -1286,9 +1286,10 @@ class EntropicStore(context: Context) {
             theme = prev
             error("Failed to persist imported theme to disk")
         }
-        theme = prev
-        pushUndoSnapshot()
-        theme = parsed
+        synchronized(undoStack) {
+            if (undoStack.size >= 24) undoStack.removeFirst()
+            undoStack.addLast(prev to layout)
+        }
         notifyListeners()
         parsed
     }
@@ -1306,9 +1307,10 @@ class EntropicStore(context: Context) {
             publishLayout(prev)
             error("Failed to persist imported layout to disk")
         }
-        publishLayout(prev)
-        pushUndoSnapshot()
-        publishLayout(parsed)
+        synchronized(undoStack) {
+            if (undoStack.size >= 24) undoStack.removeFirst()
+            undoStack.addLast(theme to prev)
+        }
         notifyListeners()
         parsed
     }

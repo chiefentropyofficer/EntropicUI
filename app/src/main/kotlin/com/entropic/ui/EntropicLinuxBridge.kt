@@ -121,6 +121,8 @@ object EntropicLinuxBridge {
     const val UI_ACTION_STOP = "STOP"
     const val UI_ACTION_OPEN_CONSOLE = "OPEN_CONSOLE"
 
+    // Intentionally scoped to the 6 pre-v1.0.0 legacy aliases; newer distros (22+ rows)
+    // are resolved dynamically from the live DistroContentProvider snapshot.
     private val knownAliasToDistroId = mapOf(
         "com.entropic.linux.alias.DevuanExcaliburAlias" to "devuan_excalibur",
         "com.entropic.linux.alias.DebianTrixieAlias" to "debian_trixie",

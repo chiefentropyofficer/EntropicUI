@@ -163,7 +163,7 @@ class AppDrawerOverlay(
             "${ls.dockEnabled}|${ls.dockPosition.name}|${ls.activeProfile.name}|" +
             "${ins.first}|${ins.second}|${ins.third}|" +
             "${width}|${height}|${dm.densityDpi}|" +
-            "${rt.appCatalogVersion}|${rt.entropicDistroSignature}|${rt.touchEditMode}"
+            "${rt.appCatalogVersion}|${rt.entropicDistroSignature}|${rt.entropicLinuxInstalled}|${rt.touchEditMode}"
     }
 
     /**

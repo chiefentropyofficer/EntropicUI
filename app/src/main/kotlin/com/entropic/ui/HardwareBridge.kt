@@ -1376,17 +1376,17 @@ class HardwareBridge(
             val a11yAlive = EntropicAccessibilityService.isConnected()
             mainHandler.post {
                 if (destroyed) return@post
-                store.updateRuntime {
-                    it.copy(
-                        userAudioGranted = granted,
-                        shizukuRunning = shizukuAlive,
-                        shizukuInstalled = shizukuInstalled,
-                        accessibilityActive = a11yAlive
-                    )
-                }
-                // Only drain if no newer probe has superseded this generation,
-                // so a stale queued post can't consume a new probe's callbacks.
+                // Only publish & drain if no newer probe has superseded this generation,
+                // so a stale queued post can't overwrite newer state or consume its callbacks.
                 if (token == activePrivilegeProbeGen) {
+                    store.updateRuntime {
+                        it.copy(
+                            userAudioGranted = granted,
+                            shizukuRunning = shizukuAlive,
+                            shizukuInstalled = shizukuInstalled,
+                            accessibilityActive = a11yAlive
+                        )
+                    }
                     drainPrivilegesResultCallbacks()
                 }
             }
@@ -1530,7 +1530,9 @@ class HardwareBridge(
             return false
         }
         // Round-19 M-3: guarded like refreshPrivilegesAsync (see shizukuProbePool).
-        val token = shizukuProbePool.tryBegin()
+        val token = synchronized(pendingPrivilegesResults) {
+            shizukuProbePool.tryBegin()?.also { activePrivilegeProbeGen = it }
+        }
         if (token == null) {
             Toast.makeText(context, "Audio check still in progress — try again in a moment", Toast.LENGTH_SHORT).show()
             return false
@@ -1543,6 +1545,7 @@ class HardwareBridge(
             val a11yAlive = EntropicAccessibilityService.isConnected()
             mainHandler.post {
                 if (destroyed) return@post
+                if (token != activePrivilegeProbeGen) return@post
                 store.updateRuntime {
                     it.copy(
                         userAudioGranted = granted,

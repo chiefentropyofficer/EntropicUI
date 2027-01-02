@@ -425,7 +425,10 @@ object CastDropdownPopover {
                         hardware.openCastSettings()
                     }
                 }
-                else -> runWifiCheck()
+                else -> {
+                    readFailRetries = 0
+                    runWifiCheck()
+                }
             }
         }
 
@@ -451,6 +454,7 @@ object CastDropdownPopover {
                     if (closed) return@post
                     if (gen != pollGeneration) return@post
                     mainHandler.removeCallbacks(hangGuard)
+                    activeHangGuards.remove(hangGuard)
                     if (res.ok && res.winner != null) {
                         winner = res.winner
                         if (res.ssid.isNotBlank()) currentSsid = res.ssid
@@ -496,6 +500,7 @@ object CastDropdownPopover {
                     if (closed) return@post
                     if (gen != pollGeneration) return@post
                     mainHandler.removeCallbacks(hangGuard)
+                    activeHangGuards.remove(hangGuard)
                     if (res.ssid.isNotBlank()) currentSsid = res.ssid
                     devices = res.devices
                     savedForSsid = res.savedCasts
@@ -556,8 +561,10 @@ object CastDropdownPopover {
                         if (closed) return@post
                         if (gen != pollGeneration) return@post
                         mainHandler.removeCallbacks(hangGuard)
+                        activeHangGuards.remove(hangGuard)
                         readFailRetries++
                         if (readFailRetries >= 3) {
+                            readFailRetries = 0
                             currentError = CastUiError(
                                 code = "BRIDGE_UNAVAILABLE",
                                 title = "EntropicCast Unavailable",
@@ -589,6 +596,7 @@ object CastDropdownPopover {
                         if (closed) return@post
                         if (gen != pollGeneration) return@post
                         mainHandler.removeCallbacks(hangGuard)
+                        activeHangGuards.remove(hangGuard)
                         readFailRetries = 0
                         // Round-15 R3: round-14 L-8 preserved the PREVIOUS list on a
                         // failed call — which is empty on FIRST entry, so a transient
@@ -646,6 +654,7 @@ object CastDropdownPopover {
                     if (closed) return@post
                     if (gen != pollGeneration) return@post
                     mainHandler.removeCallbacks(hangGuard)
+                    activeHangGuards.remove(hangGuard)
                     readFailRetries = 0
                     // Round-15 P8: the round-14 guard made BRIDGE_UNAVAILABLE sets
                     // connected=false, so a dead/restarting provider rendered as
@@ -1112,11 +1121,21 @@ object CastDropdownPopover {
                         val key = w?.adapterKey?.ifBlank { null } ?: snap.activeAdapterKey
                         val host = w?.targetHost?.ifBlank { null } ?: snap.activeHostIp
                         val label = pendingLabel.ifBlank { snap.activeShortLabel.ifBlank { snap.targetName } }
+                        val gen = ++pollGeneration
+                        val hangGuard = Runnable {
+                            savingCast = false
+                            if (closed || gen != pollGeneration) return@Runnable
+                            escalateHungRead()
+                        }
+                        activeHangGuards.add(hangGuard)
+                        mainHandler.postDelayed(hangGuard, POISON_MS)
                         bgExecute {
                             val ok = EntropicCastBridge.saveCast(context, ssid, fp, key, label, host)
                             mainHandler.post {
+                                mainHandler.removeCallbacks(hangGuard)
+                                activeHangGuards.remove(hangGuard)
                                 savingCast = false
-                                if (!closed) {
+                                if (!closed && gen == pollGeneration) {
                                     Toast.makeText(
                                         context,
                                         if (ok) "Saved \"$label\" for $ssid" else "Could not save Cast profile",
