@@ -1220,7 +1220,14 @@ class SettingsDrawerOverlay(
                 "Left" to (layoutState.dockPosition == DockPosition.LEFT),
                 "Right" to (layoutState.dockPosition == DockPosition.RIGHT)
             )
-        ) { idx -> store.updateLayout { it.copy(dockPosition = DockPosition.values()[idx]) } })
+        ) { idx ->
+            val pos = when (idx) {
+                0 -> DockPosition.BOTTOM
+                1 -> DockPosition.LEFT
+                else -> DockPosition.RIGHT
+            }
+            store.updateLayout { it.copy(dockPosition = pos) }
+        })
 
         body.addView(makeScaleSlider(
             label = "Icon Scale", min = 24, max = 80, current = scales.dockIconDp, unit = "dp",

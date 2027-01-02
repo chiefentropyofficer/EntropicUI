@@ -2144,7 +2144,10 @@ class MainActivity : Activity() {
     @Deprecated("Handled directly on Activity without AndroidX dependencies")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (resultCode != RESULT_OK || data?.data == null) return
+        if (resultCode != RESULT_OK || data?.data == null) {
+            if (requestCode == REQ_PICK_LOCAL_IMAGE) pendingImageTarget = null
+            return
+        }
         val uri = data.data ?: return
 
         when (requestCode) {

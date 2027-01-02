@@ -413,6 +413,7 @@ class SearchCapsuleOverlay(
         if (!showPill) {
             capsuleContainer.gravity = Gravity.CENTER
             capsuleContainer.setPadding(0, 0, 0, 0)
+            capsuleContainer.isFocusable = true
             capsuleContainer.addView(iconHolder)
             capsuleContainer.setOnClickListener {
                 if (store.runtime.touchEditMode) {

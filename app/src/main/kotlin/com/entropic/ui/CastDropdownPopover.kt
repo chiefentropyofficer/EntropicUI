@@ -263,8 +263,8 @@ object CastDropdownPopover {
          * "Checking Wi-Fi connection…" (or the scan/solve spinner) forever with
          * the honest card never shown. stopPolling's generation bump drops the
          * hung read's late result post should its binder call ever return;
-         * swapPoisonedExecutor abandons the wedged executor (round-19 M-6
-         * re-dispatches anything the drain recovers).
+         * shuts down the wedged executor and swaps in a fresh one (dropping stale
+         * queued tasks so they do not re-wedge the replacement executor).
          */
         fun escalateHungRead() {
             currentError = CastUiError(
@@ -276,10 +276,9 @@ object CastDropdownPopover {
             )
             currentStep = Step.ERROR
             stopPolling()
-            val drained = runCatching { popoverExecutor.shutdownNow() }.getOrDefault(emptyList<Runnable>())
+            runCatching { popoverExecutor.shutdownNow() }
             popoverExecutor = newPopoverExecutor()
             popoverBgStartMs.set(0L)
-            drained.forEach { runCatching { popoverExecutor.execute(it) } }
             render()
         }
 
@@ -319,6 +318,7 @@ object CastDropdownPopover {
                             // was in flight) — drop the late result.
                             if (gen != pollGeneration) return@post
                             mainHandler.removeCallbacks(hangGuard)
+                            activeHangGuards.remove(hangGuard)
                             // Round-13 L-5: transient provider read failure — the state is
                             // UNKNOWN, not IDLE. Keep the current step (no blocked/idle
                             // transitions, no scan restart on a possibly-live session)

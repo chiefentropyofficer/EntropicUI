@@ -77,8 +77,7 @@ object AppCatalog {
     @Volatile
     private var snapshot: CatalogSnapshot? = null
 
-    @Volatile
-    private var backgroundLoadInFlight = false
+    private val backgroundLoadInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
     private val onLoadedCallbacks = java.util.concurrent.CopyOnWriteArrayList<() -> Unit>()
 
     /** Notified whenever a background-initiated catalog load lands a fresh snapshot. */
@@ -99,14 +98,14 @@ object AppCatalog {
     }
 
     private fun refreshInBackground(appCtx: Context) {
-        backgroundLoadInFlight = true
+        if (!backgroundLoadInFlight.compareAndSet(false, true)) return
         prewarmPool.execute {
             try {
                 EntropicLinuxBridge.probeSnapshot(appCtx)
                 loadLaunchableApps(appCtx, forceReload = true)
                 notifyCatalogLoaded()
             } finally {
-                backgroundLoadInFlight = false
+                backgroundLoadInFlight.set(false)
             }
         }
     }
@@ -139,8 +138,7 @@ object AppCatalog {
      * matter which of the two concurrent cold-start loads lands last.
      */
     fun prewarm(context: Context) {
-        if (snapshot != null || backgroundLoadInFlight) return
-        backgroundLoadInFlight = true
+        if (snapshot != null || !backgroundLoadInFlight.compareAndSet(false, true)) return
         val appCtx = context.applicationContext
         prewarmPool.execute {
             try {
@@ -150,7 +148,7 @@ object AppCatalog {
                     notifyCatalogLoaded()
                 }
             } finally {
-                backgroundLoadInFlight = false
+                backgroundLoadInFlight.set(false)
             }
         }
     }
@@ -176,7 +174,7 @@ object AppCatalog {
             // launchable activity inline. Kick the background reload and let catalog
             // listeners (appCatalogVersion bump) re-render callers with the fresh snapshot.
             if (Looper.myLooper() == Looper.getMainLooper()) {
-                if (!backgroundLoadInFlight) refreshInBackground(context.applicationContext)
+                refreshInBackground(context.applicationContext)
                 return emptyList()
             }
         }
@@ -2700,11 +2698,24 @@ object DesktopDialogs {
         }.apply {
             if (destructive) {
                 val danger = DatumTokens.stopColor(theme)
-                setTextColor(danger)
-                background = GradientDrawable().apply {
+                val idleDangerBg = GradientDrawable().apply {
                     setColor(withAlpha(danger, 36))
                     cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
                     setStroke(context.dp(1), danger)
+                }
+                val hoverDangerBg = GradientDrawable().apply {
+                    setColor(withAlpha(danger, 72))
+                    cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
+                    setStroke(context.dp(1), danger)
+                }
+                setTextColor(danger)
+                background = idleDangerBg
+                setOnHoverListener { _, e ->
+                    when (e.actionMasked) {
+                        MotionEvent.ACTION_HOVER_ENTER -> background = hoverDangerBg
+                        MotionEvent.ACTION_HOVER_EXIT -> background = idleDangerBg
+                    }
+                    false
                 }
             }
             layoutParams = LinearLayout.LayoutParams(

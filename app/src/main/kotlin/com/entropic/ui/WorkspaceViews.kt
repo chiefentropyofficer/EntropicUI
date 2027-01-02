@@ -690,6 +690,7 @@ class FloatingDockView(
             orientation = HORIZONTAL
             gravity = Gravity.CENTER
             isClickable = true
+            isFocusable = true
             isLongClickable = false
             val idleBg = DatumTokens.flatRect(context, DatumTokens.wellColor(theme), DatumTokens.ruleColor(theme), 1f, DatumTokens.RADIUS_WELL_DP)
             val hoverBg = DatumTokens.flatRect(context, DatumTokens.hoverPlateColor(theme), accentCol, 1f, DatumTokens.RADIUS_WELL_DP)

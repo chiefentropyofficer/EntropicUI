@@ -208,8 +208,8 @@ object AssetRepository {
             if (svgXml.isNullOrBlank()) {
                 val parts = iconKey.split(":")
                 if (parts.size == 2) {
-                    val encPrefix = java.net.URLEncoder.encode(parts[0], "UTF-8")
-                    val encName = java.net.URLEncoder.encode(parts[1], "UTF-8")
+                    val encPrefix = java.net.URLEncoder.encode(parts[0], "UTF-8").replace("+", "%20")
+                    val encName = java.net.URLEncoder.encode(parts[1], "UTF-8").replace("+", "%20")
                     val url = "https://api.iconify.design/$encPrefix/$encName.svg"
                     svgXml = httpGetString(url)
                     if (!svgXml.isNullOrBlank() && svgXml.contains("<svg")) {
@@ -267,13 +267,15 @@ object AssetRepository {
      * kill mid-save can never leave a truncated cache file behind.
      */
     private fun writeTextAtomically(target: File, content: String) {
+        val tmp = File(target.parentFile, "${target.name}.${System.nanoTime()}.${Thread.currentThread().id}.tmp")
         runCatching {
-            val tmp = File(target.parentFile, "${target.name}.tmp")
             tmp.writeText(content)
             if (!tmp.renameTo(target)) {
                 target.writeText(content)
                 tmp.delete()
             }
+        }.onFailure {
+            tmp.delete()
         }
     }
 
@@ -352,7 +354,7 @@ object AssetRepository {
 
                 val bmp = applyExifOrientation(rawBmp, orientation)
 
-                val fileName = "local_${System.currentTimeMillis()}.jpg"
+                val fileName = "local_${System.currentTimeMillis()}_${java.util.UUID.randomUUID().toString().take(8)}.jpg"
                 val outFile = File(backdropsDir(appCtx), fileName)
                 // Round-13 M-10 / Round-14 M-5+L-1+L-2: tmp + rename AND the compress
                 // RESULT is checked — compress returns false (never throws) when the
@@ -360,7 +362,7 @@ object AssetRepository {
                 // multi-MB 1920px compress), and an unchecked false renamed a truncated
                 // file into place as success: listed forever by listSavedBackdrops
                 // (length>0, not .tmp), undecodable, un-removable by the wh_-only sweep.
-                val tmp = File(outFile.parentFile, "${outFile.name}.tmp")
+                val tmp = File(outFile.parentFile, "${outFile.name}.${System.nanoTime()}.${Thread.currentThread().id}.tmp")
                 var wroteOk = false
                 try {
                     FileOutputStream(tmp).use { fos -> wroteOk = bmp.compress(Bitmap.CompressFormat.JPEG, 90, fos) }
@@ -569,7 +571,7 @@ object AssetRepository {
         ioPool.execute {
             val saved = runCatching {
                 val bmp = httpGetBitmap(item.fullUrl, maxWidthPx = FULL_BACKDROP_WIDTH_PX) ?: return@runCatching null
-                val tmp = File(destFile.parentFile, "${destFile.name}.tmp")
+                val tmp = File(destFile.parentFile, "${destFile.name}.${System.nanoTime()}.${Thread.currentThread().id}.tmp")
                 var wroteOk = false
                 try {
                     FileOutputStream(tmp).use { fos -> wroteOk = bmp.compress(Bitmap.CompressFormat.JPEG, 90, fos) }

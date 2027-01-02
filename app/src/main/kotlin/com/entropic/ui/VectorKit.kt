@@ -896,8 +896,8 @@ object MiniSvgParser {
                             vbH = parts[3]
                         }
                     } else {
-                        attrs["width"]?.replace("px", "")?.toFloatOrNull()?.takeIf { it.isFinite() }?.let { if (it > 0f) vbW = it }
-                        attrs["height"]?.replace("px", "")?.toFloatOrNull()?.takeIf { it.isFinite() }?.let { if (it > 0f) vbH = it }
+                        attrs["width"]?.replace("px", "", ignoreCase = true)?.trim()?.toFloatOrNull()?.takeIf { it.isFinite() }?.let { if (it > 0f) vbW = it }
+                        attrs["height"]?.replace("px", "", ignoreCase = true)?.trim()?.toFloatOrNull()?.takeIf { it.isFinite() }?.let { if (it > 0f) vbH = it }
                     }
                 }
                 if (!isSelfClosing) {
