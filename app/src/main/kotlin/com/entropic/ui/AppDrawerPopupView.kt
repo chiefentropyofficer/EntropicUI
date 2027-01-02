@@ -1186,7 +1186,7 @@ class AppDrawerOverlay(
         // Canonical equivalence, same as the Systems popover pin chip (round-7 M-1):
         // legacy state may hold the alias component form of the same distro.
         val pinned = store.layout.dockPackages.any {
-            EntropicLinuxBridge.canonicalDockKey(it) == d.launchKey
+            store.resolvedDockIdentity(it) == store.resolvedDockIdentity(d.launchKey)
         }
         val actions = buildList {
             add(ContextAction(if (d.isRunning) "Resume ${d.effectiveLabel}" else "Launch ${d.effectiveLabel}") {

@@ -1310,7 +1310,7 @@ class SettingsDrawerOverlay(
         // Built-in presets first, then the most recent custom themes; the full saved
         // library (with delete) stays in Theme Studio → Library.
         store.allAvailableThemes().take(8).forEach { preset ->
-            val active = preset.name == theme.name
+            val active = preset == theme
             val row = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -1440,7 +1440,7 @@ class SettingsDrawerOverlay(
             }
             textSize = 12.5f
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            setTextColor(if (rt.entropicLinuxInstalled) DatumTokens.PROVEN else safeColor(theme.textPrimary))
+            setTextColor(if (rt.entropicLinuxInstalled) DatumTokens.provenColor(theme) else safeColor(theme.textPrimary))
         })
         linuxCard.addView(TextView(context).apply {
             text = if (rt.entropicLinuxInstalled) {
@@ -1502,7 +1502,7 @@ class SettingsDrawerOverlay(
                 text = if (bridgeEnabled) "Forwarding" else "Off"
                 textSize = 10.5f
                 typeface = Typeface.MONOSPACE
-                setTextColor(if (bridgeEnabled) DatumTokens.PROVEN else DatumTokens.inkMutedColor(theme))
+                setTextColor(if (bridgeEnabled) DatumTokens.provenColor(theme) else DatumTokens.inkMutedColor(theme))
                 setPadding(0, 0, context.dp(8), 0)
             })
             bridgeRow.addView(makeChipBtn(context, theme, if (bridgeEnabled) "Settings" else "Enable", accent = !bridgeEnabled) {

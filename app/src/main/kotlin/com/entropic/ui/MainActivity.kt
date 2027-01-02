@@ -93,6 +93,7 @@ class MainActivity : Activity() {
     // renderDirtyLayers() re-applies max(insets, tvOverscan) so TV overscan can never
     // clobber the targetSdk 36 edge-to-edge safe padding between window events.
     private var cachedShellInsets = Insets.NONE
+    private var preDrawSyncListener: ViewTreeObserver.OnPreDrawListener? = null
     private var backInvokedCallback: OnBackInvokedCallback? = null
 
     private var pendingImageTarget: PendingImageTarget? = null
@@ -232,6 +233,8 @@ class MainActivity : Activity() {
         // the pickers' process-global AppCatalog listeners / the wizard's store
         // listener / the Theme Studio's live-preview revert. Dismissing here runs all
         // of that cleanup; flushNow() below then persists whatever the revert wrote.
+        DesktopContextMenu.dismiss()
+        DesktopPopovers.dismiss()
         ModalDialogRegistry.dismissAll()
         hardware.stop()
         store.flushNow()
@@ -608,16 +611,18 @@ class MainActivity : Activity() {
         // draw, so the rebuilt dock is already measured and the drawer anchors once,
         // with the real rect, in the same frame (L-12's claim, now actually true for
         // vertical docks too, not just rect-independent BOTTOM ones).
-        rootFrame.viewTreeObserver.addOnPreDrawListener(
-            object : ViewTreeObserver.OnPreDrawListener {
-                override fun onPreDraw(): Boolean {
-                    rootFrame.viewTreeObserver.removeOnPreDrawListener(this)
-                    syncGeometryOverlays()
-                    appDrawerOverlay.syncWithState()
-                    return true
-                }
+        preDrawSyncListener?.let { rootFrame.viewTreeObserver.removeOnPreDrawListener(it) }
+        val listener = object : ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                rootFrame.viewTreeObserver.removeOnPreDrawListener(this)
+                if (preDrawSyncListener === this) preDrawSyncListener = null
+                syncGeometryOverlays()
+                appDrawerOverlay.syncWithState()
+                return true
             }
-        )
+        }
+        preDrawSyncListener = listener
+        rootFrame.viewTreeObserver.addOnPreDrawListener(listener)
     }
 
     private fun buildTopBarSignature(th: ThemeState, ls: LayoutState, rt: RuntimeState): String = buildString {
@@ -1814,7 +1819,7 @@ class MainActivity : Activity() {
         val cell = store.layout.grid.cellAt(r, c)
         val tile = if (sr == null || sc == null) cell.hero else cell.tileAt(sr, sc)
 
-        val boundApp = if (tile.packageName.isNotBlank()) AppCatalog.getApp(this, tile.packageName) else null
+        val boundApp = if (tile.packageName.isNotBlank() && AppCatalog.hasSnapshot()) AppCatalog.getApp(this, tile.packageName) else null
         val actions = buildList {
             if (tile.packageName.isNotBlank()) {
                 add(ContextAction("Launch") { AppCatalog.launch(this@MainActivity, tile.packageName) })
@@ -1933,7 +1938,7 @@ class MainActivity : Activity() {
 
     private fun showDockIconMenu(index: Int, pkg: String, x: Float, y: Float) {
         val vertical = store.layout.dockPosition != DockPosition.BOTTOM
-        val boundApp = AppCatalog.getApp(this, pkg)
+        val boundApp = if (AppCatalog.hasSnapshot()) AppCatalog.getApp(this, pkg) else null
         val actions = buildList {
             add(ContextAction("Launch") { AppCatalog.launch(this@MainActivity, pkg) })
             if (boundApp != null && boundApp.isEntropicDistro && boundApp.distroId.isNotBlank()) {
@@ -2113,6 +2118,7 @@ class MainActivity : Activity() {
                 pendingImageTarget = null
                 Toast.makeText(this, "Importing image...", Toast.LENGTH_SHORT).show()
                 AssetRepository.importLocalImage(this, uri) { storedFileName ->
+                    if (isDestroyed || isFinishing) return@importLocalImage
                     if (storedFileName == null) {
                         Toast.makeText(this, "Could not decode selected image", Toast.LENGTH_SHORT).show()
                         return@importLocalImage

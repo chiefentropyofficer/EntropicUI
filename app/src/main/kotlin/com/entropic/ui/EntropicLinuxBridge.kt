@@ -146,9 +146,15 @@ object EntropicLinuxBridge {
     // Round-7 M-2: cache misses observed on the main thread are warmed from here —
     // openInputStream into another package's provider + BitmapFactory.decodeStream can
     // neither run on (nor ANR) the UI thread.
-    private val iconWarmPool = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
-        Thread(r, "entropic-linux-icons").apply { isDaemon = true }
-    }
+    private val iconWarmPool = java.util.concurrent.ThreadPoolExecutor(
+        2,
+        2,
+        30L,
+        java.util.concurrent.TimeUnit.SECONDS,
+        java.util.concurrent.LinkedBlockingQueue<Runnable>(32),
+        { r -> Thread(r, "entropic-linux-icons").apply { isDaemon = true } },
+        java.util.concurrent.ThreadPoolExecutor.DiscardOldestPolicy()
+    ).apply { allowCoreThreadTimeOut(true) }
 
     // Round-8 M-2: the ALIAS branch of loadDistroIcon resolves via
     // PackageManager.getActivityIcon — a binder round-trip the r7 fix left uncached, so
@@ -366,13 +372,13 @@ object EntropicLinuxBridge {
             latestSnapshot.distros.firstOrNull { d ->
                 d.launchPackage == cn.packageName &&
                     d.launchComponent.isNotBlank() &&
-                    (d.launchComponent == cn.className || cn.className.endsWith(d.launchComponent))
+                    (d.launchComponent == cn.className || (d.launchComponent.startsWith(".") && cn.className.endsWith(d.launchComponent)))
             }?.let { return DISTRO_KEY_PREFIX + it.id }
             return key
         }
         val distroId = latestSnapshot.distros.firstOrNull { d ->
             d.launchComponent.isNotBlank() &&
-                (d.launchComponent == cn.className || cn.className.endsWith(d.launchComponent))
+                (d.launchComponent == cn.className || (d.launchComponent.startsWith(".") && cn.className.endsWith(d.launchComponent)))
         }?.id ?: knownAliasToDistroId[cn.className] ?: return key
         return DISTRO_KEY_PREFIX + distroId
     }
@@ -401,9 +407,21 @@ object EntropicLinuxBridge {
      */
     private fun decodeCustomIconIntoCache(appCtx: Context, uriStr: String): Bitmap? {
         customIconCache.get(uriStr)?.let { if (!it.isRecycled) return it }
+        val uri = runCatching { Uri.parse(uriStr) }.getOrNull() ?: return null
+        if (uri.scheme != "content") return null
         val decoded = runCatching {
-            appCtx.contentResolver.openInputStream(Uri.parse(uriStr))?.use { stream ->
-                BitmapFactory.decodeStream(stream)
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            appCtx.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, bounds)
+            } ?: return@runCatching null
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+            var sample = 1
+            while (maxOf(bounds.outWidth / sample, bounds.outHeight / sample) > 256) {
+                sample *= 2
+            }
+            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+            appCtx.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, opts)
             }
         }.getOrNull() ?: return null
         if (decoded.isRecycled) return null

@@ -749,7 +749,7 @@ class EntropicStore(private val context: Context) {
     private val studioRevertFile = File(context.filesDir, "ThemeStudioRevert.json")
     private val handler = Handler(Looper.getMainLooper())
     private val undoStack = ArrayDeque<Pair<ThemeState, LayoutState>>()
-    private val listeners = LinkedHashSet<() -> Unit>()
+    private val listeners = java.util.concurrent.CopyOnWriteArraySet<() -> Unit>()
 
     // Round-7 M-3: HardwareBridge's ioPool refresh tasks read these fields across
     // threads (signature gating in refreshLinuxBridgeAsync / refreshCastBridgeAsync
@@ -764,6 +764,7 @@ class EntropicStore(private val context: Context) {
     @Volatile
     var layout: LayoutState = loadLayout()
         private set
+    @Volatile
     var customThemes: List<ThemeState> = loadCustomThemes()
         private set
     @Volatile

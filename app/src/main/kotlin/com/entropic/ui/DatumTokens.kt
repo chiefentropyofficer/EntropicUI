@@ -101,7 +101,7 @@ object DatumTokens {
     ): GradientDrawable = GradientDrawable().apply {
         shape = GradientDrawable.RECTANGLE
         setColor(fillColor)
-        cornerRadius = context.dpF(radiusDp.coerceAtMost(RADIUS_BUTTON_DP))
+        cornerRadius = context.dpF(radiusDp.coerceIn(RADIUS_SEAM_DP, RADIUS_BUTTON_DP))
         if (strokeDp > 0f && strokeColor != Color.TRANSPARENT) {
             setStroke(context.dpF(strokeDp).toInt().coerceAtLeast(1), strokeColor)
         }
@@ -121,10 +121,10 @@ object DatumTokens {
     fun groundColor(theme: ThemeState): Int = safeColor(theme.canvasBg, GROUND)
 
     fun wellColor(theme: ThemeState): Int =
-        if (isLightTheme(theme)) Color.parseColor(HEX_PAPER_WELL) else WELL
+        safeColor(theme.capsuleBg, if (isLightTheme(theme)) Color.parseColor(HEX_PAPER_WELL) else WELL)
 
     fun plateColor(theme: ThemeState): Int =
-        if (isLightTheme(theme)) Color.parseColor(HEX_PAPER_PLATE) else PLATE
+        safeColor(theme.surfaceBg, if (isLightTheme(theme)) Color.parseColor(HEX_PAPER_PLATE) else PLATE)
 
     fun ruleColor(theme: ThemeState): Int =
         safeColor(theme.border, if (isLightTheme(theme)) Color.parseColor(HEX_PAPER_RULE) else RULE)

@@ -894,10 +894,12 @@ object DesktopPopovers {
             addView(content)
         }
 
-        val widthPx = context.dp(widthDp).coerceAtMost((anchorRoot.width * 0.92f).toInt())
+        val rawMaxW = (anchorRoot.width * 0.92f).toInt()
+        val widthPx = if (rawMaxW > 0) context.dp(widthDp).coerceAtMost(rawMaxW) else context.dp(widthDp)
+        val rawMaxH = (anchorRoot.height * 0.85f).toInt()
         card.measure(
             View.MeasureSpec.makeMeasureSpec(widthPx, View.MeasureSpec.EXACTLY),
-            View.MeasureSpec.makeMeasureSpec((anchorRoot.height * 0.85f).toInt(), View.MeasureSpec.AT_MOST)
+            View.MeasureSpec.makeMeasureSpec(if (rawMaxH > 0) rawMaxH else context.resources.displayMetrics.heightPixels, View.MeasureSpec.AT_MOST)
         )
 
         val loc = IntArray(2)
@@ -974,17 +976,19 @@ object DesktopPopovers {
             }
             textSize = 11f
             setTextColor(
-                if (badge == AudioBadgeState.GREEN_ACTIVE) DatumTokens.PROVEN
-                else DatumTokens.STOP
+                if (badge == AudioBadgeState.GREEN_ACTIVE) DatumTokens.provenColor(theme)
+                else DatumTokens.stopColor(theme)
             )
         }
         titleStack.addView(badgeSubtitle)
         header.addView(titleStack)
-        header.addView(makeChipBtn(context, theme, if (rt.isMuted) "Unmute" else "Mute", accent = rt.isMuted) {
+        var muteBtn: TextView? = null
+        muteBtn = makeChipBtn(context, theme, if (rt.isMuted) "Unmute" else "Mute", accent = rt.isMuted) {
             hardware.toggleMute()
-            dismiss()
-            showVolumePopover(context, anchorRoot, anchorView, store, hardware, onOpenAudioWizard)
-        })
+            val muted = store.runtime.isMuted
+            muteBtn?.text = if (muted) "Unmute" else "Mute"
+        }
+        header.addView(muteBtn)
         box.addView(header)
 
         // Volume Slider: apply the system volume once on gesture end. Applying per drag
@@ -1116,8 +1120,8 @@ object DesktopPopovers {
                 "Wireless Projection Routes Audio"
             }
             badgeSubtitle.setTextColor(
-                if (hardware.currentAudioBadge() == AudioBadgeState.GREEN_ACTIVE) DatumTokens.PROVEN
-                else DatumTokens.STOP
+                if (hardware.currentAudioBadge() == AudioBadgeState.GREEN_ACTIVE) DatumTokens.provenColor(store.theme)
+                else DatumTokens.stopColor(store.theme)
             )
             routeLabel.text = if (canRouteNow) "Output route" else "OUTPUT ROUTE (LOCKED)"
             // r12 L-2: the accent highlight follows the LIVE active sink — a system
@@ -1151,7 +1155,7 @@ object DesktopPopovers {
         val theme = store.theme
         val rt = store.runtime
         val accentCol = safeColor(theme.accent)
-        val greenCol = DatumTokens.PROVEN
+        val greenCol = DatumTokens.provenColor(theme)
         val distros = rt.entropicDistros
 
         val box = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
@@ -1486,7 +1490,7 @@ object DesktopPopovers {
                     listContainer.addView(TextView(context).apply {
                         text = "●  $name"
                         textSize = 12.5f
-                        setTextColor(DatumTokens.PROVEN)
+                        setTextColor(DatumTokens.provenColor(theme))
                         setPadding(context.dp(4), context.dp(3), 0, context.dp(3))
                     })
                 }
@@ -1682,7 +1686,7 @@ object DesktopPopovers {
         text = label
         textSize = 13.5f
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        val danger = DatumTokens.STOP
+        val danger = DatumTokens.stopColor(theme)
         val accent = safeColor(theme.accent)
         setTextColor(if (destructive) danger else safeColor(theme.textPrimary))
         setPadding(context.dp(12), context.dp(9), context.dp(12), context.dp(9))
@@ -1828,7 +1832,7 @@ object AudioSetupWizardModal {
                     setPadding(0, context.dp(4), 0, 0)
                 })
                 addView(TextView(context).apply {
-                    text = if (dotColor == DatumTokens.PROVEN) "Tray badge: Green Dot" else "Tray badge: Red Denied"
+                    text = if (dotColor == DatumTokens.provenColor(theme)) "Tray badge: Green Dot" else "Tray badge: Red Denied"
                     textSize = 10.5f
                     setTextColor(dotColor)
                     setPadding(0, context.dp(6), 0, 0)
@@ -1840,7 +1844,7 @@ object AudioSetupWizardModal {
                 title = "Wireless Projection Routes Audio",
                 subtitle = "MagicOS manages audio natively. Speaker icon controls volume and stays locked on TV.",
                 selected = mode == AudioRoutingMode.WIRELESS_PROJECTION,
-                dotColor = DatumTokens.STOP
+                dotColor = DatumTokens.stopColor(theme)
             ) {
                 store.updateLayout { it.copy(audioMode = AudioRoutingMode.WIRELESS_PROJECTION) }
                 renderBody()
@@ -1850,7 +1854,7 @@ object AudioSetupWizardModal {
                 title = "User Routes Audio",
                 subtitle = "Unlocks TV, BT, and PC output switching via one-time Shizuku grant with TV fail-safe.",
                 selected = mode == AudioRoutingMode.USER_ROUTES,
-                dotColor = DatumTokens.PROVEN
+                dotColor = DatumTokens.provenColor(theme)
             ) {
                 store.updateLayout { it.copy(audioMode = AudioRoutingMode.USER_ROUTES) }
                 renderBody()
@@ -1909,7 +1913,7 @@ object AudioSetupWizardModal {
                         text = statusText
                         textSize = 11f
                         typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                        setTextColor(if (statusGood) DatumTokens.PROVEN else safeColor(theme.accentSecondary))
+                        setTextColor(if (statusGood) DatumTokens.provenColor(theme) else safeColor(theme.accentSecondary))
                     })
                     card.addView(topRow)
 
@@ -2228,7 +2232,7 @@ object DesktopDialogs {
                 row.addView(iv)
                 row.addView(col)
                 if (app.badgeText.isNotBlank()) {
-                    val bCol = if (app.isRunning) DatumTokens.PROVEN else safeColor(theme.accent)
+                    val bCol = if (app.isRunning) DatumTokens.provenColor(theme) else safeColor(theme.accent)
                     row.addView(TextView(context).apply {
                         text = app.badgeText
                         textSize = 10f
@@ -2546,7 +2550,7 @@ object DesktopDialogs {
             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
             cm?.setPrimaryClip(ClipData.newPlainText(title, editor.text.toString()))
             statusTv.text = "Copied to clipboard."
-            statusTv.setTextColor(DatumTokens.PROVEN)
+            statusTv.setTextColor(DatumTokens.provenColor(theme))
         })
         footer.addView(makeChipBtn(context, theme, "Paste", accent = false) {
             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -2567,7 +2571,7 @@ object DesktopDialogs {
                 dialog.dismiss()
             }.onFailure { err ->
                 statusTv.text = "Invalid JSON: ${err.message}"
-                statusTv.setTextColor(DatumTokens.STOP)
+                statusTv.setTextColor(DatumTokens.stopColor(theme))
             }
         }.apply {
             layoutParams = LinearLayout.LayoutParams(
@@ -2620,7 +2624,7 @@ object DesktopDialogs {
             onConfirm()
         }.apply {
             if (destructive) {
-                val danger = DatumTokens.STOP
+                val danger = DatumTokens.stopColor(theme)
                 setTextColor(danger)
                 background = GradientDrawable().apply {
                     setColor(withAlpha(danger, 36))

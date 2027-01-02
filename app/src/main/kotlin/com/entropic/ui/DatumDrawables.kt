@@ -156,22 +156,26 @@ private class SelectionRowDrawable(
     }
 
     override fun draw(canvas: android.graphics.Canvas) {
+        val left = bounds.left.toFloat()
+        val top = bounds.top.toFloat()
+        val right = bounds.right.toFloat()
+        val bottom = bounds.bottom.toFloat()
         val w = bounds.width().toFloat()
         val h = bounds.height().toFloat()
         if (w <= 0f || h <= 0f) return
         applyColor(bgColor)
-        canvas.drawRect(0f, 0f, w, h, paint)
+        canvas.drawRect(left, top, right, bottom, paint)
         if (signalWash != Color.TRANSPARENT) {
             applyColor(signalWash)
-            canvas.drawRect(0f, 0f, w, h, paint)
+            canvas.drawRect(left, top, right, bottom, paint)
         }
         if (tickPx > 0) {
             applyColor(signalColor)
-            canvas.drawRect(0f, 0f, tickPx.toFloat(), h, paint)
+            canvas.drawRect(left, top, left + tickPx.toFloat(), bottom, paint)
         }
         if (rulePx > 0) {
             applyColor(bottomRuleColor)
-            canvas.drawRect(0f, h - rulePx, w, h, paint)
+            canvas.drawRect(left, bottom - rulePx, right, bottom, paint)
         }
     }
 
@@ -247,6 +251,10 @@ private class HairlineBorderDrawable(
     }
 
     override fun draw(canvas: android.graphics.Canvas) {
+        val bx = bounds.left.toFloat()
+        val by = bounds.top.toFloat()
+        val br = bounds.right.toFloat()
+        val bb = bounds.bottom.toFloat()
         val w = bounds.width().toFloat()
         val h = bounds.height().toFloat()
         if (w <= 0f || h <= 0f) return
@@ -261,19 +269,19 @@ private class HairlineBorderDrawable(
         // INTERSECT, so combining bands in one clip would cancel them out. Clipping
         // the same rounded-rect path to a band makes the seam follow the corner arcs.
         if (left) {
-            bandRect.set(0f, 0f, strokePx.toFloat(), h)
+            bandRect.set(bx, by, bx + strokePx.toFloat(), bb)
             drawSeam(canvas)
         }
         if (top) {
-            bandRect.set(0f, 0f, w, strokePx.toFloat())
+            bandRect.set(bx, by, br, by + strokePx.toFloat())
             drawSeam(canvas)
         }
         if (right) {
-            bandRect.set(w - strokePx, 0f, w, h)
+            bandRect.set(br - strokePx, by, br, bb)
             drawSeam(canvas)
         }
         if (bottom) {
-            bandRect.set(0f, h - strokePx, w, h)
+            bandRect.set(bx, bb - strokePx, br, bb)
             drawSeam(canvas)
         }
     }

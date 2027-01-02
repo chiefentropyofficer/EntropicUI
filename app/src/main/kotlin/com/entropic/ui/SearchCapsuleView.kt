@@ -436,8 +436,8 @@ class SearchCapsuleOverlay(
                 gravity = if (expandLeft) Gravity.END or Gravity.CENTER_VERTICAL else Gravity.START or Gravity.CENTER_VERTICAL
                 imeOptions = EditorInfo.IME_ACTION_GO or EditorInfo.IME_FLAG_NO_EXTRACT_UI
                 background = null
-                setTextColor(safeColor(theme.textPrimary))
-                setHintTextColor(safeColor(theme.textMuted))
+                setTextColor(DatumTokens.inkColor(theme))
+                setHintTextColor(DatumTokens.inkMutedColor(theme))
                 setPadding(context.dp(if (expandLeft) 6 else 10), 0, context.dp(if (expandLeft) 10 else 6), 0)
                 if (currentQuery.isNotEmpty()) {
                     setText(currentQuery)

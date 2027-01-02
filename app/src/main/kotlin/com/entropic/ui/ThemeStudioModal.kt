@@ -212,7 +212,12 @@ class SkeletonHomePreviewView(
             canvas.clipPath(clipPath)
             val srcRect = Rect(0, 0, bmp.width, bmp.height)
             canvas.drawBitmap(bmp, srcRect, rect, null)
-            fillPaint.color = Color.argb(draftTheme.canvasDimAlpha, 5, 8, 12)
+            fillPaint.color = Color.argb(
+                draftTheme.canvasDimAlpha,
+                Color.red(DatumTokens.GROUND),
+                Color.green(DatumTokens.GROUND),
+                Color.blue(DatumTokens.GROUND)
+            )
             canvas.drawRect(rect, fillPaint)
             canvas.restoreToCount(save)
         }
@@ -265,8 +270,8 @@ class SkeletonHomePreviewView(
         val cellGap = context.dpF(4f)
         val cellW = max(6f, (wsRight - wsLeft - cellGap * (cols - 1)) / cols)
         val cellH = max(6f, (wsBottom - wsTop - cellGap * (rows - 1)) / rows)
-        val heroR = context.dpF((draftTheme.heroCornerDp * 0.45f).coerceIn(2f, 12f))
-        val quadR = context.dpF((draftTheme.quadrantCornerDp * 0.45f).coerceIn(1.5f, 8f))
+        val heroR = context.dpF((draftTheme.heroCornerDp * 0.45f).coerceIn(0f, 12f))
+        val quadR = context.dpF((draftTheme.quadrantCornerDp * 0.45f).coerceIn(0f, 8f))
 
         for (r in 0 until rows) {
             for (c in 0 until cols) {
@@ -982,7 +987,7 @@ object ThemeStudioModal {
                     row.addView(TextView(context).apply {
                         text = "Delete"
                         textSize = 11f
-                        setTextColor(DatumTokens.STOP)
+                        setTextColor(DatumTokens.stopColor(item))
                         setPadding(context.dp(8), context.dp(4), context.dp(8), context.dp(4))
                         setOnClickListener {
                             // r11 L-15: deletion rewrites CustomThemes.json synchronously
@@ -1058,12 +1063,26 @@ object ThemeStudioModal {
                         // Round-15 P9: the wallpaper paths change the canvas polarity
                         // too — sync the generator's darkMode draft variable or the
                         // chips/label and the next Randomize use the stale mode.
-                        darkMode = !isLightColor(safeColor(selection.hex))
-                        draft.copy(canvasImageFile = "", canvasBg = selection.hex, canvasBgEnd = selection.hex)
+                        val canvasLight = isLightColor(safeColor(selection.hex))
+                        darkMode = !canvasLight
+                        draft.copy(
+                            canvasImageFile = "",
+                            canvasBg = selection.hex,
+                            canvasBgEnd = selection.hex,
+                            textPrimary = if (canvasLight) DatumTokens.HEX_GROUND else DatumTokens.HEX_INK,
+                            textMuted = if (canvasLight) DatumTokens.HEX_PAPER_INK_SECONDARY else DatumTokens.HEX_INK_SECONDARY
+                        )
                     }
                     is BackdropSelection.Gradient -> {
-                        darkMode = !isLightColor(safeColor(selection.startHex))
-                        draft.copy(canvasImageFile = "", canvasBg = selection.startHex, canvasBgEnd = selection.endHex)
+                        val canvasLight = isLightColor(safeColor(selection.startHex))
+                        darkMode = !canvasLight
+                        draft.copy(
+                            canvasImageFile = "",
+                            canvasBg = selection.startHex,
+                            canvasBgEnd = selection.endHex,
+                            textPrimary = if (canvasLight) DatumTokens.HEX_GROUND else DatumTokens.HEX_INK,
+                            textMuted = if (canvasLight) DatumTokens.HEX_PAPER_INK_SECONDARY else DatumTokens.HEX_INK_SECONDARY
+                        )
                     }
                     is BackdropSelection.ImageFile ->
                         draft.copy(canvasImageFile = selection.fileName)

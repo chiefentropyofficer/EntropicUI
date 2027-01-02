@@ -882,7 +882,7 @@ object MiniSvgParser {
                 if (!nested) {
                     val vb = attrs["viewBox"] ?: attrs["viewbox"]
                     if (!vb.isNullOrBlank()) {
-                        val parts = vb.trim().split(Regex("""[\s,]+""")).mapNotNull { it.toFloatOrNull() }
+                        val parts = vb.trim().split(Regex("""[\s,]+""")).mapNotNull { it.toFloatOrNull()?.takeIf { f -> f.isFinite() } }
                         if (parts.size == 4 && parts[2] > 0f && parts[3] > 0f) {
                             vbX = parts[0]
                             vbY = parts[1]
@@ -890,8 +890,8 @@ object MiniSvgParser {
                             vbH = parts[3]
                         }
                     } else {
-                        attrs["width"]?.replace("px", "")?.toFloatOrNull()?.let { if (it > 0f) vbW = it }
-                        attrs["height"]?.replace("px", "")?.toFloatOrNull()?.let { if (it > 0f) vbH = it }
+                        attrs["width"]?.replace("px", "")?.toFloatOrNull()?.takeIf { it.isFinite() }?.let { if (it > 0f) vbW = it }
+                        attrs["height"]?.replace("px", "")?.toFloatOrNull()?.takeIf { it.isFinite() }?.let { if (it > 0f) vbH = it }
                     }
                 }
                 if (!isSelfClosing) {
@@ -923,42 +923,42 @@ object MiniSvgParser {
             val path = when (tag) {
                 "path" -> attrs["d"]?.let { parsePathData(it) }
                 "circle" -> {
-                    val cx = attrs["cx"]?.toFloatOrNull() ?: 0f
-                    val cy = attrs["cy"]?.toFloatOrNull() ?: 0f
-                    val r = attrs["r"]?.toFloatOrNull() ?: 0f
+                    val cx = attrs["cx"]?.toFloatOrNull()?.takeIf { it.isFinite() } ?: 0f
+                    val cy = attrs["cy"]?.toFloatOrNull()?.takeIf { it.isFinite() } ?: 0f
+                    val r = attrs["r"]?.toFloatOrNull()?.takeIf { it.isFinite() } ?: 0f
                     if (r > 0f) Path().apply { addCircle(cx, cy, r, Path.Direction.CW) } else null
                 }
                 "ellipse" -> {
-                    val cx = attrs["cx"]?.toFloatOrNull() ?: 0f
-                    val cy = attrs["cy"]?.toFloatOrNull() ?: 0f
-                    val rx = attrs["rx"]?.toFloatOrNull() ?: 0f
-                    val ry = attrs["ry"]?.toFloatOrNull() ?: 0f
+                    val cx = attrs["cx"]?.toFloatOrNull()?.takeIf { it.isFinite() } ?: 0f
+                    val cy = attrs["cy"]?.toFloatOrNull()?.takeIf { it.isFinite() } ?: 0f
+                    val rx = attrs["rx"]?.toFloatOrNull()?.takeIf { it.isFinite() } ?: 0f
+                    val ry = attrs["ry"]?.toFloatOrNull()?.takeIf { it.isFinite() } ?: 0f
                     if (rx > 0f && ry > 0f) {
                         Path().apply { addOval(RectF(cx - rx, cy - ry, cx + rx, cy + ry), Path.Direction.CW) }
                     } else null
                 }
                 "rect" -> {
-                    val x = attrs["x"]?.toFloatOrNull() ?: 0f
-                    val y = attrs["y"]?.toFloatOrNull() ?: 0f
-                    val w = attrs["width"]?.toFloatOrNull() ?: 0f
-                    val h = attrs["height"]?.toFloatOrNull() ?: 0f
-                    val rx = attrs["rx"]?.toFloatOrNull() ?: 0f
-                    val ry = attrs["ry"]?.toFloatOrNull() ?: rx
+                    val x = attrs["x"]?.toFloatOrNull()?.takeIf { it.isFinite() } ?: 0f
+                    val y = attrs["y"]?.toFloatOrNull()?.takeIf { it.isFinite() } ?: 0f
+                    val w = attrs["width"]?.toFloatOrNull()?.takeIf { it.isFinite() } ?: 0f
+                    val h = attrs["height"]?.toFloatOrNull()?.takeIf { it.isFinite() } ?: 0f
+                    val rx = attrs["rx"]?.toFloatOrNull()?.takeIf { it.isFinite() } ?: 0f
+                    val ry = attrs["ry"]?.toFloatOrNull()?.takeIf { it.isFinite() } ?: rx
                     if (w > 0f && h > 0f) {
                         Path().apply { addRoundRect(RectF(x, y, x + w, y + h), rx, ry, Path.Direction.CW) }
                     } else null
                 }
                 "line" -> {
-                    val x1 = attrs["x1"]?.toFloatOrNull() ?: 0f
-                    val y1 = attrs["y1"]?.toFloatOrNull() ?: 0f
-                    val x2 = attrs["x2"]?.toFloatOrNull() ?: 0f
-                    val y2 = attrs["y2"]?.toFloatOrNull() ?: 0f
+                    val x1 = attrs["x1"]?.toFloatOrNull()?.takeIf { it.isFinite() } ?: 0f
+                    val y1 = attrs["y1"]?.toFloatOrNull()?.takeIf { it.isFinite() } ?: 0f
+                    val x2 = attrs["x2"]?.toFloatOrNull()?.takeIf { it.isFinite() } ?: 0f
+                    val y2 = attrs["y2"]?.toFloatOrNull()?.takeIf { it.isFinite() } ?: 0f
                     Path().apply { moveTo(x1, y1); lineTo(x2, y2) }
                 }
                 "polygon", "polyline" -> {
                     val pts = (attrs["points"] ?: "").trim()
                         .split(Regex("""[\s,]+"""))
-                        .mapNotNull { it.toFloatOrNull() }
+                        .mapNotNull { it.toFloatOrNull()?.takeIf { f -> f.isFinite() } }
                     if (pts.size >= 4) {
                         Path().apply {
                             moveTo(pts[0], pts[1])
@@ -1215,10 +1215,9 @@ object MiniSvgParser {
                     return if (pctScale) (v * 2.55f).roundToInt().coerceIn(0, 255)
                     else v.roundToInt().coerceIn(0, 255)
                 }
-                val hasPct = parts.take(3).any { it.endsWith("%") }
-                val r = channel(parts[0], hasPct) ?: return null
-                val g = channel(parts[1], hasPct) ?: return null
-                val b = channel(parts[2], hasPct) ?: return null
+                val r = channel(parts[0], parts[0].endsWith("%")) ?: return null
+                val g = channel(parts[1], parts[1].endsWith("%")) ?: return null
+                val b = channel(parts[2], parts[2].endsWith("%")) ?: return null
                 val alpha = if (parts.size >= 4) {
                     val aTok = parts[3]
                     // Round-20 L-1: NaN survives coerceIn (all comparisons false)
@@ -1377,7 +1376,7 @@ object MiniSvgParser {
                 if (pos == digitsStart) pos = expStart
             }
             if (pos == start) return 0f
-            return s.substring(start, pos).toFloatOrNull() ?: 0f
+            return s.substring(start, pos).toFloatOrNull()?.takeIf { it.isFinite() } ?: 0f
         }
     }
 
@@ -1732,6 +1731,12 @@ class EntropicSwitch(
             start()
         }
         if (notify) onToggle(isChecked)
+    }
+
+    override fun onDetachedFromWindow() {
+        thumbAnimator?.cancel()
+        thumbAnimator = null
+        super.onDetachedFromWindow()
     }
 
     private fun applyRowBg(hl: Boolean) {

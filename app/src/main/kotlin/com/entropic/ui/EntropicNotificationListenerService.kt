@@ -34,7 +34,15 @@ class EntropicNotificationListenerService : NotificationListenerService() {
         if (summary.isBlank() && body.isBlank()) return
 
         val appLabel = runCatching {
-            val ai = packageManager.getApplicationInfo(pkg, 0)
+            val ai = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                packageManager.getApplicationInfo(
+                    pkg,
+                    android.content.pm.PackageManager.ApplicationInfoFlags.of(0L)
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                packageManager.getApplicationInfo(pkg, 0)
+            }
             packageManager.getApplicationLabel(ai).toString()
         }.getOrDefault(pkg)
 
@@ -70,7 +78,7 @@ class EntropicNotificationListenerService : NotificationListenerService() {
             putExtra(EXTRA_URGENCY, urgency)
             putExtra(EXTRA_ANDROID_PKG, pkg)
         }
-        sendBroadcast(intent)
+        sendBroadcast(intent, "com.entropic.linux.permission.CONTROL_SESSION")
     }
 
     companion object {

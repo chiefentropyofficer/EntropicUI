@@ -62,7 +62,7 @@ data class EntropicCastSnapshot(
         get() = isLive || isProbing || isPaused
 
     val signature: String
-        get() = "$installed|$phase|$targetName|$activePack|$sealed|$verifiedLive|$errorCode"
+        get() = "$installed|$phase|$targetName|$activePack|$activeSsid|$activeHostIp|$activeShortLabel|$activeFingerprint|$sealed|$verifiedLive|$errorCode|$errorTitle|$errorExplanation|$errorFixAction|$errorFixLabel"
 }
 
 data class CastUiError(
@@ -437,7 +437,8 @@ object EntropicCastBridge {
         if (!isInstalled(context)) return false
         return runCatching {
             context.sendBroadcast(
-                Intent(ACTION_STOP_CAST).setPackage(PACKAGE_NAME)
+                Intent(ACTION_STOP_CAST).setPackage(PACKAGE_NAME),
+                "com.entropic.cast.permission.CONTROL_CAST"
             )
             true
         }.getOrDefault(false)

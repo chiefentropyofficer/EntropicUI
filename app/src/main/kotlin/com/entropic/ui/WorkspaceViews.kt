@@ -688,12 +688,12 @@ class FloatingDockView(
             gravity = Gravity.CENTER
             isClickable = true
             isLongClickable = false
-            val idleBg = DatumTokens.flatRect(context, safeColor(theme.surfaceBg), safeColor(theme.border), 1f, DatumTokens.RADIUS_WELL_DP)
+            val idleBg = DatumTokens.flatRect(context, DatumTokens.wellColor(theme), DatumTokens.ruleColor(theme), 1f, DatumTokens.RADIUS_WELL_DP)
             val hoverBg = DatumTokens.flatRect(context, DatumTokens.hoverPlateColor(theme), accentCol, 1f, DatumTokens.RADIUS_WELL_DP)
             background = idleBg
 
             val plusIcon = object : View(context) {
-                private val glyph = GlyphDrawable(TrayGlyph.PLUS, safeColor(theme.textMuted), accentCol)
+                private val glyph = GlyphDrawable(TrayGlyph.PLUS, DatumTokens.inkMutedColor(theme), accentCol)
                 private val b = Rect() // reused per-draw (L-1)
                 override fun onDraw(canvas: Canvas) {
                     b.set(0, 0, width, height)
@@ -710,7 +710,7 @@ class FloatingDockView(
                     text = "Add apps"
                     textSize = 13f
                     typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                    setTextColor(safeColor(theme.textMuted))
+                    setTextColor(DatumTokens.inkMutedColor(theme))
                     layoutParams = LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
                     ).apply { marginStart = context.dp(6) }

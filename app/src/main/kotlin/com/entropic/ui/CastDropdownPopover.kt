@@ -499,7 +499,7 @@ object CastDropdownPopover {
                         // Reuse a label the user typed for this same display earlier in the
                         // session instead of discarding it on every Back -> re-solve round trip.
                         pendingLabel = typedLabel
-                            ?.takeIf { it.first == hostIp && it.second.isNotBlank() }
+                            ?.takeIf { (it.first == hostIp || it.first == res.winner.targetHost) && it.second.isNotBlank() }
                             ?.second
                             ?: res.winner.savedLabel.ifBlank { res.winner.label }
                         currentStep = Step.READY_TO_CAST
@@ -1136,7 +1136,7 @@ object CastDropdownPopover {
                                     if (ok) "Saved \"$label\" for $ssid" else "Could not save Cast profile",
                                     Toast.LENGTH_SHORT
                                 ).show()
-                                DesktopPopovers.dismiss()
+                                if (!closed) DesktopPopovers.dismiss()
                             }
                         }
                     })

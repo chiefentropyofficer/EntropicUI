@@ -196,6 +196,7 @@ class HardwareBridge(
         // @Volatile for cross-thread visibility.
         @Volatile var busy = false
         @Volatile private var generation = 0
+        @Volatile private var activeWatchdog: Runnable? = null
 
         private fun newExecutor(): ExecutorService =
             Executors.newSingleThreadExecutor { r ->
@@ -206,7 +207,8 @@ class HardwareBridge(
             if (busy) return null
             busy = true
             val gen = ++generation
-            mainHandler.postDelayed({
+            activeWatchdog?.let { mainHandler.removeCallbacks(it) }
+            val watchdog = Runnable {
                 if (busy && generation == gen) {
                     // Poisoned: swap the executor and release the guard. The
                     // generation bump invalidates the abandoned task's finally.
@@ -214,13 +216,16 @@ class HardwareBridge(
                     executor = newExecutor()
                     generation++
                     busy = false
+                    activeWatchdog = null
                     // Round-20 M-5: a poisoned probe's result post never lands,
                     // so anything waiting on it (the wizard's Verify callbacks)
                     // would strand — release the waiters here instead, with the
                     // caveat that they observe pre-probe state.
                     onPoisoned?.invoke()
                 }
-            }, PROBE_POISON_MS)
+            }
+            activeWatchdog = watchdog
+            mainHandler.postDelayed(watchdog, PROBE_POISON_MS)
             return gen
         }
 
@@ -229,9 +234,21 @@ class HardwareBridge(
                 try {
                     task()
                 } finally {
-                    if (generation == token) busy = false
+                    if (generation == token) {
+                        activeWatchdog?.let { mainHandler.removeCallbacks(it) }
+                        activeWatchdog = null
+                        busy = false
+                    }
                 }
             }
+        }
+
+        fun shutdown() {
+            activeWatchdog?.let { mainHandler.removeCallbacks(it) }
+            activeWatchdog = null
+            generation++
+            busy = false
+            runCatching { executor.shutdownNow() }
         }
     }
 
@@ -615,6 +632,12 @@ class HardwareBridge(
             EntropicAccessibilityService.onConnectionChanged = null
         }
         unregisterSensors()
+        synchronized(pendingPrivilegesResults) { pendingPrivilegesResults.clear() }
+        runCatching { ioPool.shutdownNow() }
+        dropScanPool.shutdown()
+        linuxProviderPool.shutdown()
+        castProviderPool.shutdown()
+        shizukuProbePool.shutdown()
     }
 
     fun refreshAll(isInitial: Boolean = false) {
@@ -1030,9 +1053,10 @@ class HardwareBridge(
         if (connected) {
             val rssi = runCatching {
                 @Suppress("DEPRECATION")
-                wifiManager?.connectionInfo?.rssi ?: -60
-            }.getOrDefault(-60)
+                wifiManager?.connectionInfo?.rssi ?: Int.MIN_VALUE
+            }.getOrDefault(Int.MIN_VALUE)
             level = when {
+                rssi == Int.MIN_VALUE -> 0
                 rssi >= -55 -> 4
                 rssi >= -67 -> 3
                 rssi >= -78 -> 2
@@ -1699,10 +1723,14 @@ class HardwareBridge(
                 val cutoff = System.currentTimeMillis() - (48L * 3600L * 1000L)
 
                 appCtx.contentResolver.query(childrenUri, cols, null, null, null)?.use { cursor ->
+                    val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                    val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                    val modIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+                    if (idIdx < 0 || nameIdx < 0) return@use
                     while (cursor.moveToNext()) {
-                        val id = cursor.getString(0) ?: continue
-                        val name = cursor.getString(1) ?: continue
-                        val modified = cursor.getLong(2)
+                        val id = cursor.getString(idIdx) ?: continue
+                        val name = cursor.getString(nameIdx) ?: continue
+                        val modified = if (modIdx >= 0 && !cursor.isNull(modIdx)) cursor.getLong(modIdx) else System.currentTimeMillis()
                         if (name.endsWith(".apk", ignoreCase = true) && modified >= cutoff && modified > newestTs) {
                             newestTs = modified
                             newestName = name

@@ -287,7 +287,7 @@ object AssetRepository {
     fun loadBackdropBitmap(
         context: Context,
         fileName: String,
-        maxWidthPx: Int = 1440,
+        maxWidthPx: Int = FULL_BACKDROP_WIDTH_PX,
         onLoaded: (Bitmap?) -> Unit
     ) {
         if (fileName.isBlank()) {
@@ -428,7 +428,7 @@ object AssetRepository {
                 buildList {
                     for (i in 0 until arr.length()) {
                         val key = arr.optString(i, "")
-                        if (key.contains(":")) add(key)
+                        if (key.split(":").let { it.size == 2 && it[0].isNotBlank() && it[1].isNotBlank() }) add(key)
                     }
                 }
             }
@@ -443,9 +443,13 @@ object AssetRepository {
         val grouped = LinkedHashMap<String, MutableList<String>>()
         iconKeys.forEach { key ->
             val parts = key.split(":")
-            if (parts.size == 2) {
+            if (parts.size == 2 && parts[0].isNotBlank() && parts[1].isNotBlank()) {
                 grouped.getOrPut(parts[0]) { mutableListOf() }.add(parts[1])
             }
+        }
+        if (grouped.isEmpty()) {
+            mainHandler.post { onBatchChunk(emptyMap()) }
+            return
         }
         grouped.forEach { (prefix, names) ->
             ioPool.execute {
@@ -632,7 +636,20 @@ object AssetRepository {
         }
         try {
             if (conn.responseCode !in 200..299) return@runCatching null
-            val bytes = conn.inputStream.use { it.readBytes() }
+            val maxBytes = 20 * 1024 * 1024
+            val bytes = conn.inputStream.use { stream ->
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(16 * 1024)
+                var total = 0
+                while (true) {
+                    val n = stream.read(buf)
+                    if (n <= 0) break
+                    total += n
+                    if (total > maxBytes) return@runCatching null
+                    out.write(buf, 0, n)
+                }
+                out.toByteArray()
+            }
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
             val opts = BitmapFactory.Options().apply {
@@ -781,7 +798,7 @@ object IconifyBrowserModal {
         }
         root.addView(resultsScroll)
 
-        val cellMap = HashMap<String, Pair<SvgCanvasView, Pair<String, ParsedSvg>?>>()
+        val cellMap = HashMap<String, SvgCanvasView>()
         val cachedXmlMap = HashMap<String, Pair<String, ParsedSvg>>()
         // Round-7 L-8: a card tapped before its batch chunk landed dismisses the dialog
         // immediately — remember the pick so the chunk callback still persists the SVG
@@ -879,7 +896,7 @@ object IconifyBrowserModal {
                             }
                             card.addView(svgView)
                             card.addView(nameTv)
-                            cellMap[key] = svgView to null
+                            cellMap[key] = svgView
                             row.addView(card, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                                 if (i > 0) marginStart = gap
                             })
@@ -901,7 +918,7 @@ object IconifyBrowserModal {
                         if (gen != searchGen.get() || !dialog.isShowing) return@fetchIconifyBatch
                         chunk.forEach { (k, pair) ->
                             cachedXmlMap[k] = pair
-                            cellMap[k]?.first?.setSvg(pair.second, tint)
+                            cellMap[k]?.setSvg(pair.second, tint)
                         }
                     }
                 }
@@ -1239,7 +1256,13 @@ object BackdropBrowserModal {
                         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                         gravity = Gravity.BOTTOM or Gravity.START
                         val startC = safeColor(gp.startHex)
-                        setTextColor(if (isLightColor(startC)) DatumTokens.GROUND else Color.WHITE)
+                        val endC = safeColor(gp.endHex)
+                        val blColor = Color.rgb(
+                            (Color.red(startC) + Color.red(endC)) / 2,
+                            (Color.green(startC) + Color.green(endC)) / 2,
+                            (Color.blue(startC) + Color.blue(endC)) / 2
+                        )
+                        setTextColor(if (isLightColor(blColor)) DatumTokens.GROUND else Color.WHITE)
                         setPadding(context.dp(10), context.dp(10), context.dp(10), context.dp(8))
                         background = GradientDrawable(
                             GradientDrawable.Orientation.TL_BR,
