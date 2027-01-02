@@ -131,7 +131,9 @@ class SvgCanvasView(
 }
 
 object AssetRepository {
-    private val ioPool = Executors.newFixedThreadPool(4)
+    private val ioPool = Executors.newFixedThreadPool(4) { r ->
+        Thread(r, "entropic-asset-io").apply { isDaemon = true }
+    }
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private val svgMemCache = LruCache<String, ParsedSvg>(180)
@@ -271,8 +273,12 @@ object AssetRepository {
         runCatching {
             tmp.writeText(content)
             if (!tmp.renameTo(target)) {
-                target.writeText(content)
-                tmp.delete()
+                java.nio.file.Files.move(
+                    tmp.toPath(),
+                    target.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE
+                )
             }
         }.onFailure {
             tmp.delete()
