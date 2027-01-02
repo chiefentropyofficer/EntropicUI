@@ -41,6 +41,7 @@ import android.view.InputDevice
 import android.view.accessibility.AccessibilityEvent
 import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
 enum class PowerAction {
@@ -102,6 +103,12 @@ class EntropicAccessibilityService : AccessibilityService() {
     }
 }
 
+// Round-20 M-3: the GuardedDaemonPool watchdog line. Generous vs. the popover's
+// 12s read budget on purpose: these are background telemetry probes (not
+// user-blocking actions), so recovery latency matters less than a false swap of
+// a merely slow probe — 30s is >2x any healthy provider read this bridge makes.
+private const val PROBE_POISON_MS = 30_000L
+
 class HardwareBridge(
     private val context: Context,
     private val store: EntropicStore
@@ -124,51 +131,76 @@ class HardwareBridge(
     // daemon thread (a hung Linux provider can never stall the cast pill or vice
     // versa), and the guarded enqueue below means the 4s pulse can never pile
     // tasks behind a hang (unbounded queue growth).
-    private val linuxProviderPool = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "entropic-hw-linux").apply { isDaemon = true }
-    }
-    private val castProviderPool = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "entropic-hw-cast").apply { isDaemon = true }
-    }
-    // Round-19 M-3: the Shizuku liveness probe is the THIRD timeout-less binder
-    // read round-17 M-5 left on the shared ioPool — contentResolver.call into
-    // the Shizuku provider (isShizukuServiceAlive). A hung-but-alive Shizuku
-    // wedged the single shared thread and stalled everything behind it:
-    // Bluetooth bonded-set enumeration (stale paired/connected popovers), the
-    // drop shelf's SAF scan (no APK discovery), the guarded catalog load, and
-    // audio-sink switching (selectAudioSink returned INITIATED while its task
-    // never ran — no switch, no fail-safe, no toast, ever). Same treatment as
-    // the Linux/Cast providers: a dedicated daemon thread, plus the in-flight
-    // guard below so the 4s pulse can never pile probe tasks behind a hang
-    // (the unbounded-queue half of round-17 M-5's threat, which also applied
-    // to this path).
-    private val shizukuProbePool = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "entropic-hw-shizuku").apply { isDaemon = true }
-    }
-    // Main-thread writers, provider-thread clearers — @Volatile for cross-thread
-    // visibility. tryBegin* returns false while a probe is in flight: pulse-driven
-    // probes simply skip (the next pulse retries); catalog refreshes fall through
-    // to the catalog-only path so package events still land.
-    @Volatile private var linuxProbeBusy = false
-    @Volatile private var castProbeBusy = false
-    @Volatile private var shizukuProbeBusy = false
+    private val linuxProviderPool = GuardedDaemonPool("entropic-hw-linux")
+    private val castProviderPool = GuardedDaemonPool("entropic-hw-cast")
+    // Round-19 M-3 moved the Shizuku liveness probe (a timeout-less
+    // contentResolver.call into the Shizuku provider) off the shared ioPool onto
+    // its own thread; round-20 M-3 gives that pool (and its Linux/Cast siblings)
+    // hang recovery — see GuardedDaemonPool.
+    private val shizukuProbePool = GuardedDaemonPool("entropic-hw-shizuku")
 
-    private fun tryBeginLinuxProbe(): Boolean {
-        if (linuxProbeBusy) return false
-        linuxProbeBusy = true
-        return true
-    }
+    /**
+     * Round-20 M-3: a guarded single-thread daemon pool WITH hang recovery — the
+     * missing half of the round-17 M-5 / round-19 M-3 isolation. The in-flight
+     * guard alone converted a hung provider read into a PERMANENT skip: the busy
+     * flag was cleared only in the pool task's finally, so a binder read that
+     * never returned (the pools' own documented threat model) latched the flag
+     * true for the process lifetime — every caller starved forever while the
+     * comments claimed a skipped probe "self-heals on the next pulse" (true only
+     * if the read eventually RETURNED). Each probe now arms a main-thread
+     * watchdog at [PROBE_POISON_MS]: a task still running past the line is
+     * treated as hung — the executor is swapped (the wedged daemon thread is
+     * left blocked on its binder read, exactly the round-18 L-5 popover
+     * discipline) and the guard is released, so the next pulse genuinely
+     * retries. The generation token gives the abandoned task's late finally the
+     * round-19 M-5 compare-and-clear semantics — it can never release a LATER
+     * probe's guard. Drained queue entries are NOT re-dispatched (unlike the
+     * popover's round-19 M-6): these are pulse-driven telemetry probes whose
+     * next pulse re-issues them, and user-initiated probes (audio-sink taps)
+     * are rejected by the guard, never queued.
+     *
+     * tryBegin(): main-thread only — every caller is a pulse tick, an observer
+     * post, or a UI tap. Returns the generation token for execute(), or null
+     * while a probe is in flight (callers skip or take their fallback path).
+     */
+    private inner class GuardedDaemonPool(private val threadName: String) {
+        private var executor: ExecutorService = newExecutor()
+        // Main-thread writers (tryBegin / watchdog), pool-thread reader (finally) —
+        // @Volatile for cross-thread visibility.
+        @Volatile var busy = false
+        @Volatile private var generation = 0
 
-    private fun tryBeginCastProbe(): Boolean {
-        if (castProbeBusy) return false
-        castProbeBusy = true
-        return true
-    }
+        private fun newExecutor(): ExecutorService =
+            Executors.newSingleThreadExecutor { r ->
+                Thread(r, threadName).apply { isDaemon = true }
+            }
 
-    private fun tryBeginShizukuProbe(): Boolean {
-        if (shizukuProbeBusy) return false
-        shizukuProbeBusy = true
-        return true
+        fun tryBegin(): Int? {
+            if (busy) return null
+            busy = true
+            val gen = ++generation
+            mainHandler.postDelayed({
+                if (busy && generation == gen) {
+                    // Poisoned: swap the executor and release the guard. The
+                    // generation bump invalidates the abandoned task's finally.
+                    runCatching { executor.shutdownNow() }
+                    executor = newExecutor()
+                    generation++
+                    busy = false
+                }
+            }, PROBE_POISON_MS)
+            return gen
+        }
+
+        fun execute(token: Int, task: () -> Unit) {
+            executor.execute {
+                try {
+                    task()
+                } finally {
+                    if (generation == token) busy = false
+                }
+            }
+        }
     }
 
     private val displayManager = appCtx.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
@@ -232,6 +264,13 @@ class HardwareBridge(
             refreshCastBridgeAsync()
             if (pulseTickCount % 3 == 0) {
                 scanIncomingDropFolder()
+                // Round-20 M-3: the privilege probe re-arms at the same 12s cadence.
+                // The round-19 M-3 comment claimed "the next pulse retries" a skipped
+                // probe, but the pulse never called it — after the user ran the grant
+                // command, userAudioGranted stayed frozen at its pre-grant value (and
+                // the audio badge RED_DENIED) until a popover open or resume sweep
+                // happened to probe again.
+                refreshPrivilegesAsync()
             }
             mainHandler.postDelayed(this, LIVE_PULSE_MS)
         }
@@ -565,10 +604,13 @@ class HardwareBridge(
 
     fun refreshCatalogAndLinuxAsync() {
         // Round-17 M-5: the Linux probe runs on the dedicated provider pool and is
-        // guarded — when one is still in flight (typically a hung provider process,
-        // which blocks its pool thread indefinitely with no timeout), the catalog
-        // load still runs: package events must land regardless of provider health.
-        if (!tryBeginLinuxProbe()) {
+        // guarded — when one is still in flight, the catalog load still runs:
+        // package events must land regardless of provider health. Round-20 M-3:
+        // "in flight" is now bounded by the pool's watchdog (a hung read releases
+        // the guard within PROBE_POISON_MS and the executor is swapped), so the
+        // fallback path below is a transient state, not a process-lifetime one.
+        val linuxToken = linuxProviderPool.tryBegin()
+        if (linuxToken == null) {
             ioPool.execute {
                 // The readFailed tail of the probe path below, minus the probe: the
                 // catalog merges distros from latestSnapshot (last GOOD read) and
@@ -581,52 +623,48 @@ class HardwareBridge(
             }
             return
         }
-        linuxProviderPool.execute {
-            try {
-                val snap = EntropicLinuxBridge.probeSnapshot(appCtx)
-                if (snap.installed && !snap.readFailed) {
-                    // M-2/L-3: schedule the custom+alias icon warm on the dedicated icon
-                    // pool (never a shared pool — provider reads are unbounded); the
-                    // store bump below re-renders on the main thread with cache-only binds.
-                    EntropicLinuxBridge.prewarmDistroIcons(appCtx, snap.deployedDistros)
-                }
-                if (snap.installed) {
-                    mainHandler.post { ensureLinuxProviderObserver() }
-                }
-                // Round-14 L-7: app installs/removals must still land even when the Linux
-                // provider read failed — loadLaunchableApps merges distros from
-                // latestSnapshot, which a failed probe deliberately left at the last GOOD
-                // read, so the catalog side is correct. Only the store's Linux fields keep
-                // their last-good values instead of the failed snapshot's empty ones.
-                AppCatalog.loadLaunchableApps(appCtx, forceReload = true)
-                if (snap.readFailed) {
-                    // Round-15 R2: the forced reload above already replaced the catalog
-                    // snapshot (and cleared the negative cache) — an app install/remove
-                    // that triggered this task must still bump appCatalogVersion so the
-                    // drawer, search capsule, and workspace signatures re-render. The
-                    // cold-start prewarm bumps via its listener even on a failed probe;
-                    // this direct path used to skip it, making "Sync Distros" appear to
-                    // do nothing while the drawer was open. Only the Linux fields keep
-                    // their last-good values (unchanged below).
-                    mainHandler.post {
-                        store.updateRuntime { it.copy(appCatalogVersion = it.appCatalogVersion + 1) }
-                    }
-                    return@execute
-                }
+        linuxProviderPool.execute(linuxToken) {
+            val snap = EntropicLinuxBridge.probeSnapshot(appCtx)
+            if (snap.installed && !snap.readFailed) {
+                // M-2/L-3: schedule the custom+alias icon warm on the dedicated icon
+                // pool (never a shared pool — provider reads are unbounded); the
+                // store bump below re-renders on the main thread with cache-only binds.
+                EntropicLinuxBridge.prewarmDistroIcons(appCtx, snap.deployedDistros)
+            }
+            if (snap.installed) {
+                mainHandler.post { ensureLinuxProviderObserver() }
+            }
+            // Round-14 L-7: app installs/removals must still land even when the Linux
+            // provider read failed — loadLaunchableApps merges distros from
+            // latestSnapshot, which a failed probe deliberately left at the last GOOD
+            // read, so the catalog side is correct. Only the store's Linux fields keep
+            // their last-good values instead of the failed snapshot's empty ones.
+            AppCatalog.loadLaunchableApps(appCtx, forceReload = true)
+            if (snap.readFailed) {
+                // Round-15 R2: the forced reload above already replaced the catalog
+                // snapshot (and cleared the negative cache) — an app install/remove
+                // that triggered this task must still bump appCatalogVersion so the
+                // drawer, search capsule, and workspace signatures re-render. The
+                // cold-start prewarm bumps via its listener even on a failed probe;
+                // this direct path used to skip it, making "Sync Distros" appear to
+                // do nothing while the drawer was open. Only the Linux fields keep
+                // their last-good values (unchanged below).
                 mainHandler.post {
-                    store.updateRuntime {
-                        it.copy(
-                            appCatalogVersion = it.appCatalogVersion + 1,
-                            entropicLinuxInstalled = snap.installed,
-                            entropicLinuxVersion = snap.versionName,
-                            entropicDistros = snap.deployedDistros,
-                            runningDistroCount = snap.runningDistros.size,
-                            entropicDistroSignature = snap.signature
-                        )
-                    }
+                    store.updateRuntime { it.copy(appCatalogVersion = it.appCatalogVersion + 1) }
                 }
-            } finally {
-                linuxProbeBusy = false
+                return@execute
+            }
+            mainHandler.post {
+                store.updateRuntime {
+                    it.copy(
+                        appCatalogVersion = it.appCatalogVersion + 1,
+                        entropicLinuxInstalled = snap.installed,
+                        entropicLinuxVersion = snap.versionName,
+                        entropicDistros = snap.deployedDistros,
+                        runningDistroCount = snap.runningDistros.size,
+                        entropicDistroSignature = snap.signature
+                    )
+                }
             }
         }
     }
@@ -635,14 +673,14 @@ class HardwareBridge(
         // Round-17 M-5: dedicated provider pool + in-flight guard — the pulse fires
         // this every 4s and a hung provider would otherwise pile tasks behind the
         // blocked read. A skipped probe self-heals on the next pulse (or the
-        // provider observer, which fires again on the next real change).
-        if (!tryBeginLinuxProbe()) return
-        linuxProviderPool.execute {
-            try {
-                doLinuxBridgeRefresh(forceCatalogRefresh)
-            } finally {
-                linuxProbeBusy = false
-            }
+        // provider observer, which fires again on the next real change) — and
+        // since round-20 M-3 the "in flight" itself is bounded: the pool's
+        // watchdog swaps a probe that never returns past PROBE_POISON_MS and
+        // releases the guard, so even a wedged provider recovers within 30s
+        // instead of latching the skip forever.
+        val token = linuxProviderPool.tryBegin() ?: return
+        linuxProviderPool.execute(token) {
+            doLinuxBridgeRefresh(forceCatalogRefresh)
         }
     }
 
@@ -711,13 +749,9 @@ class HardwareBridge(
         // Round-17 M-5: dedicated provider pool + in-flight guard, mirroring the
         // Linux side — a hung EntropicCast provider must never stall (or be stalled
         // by) anything else, and the 4s pulse must never queue behind a hang.
-        if (!tryBeginCastProbe()) return
-        castProviderPool.execute {
-            try {
-                doCastBridgeRefresh()
-            } finally {
-                castProbeBusy = false
-            }
+        val token = castProviderPool.tryBegin() ?: return
+        castProviderPool.execute(token) {
+            doCastBridgeRefresh()
         }
     }
 
@@ -1170,28 +1204,27 @@ class HardwareBridge(
         // Round-19 M-3: dedicated guarded pool (see shizukuProbePool) — this used
         // to share ioPool with BT enumeration, the drop shelf, and the catalog
         // load, so a hung Shizuku stalled all of them. A probe arriving while one
-        // is in flight simply skips; the next pulse (or popover open / resume
-        // sweep, which all call this) retries.
-        if (!tryBeginShizukuProbe()) return
-        shizukuProbePool.execute {
-            try {
-                val granted = hasMediaRoutingGrant()
-                val shizukuPkg = findInstalledShizukuPackage()
-                val shizukuInstalled = shizukuPkg != null
-                val shizukuAlive = isShizukuServiceAlive(shizukuPkg)
-                val a11yAlive = EntropicAccessibilityService.isConnected()
-                mainHandler.post {
-                    store.updateRuntime {
-                        it.copy(
-                            userAudioGranted = granted,
-                            shizukuRunning = shizukuAlive,
-                            shizukuInstalled = shizukuInstalled,
-                            accessibilityActive = a11yAlive
-                        )
-                    }
+        // is in flight simply skips; the next retry is the 12s pulse arm below
+        // (round-20 M-3), a popover open, or a resume sweep. Since round-20 M-3
+        // the in-flight state is bounded by the pool's watchdog: a probe that
+        // never returns releases the guard within PROBE_POISON_MS and the
+        // executor is swapped.
+        val token = shizukuProbePool.tryBegin() ?: return
+        shizukuProbePool.execute(token) {
+            val granted = hasMediaRoutingGrant()
+            val shizukuPkg = findInstalledShizukuPackage()
+            val shizukuInstalled = shizukuPkg != null
+            val shizukuAlive = isShizukuServiceAlive(shizukuPkg)
+            val a11yAlive = EntropicAccessibilityService.isConnected()
+            mainHandler.post {
+                store.updateRuntime {
+                    it.copy(
+                        userAudioGranted = granted,
+                        shizukuRunning = shizukuAlive,
+                        shizukuInstalled = shizukuInstalled,
+                        accessibilityActive = a11yAlive
+                    )
                 }
-            } finally {
-                shizukuProbeBusy = false
             }
         }
     }
@@ -1321,10 +1354,13 @@ class HardwareBridge(
      * catalog load, so a hung Shizuku wedged all of them AND queued this
      * switch behind the wedge forever (INITIATED, then nothing). A tap while a
      * probe is in flight now skips honestly with a retry toast instead of
-     * queueing behind a possible hang. The switch re-validates mode + grant on
-     * the main thread with the probe's fresh results before applying the route.
-     * Returns whether a switch was INITIATED; the outcome (fail-safe + toast)
-     * surfaces asynchronously.
+     * queueing behind a possible hang. Round-20 M-3 bounds the wait: the pool's
+     * watchdog releases a never-returning probe's guard within PROBE_POISON_MS
+     * and swaps the executor, so the retry toast is transient even against a
+     * wedged Shizuku. The switch re-validates mode + grant on the main thread
+     * with the probe's fresh results before applying the route. Returns whether
+     * a switch was INITIATED; the outcome (fail-safe + toast) surfaces
+     * asynchronously.
      */
     fun selectAudioSink(target: AudioSink): Boolean {
         if (store.layout.audioMode != AudioRoutingMode.USER_ROUTES) {
@@ -1332,41 +1368,38 @@ class HardwareBridge(
             return false
         }
         // Round-19 M-3: guarded like refreshPrivilegesAsync (see shizukuProbePool).
-        if (!tryBeginShizukuProbe()) {
+        val token = shizukuProbePool.tryBegin()
+        if (token == null) {
             Toast.makeText(context, "Audio check still in progress — try again in a moment", Toast.LENGTH_SHORT).show()
             return false
         }
-        shizukuProbePool.execute {
-            try {
-                val granted = hasMediaRoutingGrant()
-                val shizukuPkg = findInstalledShizukuPackage()
-                val shizukuInstalled = shizukuPkg != null
-                val shizukuAlive = isShizukuServiceAlive(shizukuPkg)
-                val a11yAlive = EntropicAccessibilityService.isConnected()
-                mainHandler.post {
-                    store.updateRuntime {
-                        it.copy(
-                            userAudioGranted = granted,
-                            shizukuRunning = shizukuAlive,
-                            shizukuInstalled = shizukuInstalled,
-                            accessibilityActive = a11yAlive
-                        )
-                    }
-                    // Re-validate with fresh state: mode may have changed while the probe
-                    // was in flight (the popover is already dismissed on tap).
-                    if (store.layout.audioMode != AudioRoutingMode.USER_ROUTES) {
-                        Toast.makeText(context, "Switch to User Routes Audio in Settings first", Toast.LENGTH_SHORT).show()
-                        return@post
-                    }
-                    if (!store.runtime.userAudioGranted) {
-                        store.updateRuntime { it.copy(audioFailSafeTriggered = true) }
-                        Toast.makeText(context, "Run Audio Setup grant in Settings first", Toast.LENGTH_SHORT).show()
-                        return@post
-                    }
-                    performAudioSinkSwitch(target)
+        shizukuProbePool.execute(token) {
+            val granted = hasMediaRoutingGrant()
+            val shizukuPkg = findInstalledShizukuPackage()
+            val shizukuInstalled = shizukuPkg != null
+            val shizukuAlive = isShizukuServiceAlive(shizukuPkg)
+            val a11yAlive = EntropicAccessibilityService.isConnected()
+            mainHandler.post {
+                store.updateRuntime {
+                    it.copy(
+                        userAudioGranted = granted,
+                        shizukuRunning = shizukuAlive,
+                        shizukuInstalled = shizukuInstalled,
+                        accessibilityActive = a11yAlive
+                    )
                 }
-            } finally {
-                shizukuProbeBusy = false
+                // Re-validate with fresh state: mode may have changed while the probe
+                // was in flight (the popover is already dismissed on tap).
+                if (store.layout.audioMode != AudioRoutingMode.USER_ROUTES) {
+                    Toast.makeText(context, "Switch to User Routes Audio in Settings first", Toast.LENGTH_SHORT).show()
+                    return@post
+                }
+                if (!store.runtime.userAudioGranted) {
+                    store.updateRuntime { it.copy(audioFailSafeTriggered = true) }
+                    Toast.makeText(context, "Run Audio Setup grant in Settings first", Toast.LENGTH_SHORT).show()
+                    return@post
+                }
+                performAudioSinkSwitch(target)
             }
         }
         return true
