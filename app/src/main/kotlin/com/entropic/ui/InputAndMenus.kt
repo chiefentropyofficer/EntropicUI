@@ -1015,6 +1015,32 @@ object DesktopPopovers {
             setPadding(0, context.dp(10), 0, context.dp(6))
         }
 
+        // Round-20 L-3: sink chips re-derive their backgrounds from the LIVE sink
+        // state. makeChipBtn's hover listener restores the drawables captured at
+        // CREATION time (built with the then-current accent bit), so after a live
+        // reroute — renderRouteState restyles the chips for the new active sink —
+        // one hover cycle resurrected the stale active/idle styling, defeating
+        // the r12 L-2 "accent follows the LIVE sink" restyle. The derivation
+        // mirrors makeChipBtn exactly (idle: well/border, active: accent-42 fill
+        // + accent stroke; hover: accent-72/34 fill + accent stroke).
+        fun sinkChipBackground(sink: AudioSink, hovered: Boolean): GradientDrawable {
+            val th = store.theme
+            val accentCol = safeColor(th.accent)
+            val accent = store.runtime.activeAudioSink == sink
+            val fill = when {
+                hovered && accent -> withAlpha(accentCol, 72)
+                hovered -> withAlpha(accentCol, 34)
+                accent -> withAlpha(accentCol, 42)
+                else -> DatumTokens.wellColor(th)
+            }
+            val stroke = if (hovered || accent) accentCol else safeColor(th.border)
+            return GradientDrawable().apply {
+                setColor(fill)
+                cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
+                setStroke(context.dp(1), stroke)
+            }
+        }
+
         val sinkRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
         val sinks = listOf(AudioSink.TV to "TV", AudioSink.BT to "BT", AudioSink.PC to "PC")
         val sinkButtons = ArrayList<Pair<TextView, AudioSink>>()
@@ -1036,6 +1062,15 @@ object DesktopPopovers {
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                     if (idx > 0) marginStart = context.dp(8)
                 }
+            }
+            // Round-20 L-3: replace makeChipBtn's captured hover backgrounds with
+            // live-recomputed ones (see sinkChipBackground).
+            btn.setOnHoverListener { v, e ->
+                when (e.actionMasked) {
+                    MotionEvent.ACTION_HOVER_ENTER -> v.background = sinkChipBackground(sink, hovered = true)
+                    MotionEvent.ACTION_HOVER_EXIT -> v.background = sinkChipBackground(sink, hovered = false)
+                }
+                false
             }
             sinkButtons.add(btn to sink)
             sinkRow.addView(btn)
@@ -1091,16 +1126,10 @@ object DesktopPopovers {
             // The chip styling mirrors makeChipBtn's idle appearance for both states.
             val chipTheme = store.theme
             val chipAccentCol = safeColor(chipTheme.accent)
-            val chipIdleFill = DatumTokens.wellColor(chipTheme)
-            val chipIdleStroke = safeColor(chipTheme.border)
             sinkButtons.forEach { (btn, sink) ->
                 val activeSink = liveRt.activeAudioSink == sink
                 btn.alpha = if (canRouteNow || activeSink) 1f else 0.55f
-                btn.background = GradientDrawable().apply {
-                    setColor(if (activeSink) withAlpha(chipAccentCol, 42) else chipIdleFill)
-                    cornerRadius = context.dpF(DatumTokens.RADIUS_WELL_DP)
-                    setStroke(context.dp(1), if (activeSink) chipAccentCol else chipIdleStroke)
-                }
+                btn.background = sinkChipBackground(sink, hovered = false)
                 btn.setTextColor(if (activeSink) chipAccentCol else safeColor(chipTheme.textPrimary))
             }
         }
