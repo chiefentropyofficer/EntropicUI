@@ -131,7 +131,9 @@ class SvgCanvasView(
 }
 
 object AssetRepository {
-    private val ioPool = Executors.newFixedThreadPool(4)
+    private val ioPool = Executors.newFixedThreadPool(4) { r ->
+        Thread(r, "entropic-asset-io").apply { isDaemon = true }
+    }
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private val svgMemCache = LruCache<String, ParsedSvg>(180)

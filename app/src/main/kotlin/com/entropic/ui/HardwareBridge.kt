@@ -1849,6 +1849,8 @@ class HardwareBridge(
                     found.third <= dismissedDropAtMs
                 if (!suppressed && found.first.isNotBlank()) {
                     latestFoundDropMtimeMs = found.third
+                } else if (found.first.isBlank()) {
+                    latestFoundDropMtimeMs = 0L
                 }
                 val name = if (suppressed) "" else found.first
                 val fileUri = if (suppressed) "" else found.second
