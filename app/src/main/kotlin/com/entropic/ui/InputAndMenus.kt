@@ -1991,10 +1991,27 @@ object AudioSetupWizardModal {
                     statusGood = granted,
                     buttons = listOf(
                         "Verify Grant" to {
-                            // L-3: async probe — the privilegesListener re-renders the
-                            // cards and pops this toast when the result lands.
+                            // Round-20 M-5: the toast is consumed by the probe's OWN
+                            // result callback. The r11 L-9 store-listener path never
+                            // fired when the probe returned UNCHANGED state
+                            // (updateRuntime's equality skip skips notifyListeners) —
+                            // the button looked dead on the exact common case it was
+                            // written for (tapping Verify before the grant is
+                            // active), and any unrelated store write in the window
+                            // fired the listener and popped the toast with pre-probe
+                            // state (a false "not active yet" after a real grant).
                             pendingVerifyToast = true
-                            hardware.refreshPrivilegesAsync()
+                            hardware.refreshPrivilegesAsync {
+                                if (dialog.isShowing && pendingVerifyToast) {
+                                    pendingVerifyToast = false
+                                    val msg = if (store.runtime.userAudioGranted) {
+                                        "Verified — TV / BT / PC routing unlocked"
+                                    } else {
+                                        "Grant not active yet — run Step 4 in Shizuku Shell"
+                                    }
+                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                }
+                            }
                         }
                     )
                 )
@@ -2015,23 +2032,20 @@ object AudioSetupWizardModal {
         val privilegesListener: () -> Unit = {
             if (dialog.isShowing) {
                 val sig = computePrivSig()
-                // r11 L-9: a deliberate Verify tap gets its toast even when the probe
-                // returned the SAME state — the common case is tapping Verify before
-                // running the grant (granted=false unchanged), exactly when the
-                // "Grant not active yet" guidance matters. The old sig gate made the
-                // button look completely dead on failure.
-                if (sig != lastPrivSig || pendingVerifyToast) {
+                // L-3: re-render ONLY when the privilege-relevant bits actually change —
+                // runtime telemetry (volume ticks, minute clock bumps) fires this
+                // listener constantly while the wizard is open, and rebuilding the
+                // scroll on every tick would reset scroll position for nothing.
+                // Round-20 M-5: the pendingVerifyToast consumption moved to the
+                // probe's own result callback (see the Verify button) — this
+                // listener fires on ANY store change, so consuming here popped the
+                // toast with whatever runtime state happened to be current
+                // (pre-probe state on an unrelated notify — a false negative
+                // after a real grant, and the r11 L-9 dead-button bug on no
+                // notify at all).
+                if (sig != lastPrivSig) {
                     lastPrivSig = sig
                     renderBody()
-                    if (pendingVerifyToast) {
-                        pendingVerifyToast = false
-                        val msg = if (store.runtime.userAudioGranted) {
-                            "Verified — TV / BT / PC routing unlocked"
-                        } else {
-                            "Grant not active yet — run Step 4 in Shizuku Shell"
-                        }
-                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                    }
                 }
             }
         }

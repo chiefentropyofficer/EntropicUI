@@ -158,7 +158,10 @@ class HardwareBridge(
     // contentResolver.call into the Shizuku provider) off the shared ioPool onto
     // its own thread; round-20 M-3 gives that pool (and its Linux/Cast siblings)
     // hang recovery — see GuardedDaemonPool.
-    private val shizukuProbePool = GuardedDaemonPool("entropic-hw-shizuku")
+    private val shizukuProbePool = GuardedDaemonPool(
+        "entropic-hw-shizuku",
+        onPoisoned = { drainPrivilegesResultCallbacks() }
+    )
 
     /**
      * Round-20 M-3: a guarded single-thread daemon pool WITH hang recovery — the
@@ -184,7 +187,10 @@ class HardwareBridge(
      * post, or a UI tap. Returns the generation token for execute(), or null
      * while a probe is in flight (callers skip or take their fallback path).
      */
-    private inner class GuardedDaemonPool(private val threadName: String) {
+    private inner class GuardedDaemonPool(
+        private val threadName: String,
+        private val onPoisoned: (() -> Unit)? = null
+    ) {
         private var executor: ExecutorService = newExecutor()
         // Main-thread writers (tryBegin / watchdog), pool-thread reader (finally) —
         // @Volatile for cross-thread visibility.
@@ -208,6 +214,11 @@ class HardwareBridge(
                     executor = newExecutor()
                     generation++
                     busy = false
+                    // Round-20 M-5: a poisoned probe's result post never lands,
+                    // so anything waiting on it (the wizard's Verify callbacks)
+                    // would strand — release the waiters here instead, with the
+                    // caveat that they observe pre-probe state.
+                    onPoisoned?.invoke()
                 }
             }, PROBE_POISON_MS)
             return gen
@@ -1222,7 +1233,26 @@ class HardwareBridge(
      * it. (Round-9 L-2 removed the last synchronous user, selectAudioSink, and with it
      * the sync-only refreshPrivileges variant.)
      */
-    fun refreshPrivilegesAsync() {
+    // Round-20 M-5: result callbacks for refreshPrivilegesAsync callers that
+    // must hear from the probe itself. The audio wizard's Verify Grant button
+    // used to wait on a store listener that never fires when the probe returns
+    // UNCHANGED state (updateRuntime's equality skip skips notifyListeners) —
+    // the button looked dead on the exact "common case" path (tapping Verify
+    // before the grant is active), and any unrelated store write in the window
+    // fired the listener and popped the toast with PRE-probe state (a false
+    // "not active yet" after a real grant). A callback registered while a probe
+    // is in flight is drained by THAT probe's result post. Main-thread only:
+    // callers are UI taps/renders; the drain runs in the probe's main-thread
+    // result post (and on pool poison, with pre-probe state, via onPoisoned).
+    private val pendingPrivilegesResults = ArrayList<() -> Unit>()
+
+    private fun drainPrivilegesResultCallbacks() {
+        while (pendingPrivilegesResults.isNotEmpty()) {
+            pendingPrivilegesResults.removeAt(0).invoke()
+        }
+    }
+
+    fun refreshPrivilegesAsync(onResult: (() -> Unit)? = null) {
         // Round-19 M-3: dedicated guarded pool (see shizukuProbePool) — this used
         // to share ioPool with BT enumeration, the drop shelf, and the catalog
         // load, so a hung Shizuku stalled all of them. A probe arriving while one
@@ -1231,6 +1261,9 @@ class HardwareBridge(
         // the in-flight state is bounded by the pool's watchdog: a probe that
         // never returns releases the guard within PROBE_POISON_MS and the
         // executor is swapped.
+        if (onResult != null) pendingPrivilegesResults.add(onResult)
+        // In flight: this call's callback is drained by the RUNNING probe's
+        // result post below (tryBegin returning null means one is in flight).
         val token = shizukuProbePool.tryBegin() ?: return
         shizukuProbePool.execute(token) {
             val granted = hasMediaRoutingGrant()
@@ -1247,6 +1280,10 @@ class HardwareBridge(
                         accessibilityActive = a11yAlive
                     )
                 }
+                // Round-20 M-5: ALWAYS drain — the store write above may have
+                // been an equality no-op (unchanged state), which is precisely
+                // the case the store listener cannot cover.
+                drainPrivilegesResultCallbacks()
             }
         }
     }
