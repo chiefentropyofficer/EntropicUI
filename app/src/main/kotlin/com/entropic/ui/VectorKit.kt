@@ -700,8 +700,18 @@ object MiniSvgParser {
     private val commentRegex = Regex("<!--[\\s\\S]*?-->")
     private val cdataRegex = Regex("<!\\[CDATA\\[[\\s\\S]*?\\]\\]>")
     private val unclosedCommentRegex = Regex("<!--[\\s\\S]*$")
+    // Round-20 L-9: the attribute group is QUOTE-AWARE. The old lazy [^>]*?
+    // ended a tag at the first '>' — including one inside a quoted attribute
+    // value — and XML forbids only '<' (and bare '&') in attribute values, not
+    // '>', so <path title="a>b" d="M0 0h24" fill="red"/> truncated at title="a
+    // and silently dropped the load-bearing attributes that follow (the shape
+    // itself for a geometry-bearing truncation). The alternation consumes
+    // quoted spans whole; a quote char can only enter through them. An
+    // UNBALANCED quote fails every alternative and the tag match fails —
+    // malformed input is dropped rather than mis-scanned, which is also what a
+    // conformant parser does to the document.
     private val tagRegex = Regex(
-        """<(/?)(svg|g|path|circle|rect|ellipse|polygon|polyline|line|defs|clipPath|mask|symbol|marker|linearGradient|radialGradient|pattern|filter|style|title|desc|metadata)\b([^>]*?)(/?)>"""
+        """<(/?)(svg|g|path|circle|rect|ellipse|polygon|polyline|line|defs|clipPath|mask|symbol|marker|linearGradient|radialGradient|pattern|filter|style|title|desc|metadata)\b((?:[^>"']|"[^"]*"|'[^']*')*?)(/?)>"""
     )
 
     // Round-13 M-11: non-rendering container elements (SVG is case-sensitive; the
