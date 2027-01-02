@@ -738,9 +738,12 @@ class AppDrawerOverlay(
                     setOnHoverListener { _, e ->
                         when (e.actionMasked) {
                             MotionEvent.ACTION_HOVER_ENTER -> background = hover
-                            MotionEvent.ACTION_HOVER_EXIT -> background = idle
+                            MotionEvent.ACTION_HOVER_EXIT -> background = if (isFocused) hover else idle
                         }
                         false
+                    }
+                    setOnFocusChangeListener { _, hasFocus ->
+                        background = if (hasFocus || isHovered) hover else idle
                     }
                     setOnClickListener {
                         close()
