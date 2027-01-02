@@ -333,24 +333,7 @@ object CastDropdownPopover {
                     val gen = ++pollGeneration
                     val hangGuard = Runnable {
                         if (closed || gen != pollGeneration) return@Runnable
-                        currentError = CastUiError(
-                            code = "BRIDGE_UNAVAILABLE",
-                            title = "EntropicCast Unavailable",
-                            explanation = "EntropicCast did not respond. Open the app or retry in a moment.",
-                            fixAction = EntropicCastBridge.FIX_OPEN_APP,
-                            fixLabel = "Open EntropicCast"
-                        )
-                        currentStep = Step.ERROR
-                        // stopPolling bumps the generation, so the corpse read's
-                        // late result post (should its binder call ever return)
-                        // is dropped instead of resurrecting the chain.
-                        stopPolling()
-                        // Abandon the wedged executor — the corpse read still
-                        // holds it, and without a swap every later cast action
-                        // queues behind it forever (round-19 M-6 re-dispatches
-                        // anything the drain recovers).
-                        swapPoisonedExecutor()
-                        render()
+                        escalateHungRead()
                     }
                     mainHandler.postDelayed(hangGuard, POISON_MS)
                     bgExecute {
@@ -592,11 +575,11 @@ object CastDropdownPopover {
                 // stayed unreachable. Escalate to that same honest card after the
                 // third failed read.
                 if (snap.readFailed) {
-                    readFailRetries++
                     mainHandler.post {
                         if (closed) return@post
                         if (gen != pollGeneration) return@post
                         mainHandler.removeCallbacks(hangGuard)
+                        readFailRetries++
                         if (readFailRetries >= 3) {
                             currentError = CastUiError(
                                 code = "BRIDGE_UNAVAILABLE",
@@ -613,7 +596,6 @@ object CastDropdownPopover {
                     }
                     return@bgExecute
                 }
-                readFailRetries = 0
                 // PAUSED counts as active too: the rail renders "Cast · X (Paused)" with a
                 // Stop for those sessions, so a dropdown reopen must land in the
                 // live-session view — not skip to a fresh scan and risk issuing a second
@@ -628,6 +610,7 @@ object CastDropdownPopover {
                         if (closed) return@post
                         if (gen != pollGeneration) return@post
                         mainHandler.removeCallbacks(hangGuard)
+                        readFailRetries = 0
                         // Round-15 R3: round-14 L-8 preserved the PREVIOUS list on a
                         // failed call — which is empty on FIRST entry, so a transient
                         // checkWifi failure re-prompted Save for a session the user had
@@ -682,6 +665,7 @@ object CastDropdownPopover {
                     if (closed) return@post
                     if (gen != pollGeneration) return@post
                     mainHandler.removeCallbacks(hangGuard)
+                    readFailRetries = 0
                     // Round-15 P8: the round-14 guard made BRIDGE_UNAVAILABLE sets
                     // connected=false, so a dead/restarting provider rendered as
                     // "Wi-Fi disconnected" with an Open Wi-Fi button — a misleading

@@ -1494,6 +1494,7 @@ class HardwareBridge(
                         accessibilityActive = a11yAlive
                     )
                 }
+                drainPrivilegesResultCallbacks()
                 // Re-validate with fresh state: mode may have changed while the probe
                 // was in flight (the popover is already dismissed on tap).
                 if (store.layout.audioMode != AudioRoutingMode.USER_ROUTES) {
