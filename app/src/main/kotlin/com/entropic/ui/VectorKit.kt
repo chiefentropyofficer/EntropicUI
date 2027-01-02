@@ -719,22 +719,31 @@ object MiniSvgParser {
     )
 
     /**
-     * r12 L-7 + Round-17 L-8: "none"/unparseable → null (inherit). Zero-length
-     * entries are valid per CSS/SVG — with round caps, "0 4" renders a dotted
-     * line — so only an all-zero or negative list is rejected. An ODD count is
-     * doubled per SVG 1.1 §11.4 ("the list of values is repeated to yield an
-     * even number of values"); DashPathEffect rejects odd interval arrays.
-     * Round-18 L-6: non-finite entries (NaN/Infinity — toFloatOrNull accepts
-     * them) are rejected too; the old `all { it > 0f }` guard did, the round-17
-     * rewrite let them through to DashPathEffect (Skia requires a finite total).
+     * r12 L-7 + Round-17 L-8: zero-length entries are valid per CSS/SVG — with
+     * round caps, "0 4" renders a dotted line — so only a negative list is
+     * rejected as invalid. An ODD count is doubled per SVG 1.1 §11.4 ("the list
+     * of values is repeated to yield an even number of values");
+     * DashPathEffect rejects odd interval arrays. Round-18 L-6: non-finite
+     * entries (NaN/Infinity — toFloatOrNull accepts them) are rejected too; the
+     * old `all { it > 0f }` guard did, the round-17 rewrite let them through to
+     * DashPathEffect (Skia requires a finite total).
+     *
+     * Return contract (Round-20 M-8): null = ABSENT or INVALID (CSS drops the
+     * bad declaration → the inherited property keeps its parent value);
+     * EMPTY LIST = an EXPLICIT "none" or an all-zero list — both mean "solid
+     * stroke" per SVG 1.1 §11.4 ("a value of none indicates no dashing"; "if
+     * all of the values are zero, then the stroke is rendered as a solid line
+     * without any dashing") and, on an INHERITED property, a child's explicit
+     * none must OVERRIDE the ancestor's dash. The r12 model mapped both valid
+     * forms to null, so every consumer's `?: inherited.dash` re-inherited the
+     * ancestor's dash — a "solid" path inside a dashed group rendered dashed.
      */
     private fun parseDashArray(raw: String?): List<Float>? {
-        if (raw.isNullOrBlank() || raw.equals("none", ignoreCase = true)) return null
+        if (raw.isNullOrBlank()) return null
+        if (raw.equals("none", ignoreCase = true)) return emptyList()
         val vals = raw.split(Regex("[\\s,]+")).mapNotNull { it.toFloatOrNull() }
-        if (vals.isEmpty() ||
-            vals.any { !it.isFinite() || it < 0f } ||
-            vals.none { it > 0f }
-        ) return null
+        if (vals.isEmpty() || vals.any { !it.isFinite() || it < 0f }) return null
+        if (vals.none { it > 0f }) return emptyList()
         return if (vals.size % 2 == 1) vals + vals else vals
     }
 
@@ -768,7 +777,12 @@ object MiniSvgParser {
                 fill = attrs["fill"] ?: parent.fill,
                 stroke = attrs["stroke"] ?: parent.stroke,
                 strokeW = parseFiniteFloat(attrs["stroke-width"]) ?: parent.strokeW,
-                dash = parseDashArray(attrs["stroke-dasharray"]) ?: parent.dash,
+                // Round-20 M-8: absent/unparseable inherits the parent's dash;
+                // an explicit none/all-zero OVERRIDES it to solid (emptyList).
+                dash = when (val d = attrs["stroke-dasharray"]) {
+                    null -> parent.dash
+                    else -> parseDashArray(d) ?: parent.dash
+                },
                 fillOpacity = fo,
                 strokeOpacity = so,
                 effOpacity = parent.effOpacity * (op ?: 1f)
@@ -953,7 +967,12 @@ object MiniSvgParser {
             val rawFill = attrs["fill"] ?: inherited.fill
             val rawStroke = attrs["stroke"] ?: inherited.stroke
             val rawStrokeW = parseFiniteFloat(attrs["stroke-width"]) ?: inherited.strokeW
-            val rawDash = parseDashArray(attrs["stroke-dasharray"]) ?: inherited.dash
+            // Round-20 M-8: absent/unparseable inherits; explicit none/all-zero
+            // overrides to solid (emptyList) — see parseDashArray.
+            val rawDash = when (val d = attrs["stroke-dasharray"]) {
+                null -> inherited.dash
+                else -> parseDashArray(d) ?: inherited.dash
+            }
             // Round-18 M-5: per-shape opacity (attrs or CSS style — extractAttrs
             // folds style declarations into the map): the shape's own opacity
             // applies to the whole shape; fill/stroke-opacity REPLACE the
