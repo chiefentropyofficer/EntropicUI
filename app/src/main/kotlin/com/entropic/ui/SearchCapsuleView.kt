@@ -293,20 +293,37 @@ class SearchCapsuleOverlay(
         // check returned a stale-geometry rect for the hidden capsule (its last
         // laid-out width) that the SEARCH_CAPSULE highlight target drew over nothing.
         // Mirrors viewRectInBand's non-VISIBLE → null contract for every other target.
-        if (!store.layout.searchEnabled || capsuleContainer.visibility != VISIBLE || capsuleContainer.width <= 0) return null
-        val band = parent as? View ?: return null
-        val bandLoc = IntArray(2)
-        val capLoc = IntArray(2)
-        band.getLocationInWindow(bandLoc)
-        capsuleContainer.getLocationInWindow(capLoc)
-        val left = (capLoc[0] - bandLoc[0]).toFloat()
-        val top = (capLoc[1] - bandLoc[1]).toFloat()
-        return RectF(
-            left,
-            top,
-            left + capsuleContainer.width.toFloat(),
-            top + capsuleContainer.height.toFloat()
-        )
+        if (!store.layout.searchEnabled) return null
+        if (capsuleContainer.visibility == VISIBLE && capsuleContainer.width > 0) {
+            val band = parent as? View ?: return null
+            val bandLoc = IntArray(2)
+            val capLoc = IntArray(2)
+            band.getLocationInWindow(bandLoc)
+            capsuleContainer.getLocationInWindow(capLoc)
+            val left = (capLoc[0] - bandLoc[0]).toFloat()
+            val top = (capLoc[1] - bandLoc[1]).toFloat()
+            return RectF(
+                left,
+                top,
+                left + capsuleContainer.width.toFloat(),
+                top + capsuleContainer.height.toFloat()
+            )
+        }
+        // Round-20 L-4: PILL-mode idle keeps capsuleContainer GONE (and opening
+        // the settings drawer collapses any open capsule), so the "Pill Width"
+        // slider's SEARCH_CAPSULE highlight had NO rect to draw — every sibling
+        // slider highlights its target, only this one highlighted nothing outside
+        // Icon-Only mode. Fall back to the WOULD-BE geometry from the same anchor
+        // math positionCapsule applies, so the highlight tracks the slider's live
+        // widthDp exactly where the pill would sit.
+        if (width <= 0 || height <= 0) return null
+        val isTv = store.layout.activeProfile == ScaleProfileMode.TV
+        val anchors = DatumAnchors.compute(context, width, height, isTv)
+        val capW = computeTargetCapsuleWidthPx().coerceAtMost(width)
+        val capH = computeTargetCapsuleHeightPx().coerceAtLeast(context.dp(44))
+        val left = if (anchors.isCompactWidth) 0
+            else (width - capW - context.dp(120)).coerceIn(0, max(0, width - capW))
+        return RectF(left.toFloat(), 0f, (left + capW).toFloat(), capH.toFloat())
     }
 
     private fun computeTargetCapsuleWidthPx(): Int {
