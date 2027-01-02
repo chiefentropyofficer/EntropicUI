@@ -119,9 +119,30 @@ class HardwareBridge(
     // recreations; locale is not covered by the manifest's configChanges) and stop()
     // unregisters listeners but never shuts the pool down, so a default non-daemon
     // thread would pin each dead bridge inside the long-lived launcher process.
+    // Round-20 M-4: ioPool's tenants are now Bluetooth bonded-set enumeration and
+    // the guarded catalog fallback ONLY — every timeout-less third-party binder
+    // read that used to share it has its own GuardedDaemonPool (Linux/Cast/Shizuku
+    // providers via round-17 M-5 + round-19 M-3; the drop-shelf SAF scan below).
     private val ioPool = Executors.newSingleThreadExecutor { r ->
         Thread(r, "entropic-hw-io").apply { isDaemon = true }
     }
+
+    // Round-20 M-4: the drop-shelf scan's own guarded pool. The SAF scan is a
+    // contentResolver.query into a USER-CHOSEN DocumentsProvider tree — a
+    // timeout-less binder read into arbitrary third-party/cloud code (Drive,
+    // Nextcloud) — and it used to run on the shared single-thread ioPool with no
+    // in-flight guard: a hung (or merely slower-than-12s cloud) provider wedged
+    // every ioPool tenant behind it (Bluetooth enumeration froze at last-good —
+    // a disconnected headset showed connected indefinitely; the catalog fallback
+    // stalled) while the 12s pulse piled a new scan behind the hang every cycle
+    // — the exact pile-behind-a-hang threat round-17 M-5's guards eliminated for
+    // the provider pools. The round-19 M-3 comment even named "the drop shelf's
+    // SAF scan (no APK discovery)" as a casualty class of the ioPool wedge, yet
+    // the scan stayed on ioPool as both an unguarded victim and an unguarded
+    // cause. Guard + watchdog, like the three provider probes. A scan arriving
+    // while one is in flight skips (the pulse re-issues within 12s; a folder
+    // just linked in Settings surfaces its shelf within one pulse worst-case).
+    private val dropScanPool = GuardedDaemonPool("entropic-hw-dropscan")
 
     // Round-17 M-5: provider probes (EntropicLinux/EntropicCast ContentResolver
     // queries) are binder reads with NO timeout — a hung-but-alive provider process
@@ -217,8 +238,9 @@ class HardwareBridge(
     private var foregroundActive = false
     private var pulseTickCount = 0
 
-    // Written on the main thread (dismissCurrentDrop), read on ioPool (scan task) —
-    // @Volatile so the scan never acts on a stale dismissal. Suppression matches the
+    // Written on the main thread (dismissCurrentDrop), read on the drop-scan pool
+    // (scan task — round-20 M-4 moved it off ioPool) — @Volatile so the scan never
+    // acts on a stale dismissal. Suppression matches the
     // dismissed DOCUMENT (name + tree URI) with an mtime guard: a new drop mints a
     // different document ID (re-shows regardless of mtime granularity/clock skew), an
     // in-place replacement of the same document gets a newer mtime (re-shows), and
@@ -1621,7 +1643,10 @@ class HardwareBridge(
             store.updateRuntime { it.copy(latestDropApkName = "", latestDropApkUri = "") }
             return
         }
-        ioPool.execute {
+        // Round-20 M-4: guarded pool (see dropScanPool) — was an unguarded
+        // ioPool.execute.
+        val token = dropScanPool.tryBegin() ?: return
+        dropScanPool.execute(token) {
             val found = runCatching {
                 val treeUri = Uri.parse(uriStr)
                 val docId = DocumentsContract.getTreeDocumentId(treeUri)
